@@ -1,0 +1,31 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { fileURLToPath } from 'node:url';
+import { serviceRoot } from './config.js';
+
+export class McpBridge {
+  private client = new Client({ name: 'industrial-pi-agent', version: '0.1.0' });
+  private transport: StdioClientTransport;
+  constructor(token: string) {
+    const source = import.meta.url.endsWith('.ts');
+    this.transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [...(source ? ['--import', 'tsx'] : []), fileURLToPath(new URL(source ? './mcp.ts' : './mcp.js', import.meta.url))],
+      cwd: serviceRoot,
+      env: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), INDUSTRIAL_SESSION_TOKEN: token },
+      stderr: 'pipe',
+    });
+  }
+  async connect() {
+    await this.client.connect(this.transport);
+    return (await this.client.listTools()).tools.map((tool) => tool.name);
+  }
+  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const result = await this.client.callTool({ name, arguments: args }, undefined, { signal, timeout: 20000 });
+    if (result.isError) throw new Error('工业 MCP 工具执行失败');
+    if (result.structuredContent) return result.structuredContent;
+    const text = Array.isArray(result.content) ? result.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n') : '';
+    return text ? JSON.parse(text) : {};
+  }
+  async close() { await this.client.close(); }
+}

@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/vite-env.d.ts",
+    "src/echarts-gl.d.ts",
+    "src/main.thesis.ts",
+    "src/view/login.vue",
+    "src/view/layOut/**/*.vue",
+    "src/view/homePage/**/*.vue",
+    "src/view/device/index.vue",
+    "src/view/dataCenter/index.vue",
+    "src/view/thesis/**/*.vue",
+    "src/view/thesis/**/*.ts",
+    "src/api/thesis/**/*.ts",
+    "src/utils/chunkRecovery.ts",
+    "src/utils/httpClient.ts",
+    "src/utils/productText.ts",
+    "vite.config.ts"
+  ]
+}

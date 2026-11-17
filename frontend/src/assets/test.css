@@ -1,0 +1,561 @@
+/* 居中样式 */
+.bt {
+    display: flex;
+}
+
+.btp {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.btp-top {
+    display: flex;
+    justify-content: center;
+}
+
+.btp-left {
+    display: flex;
+    align-items: center;
+}
+
+/* 设置宽高 */
+.WH {
+    width: 100vw;
+    height: 100vh;
+}
+
+.WH0 {
+    width: 100%;
+    height: 98%;
+}
+
+.WH1 {
+    width: 40%;
+    height: 40%;
+}
+
+.WH2 {
+    width: 100%;
+    height: 30%;
+}
+
+.WH2-2 {
+    width: 99.5%;
+    height: 95%;
+}
+
+.WH2-3 {
+    width: 100%;
+    height: 40%;
+}
+
+.WH3 {
+    width: 100%;
+    height: 70%;
+}
+
+.WH4 {
+    width: 50%;
+    height: 70%;
+}
+
+.WH5 {
+    width: 100%;
+    height: 30%;
+}
+
+.WH6 {
+    /* el-menu的高 */
+    height: 100vh;
+    /* flex: 1; */
+}
+
+.WH7 {
+    height: 100vh;
+    flex: 1;
+}
+
+.WH7-1 {
+    height: 100%;
+    flex: 1;
+}
+
+.WH8 {
+    height: 5.7%;
+    width: 100%;
+}
+
+.WH9 {
+    height: 70%;
+    width: 1.5%;
+}
+
+.WH10 {
+    height: 89.7%;
+    width: 100%;
+    overflow-x: auto;
+}
+
+.WH11 {
+    width: 100%;
+    height: 10%;
+}
+
+.WH12 {
+    width: 100%;
+    height: 91%;
+}
+
+.WH123 {
+    width: 100%;
+    height: 100%;
+}
+
+.WH13 {
+    width: 100%;
+    height: 16%;
+}
+
+.WH14 {
+    height: 100%;
+    width: 8%;
+}
+
+.WH15 {
+    width: 100%;
+    height: 10%;
+}
+
+.WH16 {
+    width: 100%;
+    height: 180px;
+}
+
+.WH17 {
+    width: 100%;
+    height: 130px;
+}
+
+/* 边框阴影 */
+.WH18 {
+    height: 20%;
+    width: 100%;
+}
+
+.WH19 {
+    width: 24%;
+    height: 10rem;
+}
+
+.WH19-1 {
+    width: 32.3%;
+    height: 100%;
+}
+
+.WH20 {
+    width: 100%;
+    height: 100%;
+}
+
+.WH21 {
+    width: 100%;
+    height: 100%;
+}
+
+.BSD {
+    box-shadow: 0px 0px 6px 0px rgba(0, 0, 0, 0.5)
+        /* box-shadow:x轴偏移量 y轴偏移量 阴影模糊半径 阴影扩散半径 阴影颜色 投影方式(一般不用) */
+}
+
+.BS {
+    border: 1px solid #e3e4e5;
+    border-radius: 10px;
+}
+
+
+.BSR {
+    border-radius: 3px;
+}
+
+/* 字体 */
+.largeFont {
+    font-size: 30px;
+    font-weight: 350;
+}
+
+.largeFont1 {
+    font-size: 22px;
+    font-weight: 350;
+}
+
+.commonFont {
+    font-size: 16px;
+}
+
+.mediumFont {
+    font-size: 22px;
+}
+
+.mediumFontWeight {
+    font-size: 14px;
+    font-weight: bold;
+    color: #606266;
+}
+
+.mediumFont1 {
+    font-size: 20px;
+    font-weight: 700;
+    color: #409eff;
+}
+
+.selectwidth {
+    width: 180px;
+}
+/* 颜色 */
+.colorw {
+    background-color: #F6F6F6;
+}
+
+.colorw-w :hover {
+    background-color: #E4EDFA;
+}
+
+.colorw1 {
+    background-color: #fff;
+}
+
+.colorw2 {
+    background-color: #F6F6F6;
+}
+
+/* 定位 */
+.iconRight {
+    position: relative;
+    float: left;
+    left: 20px;
+}
+
+.fromRight {
+    position: relative;
+    float: right;
+    right: 60px;
+}
+
+.fromRightR {
+    position: relative;
+    float: right;
+    right: -60px;
+}
+
+.fromLeft {
+    position: relative;
+    float: left;
+    left: 950px;
+}
+
+.fromLeftR {
+    position: relative;
+    float: left;
+    left: 89%;
+}
+
+.fromLeftR-1 {
+    position: relative;
+    float: left;
+    left: 81%;
+}
+
+.fromLeftR1 {
+    position: relative;
+    float: left;
+    left: 51.5%;
+}
+
+.fromLeftR2 {
+    position: relative;
+    float: left;
+    left: 71%;
+}
+
+.fromLeftR3 {
+    position: relative;
+    float: left;
+    left: 54.5%;
+}
+
+.fromLeftR4 {
+    position: relative;
+    float: left;
+    left: 72.5%;
+}
+
+.fromLeftR5 {
+    position: relative;
+    float: left;
+    left: 81%;
+}
+
+.fromRight-10 {
+    position: absolute;
+    right: 20px;
+}
+
+.fromRight-11 {
+    position: absolute;
+    right: 200px;
+}
+
+.fromRight-13 {
+    position: absolute;
+    right: 320px;
+}
+
+.fromRight-12 {
+    position: absolute;
+    right: 260px;
+}
+
+.fromRight00 {
+    position: absolute;
+    right: 310px;
+    /* position: relative;
+    float: right;
+    margin: 20px; */
+}
+
+.fromRight-14 {
+    position: absolute;
+    right: 390px;
+    /* position: relative;
+    float: right;
+    margin: 20px; */
+}
+
+.fromRight-15 {
+    position: absolute;
+    right: 460px;
+    /* position: relative;
+    float: right;
+    margin: 20px; */
+}
+
+.fromRight-16 {
+    position: absolute;
+    right: 520px;
+    /* position: relative;
+    float: right;
+    margin: 20px; */
+}
+
+.fromRight-17 {
+    position: absolute;
+    right: 580px;
+}
+
+.fromRight-18 {
+    position: absolute;
+    right: 640px;
+}
+
+.fromRight-19 {
+    position: absolute;
+    right: 700px;
+}
+
+/* 内外边距 */
+.edgeDis {
+    box-sizing: border-box;
+    padding: 1%;
+}
+
+.edgeDis-1 {
+    box-sizing: border-box;
+    padding: 0.5% 1.5% 0.5% 1.5%;
+}
+
+.edgeDisInter {
+    box-sizing: border-box;
+    padding: 2%;
+}
+
+.edgeDisInter-1 {
+    box-sizing: border-box;
+    padding: 3%;
+}
+
+.edgeDisInter2 {
+    box-sizing: border-box;
+    padding: 2%;
+}
+
+.edgeDisInter3 {
+    padding-left: 2%;
+}
+
+.marginT {
+    margin-top: 1%;
+}
+
+.marginT-2 {
+    margin-top: 0.5%;
+}
+
+.marginT1 {
+    margin-top: 2%;
+}
+
+.marginT-1 {
+    margin-top: 1.3%;
+}
+
+.marginB {
+    box-sizing: border-box;
+    margin-bottom: 10px;
+}
+
+.marginR {
+    margin-left: 30px;
+}
+
+.marginR1 {
+    margin-left: 100px;
+}
+
+.marginR2 {
+    margin-left: 0px;
+}
+
+.marginL {
+    margin-left: 2%;
+}
+
+.marginR3 {
+    margin-right: 1%;
+}
+
+.marginRL {
+    margin-left: 1%;
+    margin-right: 1%;
+}
+
+/* 滚动条 */
+.overFlowH {
+    overflow: hidden;
+}
+
+.overFlowX {
+    overflow-y: scroll;
+}
+
+/* 背景图片 */
+.bgImg1 {
+    background-image: url(../assets/bg1.jpg);
+    background-size: cover;
+    opacity: 0.6;
+}
+
+.sp0 {
+    opacity: 1;
+}
+
+.sp1 {
+    box-sizing: border-box;
+    padding-left: 10px;
+}
+
+.sp2 {
+    height: 100%;
+    width: 140px;
+}
+
+.sp2-2 {
+    height: 100%;
+    width: 50px;
+}
+
+.sp3 {
+    border: none;
+}
+
+.sp4 {
+    height: 60px;
+    width: 160px;
+    box-sizing: border-box;
+    padding: 10px;
+}
+
+.sp5 {
+    /* display: inline-block; */
+    box-sizing: border-box;
+    padding-left: 14px;
+    font-size: 14px;
+    margin-top: -40px;
+}
+
+.sp6 {
+    margin-top: -50px;
+    margin-left: 44px;
+}
+
+.sp7 {
+    margin-top: -4px;
+}
+
+.sp8 {
+    margin-bottom: -20px;
+    margin-left: 45px;
+}
+
+.sp9 {
+    margin-bottom: -20px;
+    margin-left: 32px;
+}
+
+.sp10 {
+    width: 35%;
+    padding: 0% 15% 0% 20%;
+}
+
+.sp11 {
+    width: 35%;
+}
+
+.sp11-1 {
+    width: 30%;
+}
+
+.sp12 {
+    width: 40%;
+    height: 100%;
+}
+
+.sp13 {
+    width: 60%;
+    height: 100%;
+}
+
+.sp14 {
+    box-shadow: 0 0px 3px 1px rgba(0, 0, 0, 0.05),
+        0 2px 4px 0 rgba(0, 0, 0, 0.05), 0 4px 5px 1px rgba(0, 0, 0, 0.05);
+}
+
+.sp15 {
+    box-shadow: 0 0px 1px 1px rgba(0, 0, 0, 0.05),
+        0 1px 12px 0 rgba(0, 0, 0, 0.05), 0 1px 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.avatar-uploader {
+    border: 1px dashed #d9d9d9b0;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    width: 85px;
+    height: 85px;
+}
+
+/* dropMenuR: */
+
+
+
+/* :class= sdfsdf?'123':'234' */

@@ -1,0 +1,189 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { loadConfig, safeError } from './config.js';
+import { HttpError, IndustrialClient } from './industrial.js';
+import { runTask } from './runtime.js';
+import { TaskStore, type Task } from './store.js';
+import { isReasoningLevel, reasoningProfiles, supportsThinking, type ReasoningLevel } from './reasoning.js';
+
+const config = await loadConfig();
+const store = new TaskStore(config);
+await store.initialize();
+type Running = { task: Task; controller: AbortController; draft: string; done: Promise<void>; clients: Set<ServerResponse> };
+const active = new Map<string, Running>();
+const starting = new Map<string, string>();
+const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
+const json = (response: ServerResponse, status: number, data: unknown, message = '成功') => {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify({ code: status, message, data }));
+};
+async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+  let text = '';
+  for await (const chunk of request) {
+    text += chunk.toString();
+    if (Buffer.byteLength(text) > 16000) throw new HttpError(413, '任务输入过长');
+  }
+  try { const value = JSON.parse(text); if (value && typeof value === 'object' && !Array.isArray(value)) return value; }
+  catch { /* Invalid JSON is reported consistently below. */ }
+  throw new HttpError(400, '请求须为 JSON 对象');
+}
+const terminal = (task: Task) => !['running', 'cancelling'].includes(task.status);
+const snapshot = (entry: Running) => ({ ...entry.task, draft: entry.draft });
+function send(response: ServerResponse, event: string, data: unknown) {
+  if (!response.destroyed && !response.writableEnded) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+function publish(entry: Running, event = 'snapshot', data: unknown = snapshot(entry)) {
+  for (const response of entry.clients) send(response, event, data);
+}
+function brief(task: Task, draft = '') {
+  return { ...task, events: [], evidence: [], eventCount: task.events.length, evidenceCount: task.evidence.length, draft };
+}
+async function verifyDevice(api: IndustrialClient, code: string) {
+  if (code.length > 40) throw new HttpError(400, '设备编码过长');
+  if (code && !(await api.overview()).devices.some((device) => device.code === code)) throw new HttpError(403, '当前账号无权分析该设备');
+}
+async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, reasoningLevel: ReasoningLevel = 'medium') {
+  if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
+  const owners = [...active.values()].map((entry) => entry.task.owner).concat([...starting.values()]);
+  if (owners.length >= 3 || owners.filter((value) => value === owner).length >= 2) throw new HttpError(429, '正在执行的任务较多，请等待当前任务完成');
+  const id = randomUUID();
+  starting.set(id, owner);
+  try {
+    const conversation = await store.conversation(conversationId, owner);
+    if (!conversation) throw new HttpError(404, '未找到该账号的会话');
+    await verifyDevice(api, conversation.deviceCode);
+    const now = new Date().toISOString();
+    const profile = reasoningProfiles[reasoningLevel];
+    const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running', reasoningLevel, thinkingBudget: profile.thinkingBudget,
+      model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
+    const history = await store.createTurn(task);
+    const controller = new AbortController();
+    const entry: Running = { task, controller, draft: '', done: Promise.resolve(), clients: new Set() };
+    active.set(task.id, entry);
+    const timeout = setTimeout(() => controller.abort(new Error(`任务超过 ${profile.timeoutSeconds} 秒执行时限`)), profile.timeoutSeconds * 1000);
+    entry.done = runTask(task, token, config, store, controller.signal,
+      (text) => { entry.draft = text; publish(entry, 'draft', { text }); }, history, () => publish(entry))
+      .catch(async () => {
+        task.status = 'failed'; task.error = '任务保存失败，请检查 Agent 服务与数据库连接';
+        await store.save(task).catch(() => {});
+        console.error('Agent task persistence or shutdown failed', task.id);
+      })
+      .finally(() => {
+        clearTimeout(timeout); publish(entry);
+        for (const client of entry.clients) client.end();
+        entry.clients.clear(); active.delete(task.id);
+      });
+    return task;
+  } finally { starting.delete(id); }
+}
+const server = createServer(async (request, response) => {
+  try {
+    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (path === '/healthz' && request.method === 'GET') { json(response, 200, { status: 'up' }); return; }
+    if (!path.startsWith('/api/agent/')) throw new HttpError(404, '接口不存在');
+    const authorization = request.headers.authorization ?? '';
+    if (!authorization.startsWith('Bearer ')) throw new HttpError(401, '请先登录');
+    const api = new IndustrialClient(config.industrialApiBaseUrl, authorization);
+    const session = await api.session();
+    if (!store.available) throw new HttpError(503, '任务数据库连接已中断，请重启 Agent 服务');
+    if (!session.username) throw new HttpError(503, '工业后端需要更新后重启，才能识别任务所属账号');
+    const owner = session.username;
+    if (path === '/api/agent/status' && request.method === 'GET') {
+      json(response, 200, { runtime: 'pi-agent-core 0.87.1', model: config.mainModel.model, workerModel: config.workerModel.model,
+        modelConnection: 'configured', mcp: 'stdio', database: 'PostgreSQL', knowledge: '项目演示知识 v1 · 本地关键词检索', username: owner,
+        maxToolCalls: 24, taskTimeoutSeconds: 180, supportsThinking: supportsThinking(config.mainModel),
+        reasoningProfiles: Object.entries(reasoningProfiles).map(([value, item]) => ({ value, ...item })) }); return;
+    }
+    if (path === '/api/agent/conversations/deleted' && request.method === 'GET') { json(response, 200, await store.conversations(owner, true)); return; }
+    if (path === '/api/agent/conversations') {
+      if (request.method === 'GET') { json(response, 200, await store.conversations(owner)); return; }
+      if (request.method === 'POST') {
+        const input = await body(request);
+        const deviceCode = typeof input.deviceCode === 'string' ? input.deviceCode : '';
+        await verifyDevice(api, deviceCode);
+        json(response, 201, await store.createConversation(randomUUID(), owner, deviceCode)); return;
+      }
+      throw new HttpError(405, '请求方法不支持');
+    }
+    const conversationMatch = path.match(new RegExp(`^/api/agent/conversations/(${uuid})(/(?:messages|restore|memory))?$`));
+    if (conversationMatch) {
+      const conversation = await store.conversation(conversationMatch[1], owner, conversationMatch[2] === '/restore');
+      if (!conversation) throw new HttpError(404, '未找到该账号的会话');
+      if (request.method === 'DELETE' && !conversationMatch[2]) {
+        await store.deleteConversation(conversation.id, owner);
+        const entries = [...active.values()].filter((entry) => entry.task.conversationId === conversation.id && entry.task.owner === owner);
+        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已删除，分析已停止')); }
+        await Promise.allSettled(entries.map((entry) => entry.done));
+        json(response, 200, { id: conversation.id, deleted: true }); return;
+      }
+      if (request.method === 'POST' && conversationMatch[2] === '/restore') { json(response, 200, await store.restoreConversation(conversation.id, owner)); return; }
+      if (request.method === 'GET' && conversationMatch[2] === '/memory') {
+        const memory = await store.memory(conversation.id, owner);
+        json(response, 200, { enabled: true, ...memory, exists: !!memory }); return;
+      }
+      if (request.method === 'GET' && !conversationMatch[2]) {
+        const turns = (await store.turns(conversation.id, owner)).map((task) => {
+          const entry = active.get(task.id); return entry ? brief(entry.task, entry.draft) : task;
+        });
+        json(response, 200, { conversation: { ...conversation, turnCount: turns.length }, turns }); return;
+      }
+      if (request.method === 'POST' && conversationMatch[2] === '/messages') {
+        const input = await body(request);
+        const level = input.reasoningLevel ?? 'medium';
+        if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');
+        if (!supportsThinking(config.mainModel)) throw new HttpError(400, '当前模型不支持思考强度设置');
+        json(response, 202, await startTask(typeof input.prompt === 'string' ? input.prompt.trim() : '', conversation.id, owner, authorization, api, level)); return;
+      }
+      throw new HttpError(405, '请求方法不支持');
+    }
+    if (path === '/api/agent/tasks' && request.method === 'GET') { json(response, 200, await store.list(owner)); return; }
+    if (path === '/api/agent/tasks' && request.method === 'POST') {
+      const input = await body(request);
+      const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+      if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
+      const deviceCode = typeof input.deviceCode === 'string' ? input.deviceCode : '';
+      await verifyDevice(api, deviceCode);
+      const conversation = await store.createConversation(randomUUID(), owner, deviceCode);
+      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api)); return;
+    }
+    const match = path.match(new RegExp(`^/api/agent/tasks/(${uuid})(/(?:cancel|stream))?$`));
+    if (!match) throw new HttpError(404, '接口不存在');
+    const task = await store.find(match[1], owner);
+    if (!task) throw new HttpError(404, '未找到该账号的任务');
+    const entry = active.get(task.id);
+    if (request.method === 'GET' && match[2] === '/stream') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
+      response.flushHeaders();
+      send(response, 'snapshot', entry ? snapshot(entry) : task);
+      if (!entry || terminal(entry.task)) { response.end(); return; }
+      entry.clients.add(response);
+      const heartbeat = setInterval(() => { if (!response.destroyed) response.write(': heartbeat\n\n'); }, 15000);
+      response.on('close', () => { clearInterval(heartbeat); entry.clients.delete(response); });
+      return;
+    }
+    if (request.method === 'GET' && !match[2]) { json(response, 200, entry ? snapshot(entry) : task); return; }
+    if (request.method === 'POST' && match[2] === '/cancel') {
+      if (entry && !terminal(entry.task)) {
+        entry.task.status = 'cancelling'; publish(entry); entry.controller.abort(new Error('用户取消了任务'));
+      }
+      json(response, 200, entry?.task ?? task); return;
+    }
+    throw new HttpError(405, '请求方法不支持');
+  } catch (error) {
+    if (response.headersSent) { response.end(); return; }
+    const status = error instanceof HttpError ? error.status : 500;
+    json(response, status, null, status === 500 ? 'Agent 服务处理失败，请稍后重试' : safeError(error, config));
+  }
+});
+server.requestTimeout = 20000;
+server.headersTimeout = 10000;
+server.listen(config.port, '127.0.0.1', () => console.log(`Industrial Pi Agent listening at http://127.0.0.1:${config.port}`));
+async function stop() {
+  server.close();
+  for (const entry of active.values()) entry.controller.abort(new Error('Agent 服务正在停止'));
+  await Promise.allSettled([...active.values()].map((entry) => entry.done));
+  await store.close();
+}
+process.once('SIGINT', () => { void stop(); });
+process.once('SIGTERM', () => { void stop(); });

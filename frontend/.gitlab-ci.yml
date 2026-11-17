@@ -1,0 +1,9 @@
+include:
+  - project: infra/lab-ci-templates
+    file: /frontend.gitlab-ci.yml
+
+variables:
+  DEPLOY_HOST: "123.207.5.119"
+  DEPLOY_PORT: "22"
+  BUILD_COMMAND: "build-only-staging"
+# project: ruitong/ruitong_sdl

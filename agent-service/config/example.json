@@ -1,0 +1,6 @@
+{
+  "port": 8093,
+  "industrialApiBaseUrl": "http://127.0.0.1:8092/api/thesis",
+  "modelConfigPath": "/absolute/path/to/agent-service/config/models.local.yaml",
+  "postgresConfigPath": "/absolute/path/to/backend/config/accounts.local.yaml"
+}

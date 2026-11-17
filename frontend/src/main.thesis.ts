@@ -1,0 +1,174 @@
+import { createApp, h } from "vue";
+import { createRouter, createWebHistory, RouterView } from "vue-router";
+import {
+  ElAlert,
+  ElAside,
+  ElAvatar,
+  ElBreadcrumb,
+  ElBreadcrumbItem,
+  ElButton,
+  ElCard,
+  ElContainer,
+  ElDatePicker,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElEmpty,
+  ElFooter,
+  ElForm,
+  ElFormItem,
+  ElHeader,
+  ElIcon,
+  ElInput,
+  ElLoading,
+  ElMain,
+  ElMenu,
+  ElMenuItem,
+  ElOption,
+  ElPagination,
+  ElRadio,
+  ElSelect,
+  ElSubMenu,
+  ElSwitch,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+  ElTag,
+  provideGlobalConfig,
+} from "element-plus";
+import zhCN from "element-plus/es/locale/lang/zh-cn";
+import "element-plus/es/components/alert/style/css";
+import "element-plus/es/components/avatar/style/css";
+import "element-plus/es/components/breadcrumb/style/css";
+import "element-plus/es/components/breadcrumb-item/style/css";
+import "element-plus/es/components/button/style/css";
+import "element-plus/es/components/card/style/css";
+import "element-plus/es/components/container/style/css";
+import "element-plus/es/components/date-picker/style/css";
+import "element-plus/es/components/drawer/style/css";
+import "element-plus/es/components/dropdown/style/css";
+import "element-plus/es/components/dropdown-item/style/css";
+import "element-plus/es/components/dropdown-menu/style/css";
+import "element-plus/es/components/empty/style/css";
+import "element-plus/es/components/form/style/css";
+import "element-plus/es/components/form-item/style/css";
+import "element-plus/es/components/icon/style/css";
+import "element-plus/es/components/input/style/css";
+import "element-plus/es/components/loading/style/css";
+import "element-plus/es/components/menu/style/css";
+import "element-plus/es/components/menu-item/style/css";
+import "element-plus/es/components/pagination/style/css";
+import "element-plus/es/components/radio-button/style/css";
+import "element-plus/es/components/radio-group/style/css";
+import "element-plus/es/components/select/style/css";
+import "element-plus/es/components/sub-menu/style/css";
+import "element-plus/es/components/switch/style/css";
+import "element-plus/es/components/tab-pane/style/css";
+import "element-plus/es/components/table/style/css";
+import "element-plus/es/components/table-column/style/css";
+import "element-plus/es/components/tabs/style/css";
+import "element-plus/es/components/tag/style/css";
+import { readToken } from "./api/thesis";
+import { clearChunkReloadMarker, recoverFromChunkLoadError } from "./utils/chunkRecovery";
+import "./view/thesis/workbench.css";
+
+const elementPlugins = [
+  ElAlert,
+  ElAside,
+  ElAvatar,
+  ElBreadcrumb,
+  ElBreadcrumbItem,
+  ElButton,
+  ElCard,
+  ElContainer,
+  ElDatePicker,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElEmpty,
+  ElFooter,
+  ElForm,
+  ElFormItem,
+  ElHeader,
+  ElIcon,
+  ElInput,
+  ElLoading,
+  ElMain,
+  ElMenu,
+  ElMenuItem,
+  ElOption,
+  ElPagination,
+  ElRadio,
+  ElSelect,
+  ElSubMenu,
+  ElSwitch,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+  ElTag,
+];
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: "/login", component: () => import("./view/login.vue") },
+    { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
+    {
+      path: "/", component: () => import("./view/layOut/index.vue"),
+      children: [
+        { path: "", redirect: "/homePage" },
+        { path: "homePage", component: () => import("./view/homePage/index.vue"), meta: { title: "运行总览" } },
+        { path: "agent", component: () => import("./view/thesis/AgentWorkbench.vue"), meta: { title: "智能分析" } },
+        { path: "device", component: () => import("./view/device/index.vue"), meta: { title: "设备管理" } },
+        { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "数据中心" } },
+        { path: "alerts/:id?", component: () => import("./view/thesis/Alerts.vue"), meta: { title: "告警中心" } },
+        { path: ":pathMatch(.*)*", redirect: "/homePage" },
+      ],
+    },
+  ],
+});
+
+const legacyDeviceCodes: ReadonlyMap<string, string> = new Map([
+  ["KILN-01", "RHF-01"],
+  ["KILN-02", "RHF-02"],
+  ["FAN-01", "IDF-01"],
+]);
+
+router.beforeEach((to) => {
+  if (to.path === "/login") return readToken() ? "/homePage" : true;
+  if (!readToken()) return { path: "/login", query: { next: to.fullPath } };
+  if (to.path === "/dataCenter" && typeof to.query.code === "string") {
+    const code = legacyDeviceCodes.get(to.query.code);
+    if (code) return { path: to.path, query: { ...to.query, code }, hash: to.hash, replace: true };
+  }
+});
+window.addEventListener("vite:preloadError", (event) => {
+  const preloadEvent = event as Event & { payload?: unknown };
+  if (recoverFromChunkLoadError(preloadEvent.payload)) {
+    event.preventDefault();
+  }
+});
+router.onError((error, to) => {
+  const targetUrl = new URL(router.resolve(to).href, window.location.href).href;
+  recoverFromChunkLoadError(error, targetUrl);
+});
+router.afterEach((to, _from, failure) => {
+  if (!failure) {
+    clearChunkReloadMarker();
+    const pageTitle = typeof to.meta.title === "string" ? to.meta.title : "";
+    document.title = pageTitle ? `${pageTitle} · 工业智能平台` : "工业智能平台";
+  }
+});
+window.addEventListener("thesis-session-expired", () => {
+  void router.replace({ path: "/login", query: { next: router.currentRoute.value.fullPath, expired: "1" } });
+});
+const app = createApp({ render: () => h(RouterView) }).use(router);
+for (const plugin of elementPlugins) {
+  app.use(plugin as never);
+}
+provideGlobalConfig({ locale: zhCN }, app as never, true);
+app.mount("#app");

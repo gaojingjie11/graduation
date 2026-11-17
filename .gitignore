@@ -1,0 +1,11 @@
+.DS_Store
+**/.DS_Store
+*.log
+
+# Local tool scaffolding
+frontend/.agents/
+
+# Defense-in-depth for local secret/runtime configs (also ignored in subdirectories)
+backend/config/accounts.local.yaml
+agent-service/config/local.json
+agent-service/config/models.local.yaml

@@ -1,0 +1,31 @@
+ARG GO_IMAGE=golang:1.24-alpine
+
+FROM ${GO_IMAGE} AS builder
+WORKDIR /src
+ARG ALPINE_MIRROR=https://mirrors.cloud.tencent.com/alpine
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
+    apk add --no-cache ca-certificates git
+ARG GOPROXY=https://goproxy.cn,direct
+ENV GOPROXY=${GOPROXY}
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+
+ARG GO_BUILD_PACKAGE=.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags='-s -w' -o /out/main "${GO_BUILD_PACKAGE}"
+
+FROM alpine:3.20
+ARG LAB_APP_NAME=backend
+ARG VCS_REF=unknown
+ARG ALPINE_MIRROR=https://mirrors.cloud.tencent.com/alpine
+LABEL lab.managed=true \
+      lab.app=${LAB_APP_NAME} \
+      org.opencontainers.image.revision=${VCS_REF}
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
+    apk add --no-cache ca-certificates tzdata
+ENV TZ=Asia/Shanghai
+COPY --from=builder /src/ /opt/
+COPY --from=builder /out/main /opt/main
+RUN chmod 0755 /opt/main
+ENTRYPOINT ["/opt/main"]

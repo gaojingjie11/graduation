@@ -1,0 +1,114 @@
+<template>
+  <div class="industrial-flow" :class="'focus-' + active" aria-hidden="true">
+    <svg viewBox="0 0 880 470" fill="none">
+      <defs>
+        <linearGradient id="flow-base" x1="120" y1="170" x2="670" y2="450" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#F8FAFE" /><stop offset="1" stop-color="#CFD8E8" />
+        </linearGradient>
+        <linearGradient id="flow-sheet" x1="0" y1="-55" x2="80" y2="100" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#FFFFFF" /><stop offset=".6" stop-color="#E8EDF7" /><stop offset="1" stop-color="#BECBE1" />
+        </linearGradient>
+        <linearGradient id="flow-metal" x1="-20" y1="-70" x2="60" y2="35" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#EDF1F7" /><stop offset=".3" stop-color="#7686A6" /><stop offset=".6" stop-color="#E7EDF7" /><stop offset="1" stop-color="#A0ACC3" />
+        </linearGradient>
+        <linearGradient id="flow-core" x1="-70" y1="-50" x2="70" y2="60" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#778AE0" /><stop offset="1" stop-color="#344AAB" />
+        </linearGradient>
+        <linearGradient id="flow-copper" x1="-30" y1="-50" x2="30" y2="50" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#F9D7BD" /><stop offset=".5" stop-color="#D39572" /><stop offset="1" stop-color="#B46B4E" />
+        </linearGradient>
+        <filter id="flow-shadow" x="-60%" y="-80%" width="240%" height="280%">
+          <feGaussianBlur stdDeviation="12" />
+        </filter>
+      </defs>
+
+      <g class="ground">
+        <path d="m25 270 362-209 464 268-361 209L25 270Z" fill="url(#flow-base)" fill-opacity=".38" />
+        <g stroke="#C8D2E2" stroke-width=".8" opacity=".5">
+          <path d="m45 282 362-209m-307 241L462 105M155 346l361-209M210 378l362-209m-307 241 362-209m-307 241 362-209m-307 241 362-209M65 247l464 268M120 216l464 268M175 184l464 268M230 152l464 268M285 120l464 268M340 88l464 268" />
+        </g>
+      </g>
+
+      <path class="flow-track" d="m146 260 135 78 164-95 125 72 158-91" stroke="#B7C3D9" stroke-width="15" stroke-linejoin="round" />
+      <path class="flow-trace" d="m146 255 135 78 164-95 125 72 158-91" stroke="#7286CC" stroke-width="3" stroke-linejoin="round" />
+      <path d="m146 271 135 78 164-95 125 72 158-91" stroke="#F9FBFF" stroke-width="2" />
+      <g fill="#F9FBFF" stroke="#92A3C5" stroke-width="2">
+        <ellipse cx="281" cy="332" rx="7" ry="4" />
+        <ellipse cx="570" cy="309" rx="7" ry="4" />
+      </g>
+
+      <g transform="translate(173 211)" class="flow-station station-devices">
+        <ellipse cy="75" rx="115" ry="24" fill="#66799D" opacity=".2" filter="url(#flow-shadow)" />
+        <path d="m-114 12 114-66 114 66v24L0 102-114 36V12Z" fill="#B6C3D9" />
+        <path d="m0 78 114-66v24L0 102V78Z" fill="#9EAFCC" />
+        <path d="m-114 12 114-66 114 66L0 78-114 12Z" fill="url(#flow-sheet)" stroke="#F9FBFF" stroke-width="1.5" />
+        <path d="m-95 12 95-55 95 55L0 67-95 12Z" stroke="#C4CFE3" />
+        <path d="m-49 1 52-30 46 27-52 30L-49 1Z" fill="#889BB8" />
+        <path d="M-49 1v16l46 27V28L-49 1Z" fill="#A4B2CA" />
+        <path d="m-3 28 52-30v16L-3 44V28Z" fill="#6A7F9D" />
+        <g transform="translate(4 -22)">
+          <path d="m-35-10 20-12C1-32 30-12 30 9L10 21" fill="url(#flow-metal)" stroke="#A5B3CA" />
+          <ellipse cx="-12" cy="5" rx="23" ry="31" transform="rotate(-31 -12 5)" fill="#9DAEC8" stroke="#F7F9FE" stroke-width="2" />
+          <ellipse cx="-12" cy="5" rx="14" ry="21" transform="rotate(-31 -12 5)" fill="#E6ECF5" stroke="#7386A6" stroke-width="5" />
+          <path d="m4 33 29 17 34-20-29-17" fill="url(#flow-copper)" stroke="#E3B18F" />
+        </g>
+        <circle cx="-80" cy="12" r="3" fill="#D18E65" />
+        <path d="m-20 88 22 12" stroke="#E7EEF8" stroke-width="2" />
+      </g>
+
+      <g transform="translate(435 161)" class="flow-station station-data">
+        <ellipse cy="98" rx="119" ry="25" fill="#66799D" opacity=".22" filter="url(#flow-shadow)" />
+        <g fill="#C4D0E3" stroke="#EDF2FA">
+          <path d="m-119 40 119-69 119 69L0 109-119 40Z" />
+          <path d="m-119 27 119-69 119 69L0 96-119 27Z" />
+        </g>
+        <path d="m-119 8 119-69 119 69v12L0 89-119 20V8Z" fill="#A6B5D2" />
+        <path d="m-119 8 119-69 119 69L0 77-119 8Z" fill="url(#flow-sheet)" stroke="white" stroke-width="1.5" />
+        <g stroke="#C6D1E3">
+          <path d="m-88 8 88-51 88 51M-66 21l88-51M-44 34l88-51M-22 47l88-51" />
+        </g>
+        <g transform="matrix(.866 .5 -.866 .5 -15 -41)">
+          <path d="M8 62h78M8 47h78M8 32h78" stroke="#B7C4DC" stroke-width="1.2" />
+          <path d="m8 54 17-5 11 9 13-39 12 13 11-10 14 6" stroke="#566CC1" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="49" cy="19" r="4" fill="#C97348" stroke="#FFF" stroke-width="2" />
+        </g>
+        <path d="m-60 65 26 15m8 4 12 7" stroke="#F9FCFF" stroke-width="2" />
+      </g>
+
+      <g transform="translate(696 211)" class="flow-station station-ai">
+        <ellipse cy="77" rx="115" ry="24" fill="#66799D" opacity=".24" filter="url(#flow-shadow)" />
+        <path d="m-114 12 114-66 114 66v24L0 102-114 36V12Z" fill="#AEBEDB" />
+        <path d="m0 78 114-66v24L0 102V78Z" fill="#8EA0C7" />
+        <path d="m-114 12 114-66 114 66L0 78-114 12Z" fill="url(#flow-sheet)" stroke="#F9FBFF" stroke-width="1.5" />
+        <g stroke="#9EAFD3" stroke-width="1.5">
+          <path d="m-89 13 26-15m-4 28 27-16m-5 29 27-15m38 28 27-16m-5-67 27 15m-50-1 27 15m-72-1 27 15" />
+        </g>
+        <path d="m-62-23 62-36 62 36v31L0 44-62 8v-31Z" fill="#3A50AD" />
+        <path d="M0 13 62-23V8L0 44V13Z" fill="#2C4094" />
+        <path d="m-62-23 62-36 62 36L0 13-62-23Z" fill="url(#flow-core)" stroke="#A4B4F6" stroke-width="1.5" />
+        <g transform="translate(0 -23)" stroke="#D7E0FF" stroke-width="2" stroke-linecap="round">
+          <path d="M0-16v32M-28 0h56m-47-11 38 22m-38 0 38-22" />
+          <path d="m0-16 28 16L0 16-28 0 28-16Z" />
+          <circle r="6" fill="#F3F5FF" stroke="#F3F5FF" />
+        </g>
+        <path d="m-20 88 22 12" stroke="#E4EBFC" stroke-width="2" />
+      </g>
+    </svg>
+  </div>
+</template>
+
+<script setup lang="ts">
+defineProps<{ active: 'devices' | 'data' | 'ai' }>();
+</script>
+
+<style scoped>
+.industrial-flow { width: 100%; pointer-events: none; }
+svg { display: block; width: 100%; overflow: visible; }
+.flow-station { opacity: .62; transition: opacity 360ms ease, filter 360ms ease; }
+.focus-devices .station-devices, .focus-data .station-data, .focus-ai .station-ai { opacity: 1; filter: drop-shadow(0 -4px 12px #6b83bf12); }
+.flow-trace { stroke-dasharray: 750; stroke-dashoffset: 0; animation: draw-flow 1.3s var(--ease-out) both; }
+.ground { animation: ground-reveal 1s ease-out both; }
+@keyframes draw-flow { from { stroke-dashoffset: 750; } to { stroke-dashoffset: 0; } }
+@keyframes ground-reveal { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .flow-trace, .ground { animation: none; } .flow-station { transition: none; } }
+</style>

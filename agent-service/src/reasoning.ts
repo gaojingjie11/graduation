@@ -1,0 +1,22 @@
+import type { ModelConfig } from './config.js';
+export type ReasoningLevel = 'low' | 'medium' | 'high';
+export const reasoningProfiles = {
+  low: { label: '低', description: '轻量思考，优先响应速度', thinkingBudget: 512, maxTokens: 2048, toolCalls: 12, requests: 8, timeoutSeconds: 120 },
+  medium: { label: '中', description: '均衡思考，适合常规分析', thinkingBudget: 2048, maxTokens: 4096, toolCalls: 24, requests: 12, timeoutSeconds: 180 },
+  high: { label: '高', description: '深入思考，适合复杂排查', thinkingBudget: 8192, maxTokens: 6144, toolCalls: 36, requests: 16, timeoutSeconds: 300 },
+} as const;
+export function isReasoningLevel(value: unknown): value is ReasoningLevel { return typeof value === 'string' && Object.hasOwn(reasoningProfiles, value); }
+export function supportsThinking(model: ModelConfig) { return /^qwen-(?:flash|plus)(?:-|$)/.test(model.model); }
+export function reasoningPayload(payload: unknown, model: ModelConfig, level: ReasoningLevel, forcedTool?: string, worker = false) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const result = { ...payload } as Record<string, unknown>;
+  const profile = reasoningProfiles[level];
+  delete result.reasoning_effort; delete result.thinking_budget;
+  result.max_tokens = worker ? Math.min(profile.maxTokens, 3072) : profile.maxTokens;
+  if (supportsThinking(model)) {
+    result.enable_thinking = !forcedTool;
+    if (!forcedTool) result.thinking_budget = worker ? Math.max(256, Math.floor(profile.thinkingBudget / 2)) : profile.thinkingBudget;
+  }
+  if (forcedTool) result.tool_choice = { type: 'function', function: { name: forcedTool } };
+  return result;
+}

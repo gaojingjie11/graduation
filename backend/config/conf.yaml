@@ -1,0 +1,2 @@
+# The thesis entry uses in-memory replay data and never loads this file.
+# The upstream service configuration is excluded from this local copy.

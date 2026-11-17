@@ -1,0 +1,8 @@
+include:
+  - project: infra/lab-ci-templates
+    file: /backend.gitlab-ci.yml
+
+variables:
+  DEPLOY_HOST: "123.207.5.119"
+  DEPLOY_PORT: "22"
+# project: ruitong/ruitong-new-service

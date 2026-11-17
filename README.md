@@ -1,0 +1,83 @@
+# 钢铁厂智能运维平台
+
+基于锐通前端 Vue 3、Element Plus 和 ECharts，以及后端 Gin 工程改造的毕设本地版。前端沿用锐通源码的居中登录、左侧设备树、顶部页签、设备查询和历史记录表。演示范围覆盖热轧一线的板坯加热、烟气系统、轧制输送和层流冷却。
+
+工作台右上角的「可视化大屏」进入独立的 `/visualization` 页面。页面沿用原 Web 的独立可视化入口与实验室可视化项目的中心工艺图、两侧设备及指标面板，提供工段筛选、设备联动、指标切换、24 小时 / 3 天 / 7 天趋势、告警详情跳转和浏览器全屏。大屏与工作台共用当前登录权限。
+
+## 本地启动
+
+本机 PostgreSQL 使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。启动数据库和后端。
+
+```sh
+docker start superbiz-postgres
+cd backend
+go run .
+```
+
+后端读取 `backend/config/accounts.local.yaml` 中的 PostgreSQL 连接。该本机文件权限为 0600，已加入 Git 忽略。更换本机数据库时可参考 `backend/config/accounts.example.yaml`。
+
+```sh
+cd frontend
+npm ci --legacy-peer-deps
+npm run dev
+```
+
+浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 8 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号跨进程重启保留，登录会话有效期为 8 小时，后端重启后重新登录即可。
+
+`THESIS_ADMIN_PASSWORD`、`THESIS_OPERATOR_PASSWORD` 和 `THESIS_VIEWER_PASSWORD` 只用于首次插入缺失账号。已有账号的密码由数据库保存，正常启动无需设置这些变量，初始化操作采用 `ON CONFLICT DO NOTHING`。
+
+### 当前后台运行方式
+
+2026-11-14 恢复服务后，三个应用已通过本机 `launchctl submit` 独立运行，任务标签为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用既有 Vite thesis 配置，Agent 使用 `dist/server.js`。更新源码后需重建并重启对应进程。
+
+这些任务属于当前登录会话，未安装开机自启。停止独立后台任务可执行 `launchctl remove <任务标签>`，随后可按上面的命令手动启动。恢复时已验证三个服务 HTTP 200、admin 登录、8 台授权设备及原有会话结果。
+
+## Pi 智能分析
+
+左侧「智能分析」进入 [Agent 工作台](http://127.0.0.1:5175/agent)。在 Go 后端和前端之外，另开终端运行 Pi 服务。
+
+```sh
+cd agent-service
+npm ci --ignore-scripts
+npm run build
+npm start
+```
+
+主控复用 Pi Agent Core，可直接查询工业数据，也可委派专业运维知识分析 Agent。现有工具通过本机 MCP stdio 调用，返回带来源的采样统计、首次越限、对齐相关系数和知识片段。任务、执行事件和证据保存到本机 PG 的 `agent_tasks` 表，并按登录账号隔离。页面支持发起、查看、取消、刷新恢复和来源跳转。
+
+智能分析页支持连续追问、会话切换、停止生成、低／中／高思考强度、删除恢复及会话记忆面板。会话保存在 `agent_conversations`，每轮问题与回复仍保存在关联任务中；原分析记录已保留为独立会话。消息通过鉴权 SSE 流式展示，点击当前或历史证据编号可打开出处、执行过程和采样趋势图。会话、任务、删除记录及摘要均按账号隔离；长对话自动合并早期摘要并保留近期原文，跨会话不共享记忆。产品文案与动态来源显示已规范，原始采样数值和用户输入保留。
+
+当前主控和专业 Agent 使用百炼 `qwen-flash`，模型密钥位于被 Git 忽略、权限为 0600 的私有配置。知识来源为明确标注的项目演示排查指引，采用本地关键词检索。设备采样仍由原 Go 回放提供。详细配置、接口及已实现范围见 [Agent 服务说明](agent-service/README.md)。
+
+## 数据与环境
+
+- Go 入口仅监听 `127.0.0.1:8092`，前端将同源的 `/api/thesis` 请求代理到该地址。两端运行时均只使用本机。账号查询接入本机 PostgreSQL 的 `industrial_thesis.users`。设备样例仍由内存生成。MongoDB、Redis、MQTT 和 MinIO 的业务接入尚待开发，`backend/config/conf.yaml` 不含商用配置。
+- 数据在 Go 进程内存中生成。8 台设备、16 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 16,128 个设备采样点、32,256 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
+- 两台步进梁加热炉的温度曲线和上限整体增加 390 °C，原压力曲线作为烟道静压演示。引风机沿用原转速与电流序列。趋势与告警引用同一采样源，工艺示意、读数和阈值均为演示设定。
+- 既有设备编码为 `RHF-01`、`RHF-02` 和 `IDF-01`。2026-11-07 08:00 开始的原有 48 小时采样及两条告警继续可用。1 号炉烟气引风机 2026-11-08 14:30 首次低于 1,000 rpm，1 号步进梁加热炉 15:00 首次高于 1,240 °C，此前的设备历史链接仍可访问。
+- 新增设备为 2 号炉引风机 `IDF-02`、出炉辊道 `RLT-01`、粗轧 `RM-01`、精轧 `FM-01` 和层流冷却供水泵 `CLP-01`。新增五次阈值事件，合计七条历史告警。设备状态依据末次采样是否仍然越限生成，历史事件恢复后可显示正常。
+- 上游源码版本分别是 Go `806cdf4415dedda5b4d39dfbbc0b7084be5074d4` 和 Vue `37ea5796c1c2b42a86509304840bd42cb1fa63ed`。本地以这两份 GitLab 快照为底稿。
+
+## API
+
+| 方法 | 相对 `/api/thesis` 的路径 | 输入和返回数据 |
+| --- | --- | --- |
+| GET | `/healthz` | 本机服务状态 |
+| POST | `/login` | JSON `username` 和 `password`，返回 `token` |
+| GET | `/session` | 当前账号名称和角色 |
+| GET | `/overview` | 授权设备、告警、采样范围和总览计数 |
+| GET | `/devices` | 授权设备及末次采样 |
+| GET | `/devices/:code/history` | 可选 `from`、`to` 采用 RFC3339，端点均包含 |
+| GET | `/alerts` | 授权告警 |
+| GET | `/alerts/:id` | 告警的阈值、触发采样与排查提示 |
+
+业务接口使用 `Authorization: Bearer <token>`，返回 `code`、`message`、`data`。未登录为 401，设备或告警越权为 403，时间参数错误为 400，找不到设备或告警为 404。
+
+## 构建验证
+
+```sh
+(cd backend && go test ./... && go build ./... && go vet ./...)
+(cd frontend && npm run build)
+```
+
+前端 `npm run build` 检查并构建当前毕设入口，产物位于 `frontend/dist-thesis`。可在后端运行时使用 `npm run preview` 在本机 4175 端口预览。上游依赖锁中 Vite 插件的 peer 约束与 Vite 版本有冲突，安装沿用原锁文件并加 `--legacy-peer-deps`。

@@ -1,0 +1,38 @@
+import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+
+export default defineConfig(({ mode }) => {
+  if (mode !== "thesis") {
+    throw new Error("本地副本仅启用 thesis 模式，请使用 npm run dev、npm run build 或 npm run preview。");
+  }
+  const proxy = { "/api/thesis": "http://127.0.0.1:8092", "/api/agent": "http://127.0.0.1:8093" };
+  return {
+    plugins: [vue()],
+    server: { host: "127.0.0.1", port: 5175, strictPort: true, proxy },
+    preview: { host: "127.0.0.1", port: 4175, strictPort: true, proxy },
+    build: {
+      outDir: "dist-thesis",
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes("node_modules/echarts-gl") || id.includes("node_modules/claygl")) {
+              return "echarts-gl";
+            }
+            if (id.includes("node_modules/zrender")) {
+              return "zrender";
+            }
+            if (id.includes("node_modules/echarts")) {
+              return "echarts";
+            }
+            if (id.includes("node_modules/element-plus") || id.includes("node_modules/@element-plus")) {
+              return "element-plus";
+            }
+            if (id.includes("node_modules/")) {
+              return "vendor";
+            }
+          },
+        },
+      },
+    },
+  };
+});

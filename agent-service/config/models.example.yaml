@@ -1,0 +1,8 @@
+ds_think_chat_model:
+  model: qwen-flash
+  api_key: '<本地模型密钥>'
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+ds_quick_chat_model:
+  model: qwen-flash
+  api_key: '<本地模型密钥>'
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1

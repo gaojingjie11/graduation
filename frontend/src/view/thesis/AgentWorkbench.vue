@@ -1,0 +1,979 @@
+<template>
+  <div class="agent-workbench" :class="{ 'history-open': historyOpen }">
+    <button
+      v-if="historyOpen"
+      type="button"
+      class="history-backdrop"
+      aria-label="关闭会话列表"
+      @click="historyOpen = false"
+    />
+
+    <aside
+      class="conversation-rail"
+      aria-label="分析会话列表"
+      :aria-hidden="!historyOpen"
+      :inert="!historyOpen"
+    >
+      <div class="rail-header">
+        <div class="rail-brand">
+          <div>
+            <strong>分析记录</strong>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="icon-button rail-collapse"
+          aria-label="收起会话列表"
+          @click="historyOpen = false"
+        >
+          <el-icon><Fold /></el-icon>
+        </button>
+      </div>
+
+      <button type="button" class="new-conversation" :disabled="sending" @click="newConversation">
+        <el-icon><EditPen /></el-icon>
+        <span>新建会话</span>
+        <span class="new-conversation-plus" aria-hidden="true">+</span>
+      </button>
+
+      <div class="rail-section">
+        <span>历史会话 <small class="mono">{{ conversations.length }}</small></span>
+        <button
+          type="button"
+          class="icon-button"
+          :disabled="listLoading"
+          aria-label="刷新会话列表"
+          @click="refreshList"
+        >
+          <el-icon :class="{ spinning: listLoading }"><Refresh /></el-icon>
+        </button>
+      </div>
+
+      <nav class="conversation-list">
+        <p v-if="!conversations.length" class="rail-empty">
+          {{ listLoading ? '正在加载会话…' : '还没有分析记录。新建会话后，问题与依据会保存在这里。' }}
+        </p>
+        <div
+          v-for="item in conversations"
+          :key="item.id"
+          class="conversation-row"
+          :class="{ selected: selectedId === item.id }"
+        >
+          <button
+            type="button"
+            class="conversation-item"
+            :disabled="sending"
+            @click="selectConversation(item.id)"
+          >
+            <div class="conversation-title">
+              <el-icon><ChatLineSquare /></el-icon>
+              <strong>{{ item.title }}</strong>
+            </div>
+            <p>{{ item.lastPrompt || '等待输入问题' }}</p>
+            <div class="conversation-meta">
+              <span class="mono">{{ dateLabel(item.updatedAt) }}</span>
+              <span v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'" class="conversation-running">
+                <i />分析中
+              </span>
+              <span v-else class="mono">{{ item.turnCount }} 轮</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            class="conversation-delete"
+            :aria-label="'删除会话：' + item.title"
+            title="删除会话"
+            :disabled="deleting === item.id || sending"
+            @click="removeConversation(item)"
+          >
+            <el-icon><Delete /></el-icon>
+          </button>
+        </div>
+      </nav>
+
+      <div class="rail-bottom">
+        <button type="button" class="rail-trash-button" @click="openTrash">
+          <el-icon><Delete /></el-icon>
+          <span>最近删除</span>
+          <el-icon class="rail-arrow"><ArrowRight /></el-icon>
+        </button>
+        <div class="rail-footer">
+          <span class="rail-footer-dot" />
+          <div>
+            <strong>{{ devices.length }} 台授权设备</strong>
+            <span>数据与知识来源可追溯</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="conversation-stage">
+      <header class="conversation-header">
+        <div class="conversation-header-left">
+          <button
+            type="button"
+            class="icon-button"
+            :aria-expanded="historyOpen"
+            aria-label="展开或收起会话列表"
+            @click="historyOpen = !historyOpen"
+          >
+            <el-icon><component :is="historyOpen ? Fold : Expand" /></el-icon>
+          </button>
+          <div class="header-title-wrap">
+            <h1>{{ conversation?.title || 'AI 智能分析' }}</h1>
+            <p>
+              <span class="scope-tag">{{ scopeName }}</span>
+              <span v-if="turns.length">·</span>
+              <span v-if="turns.length" class="mono">{{ turns.length }} 轮对话</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <span v-if="status" class="model-status" :title="`当前推理模型：${status.model}`">
+            <i />
+            <span class="mono">{{ status.model }}</span>
+          </span>
+          <button type="button" class="memory-button" :disabled="!selectedId" @click="openMemory">
+            <span v-if="hasCompressedContext" class="memory-active-dot" />
+            <el-icon><Collection /></el-icon>
+            <span>会话记忆</span>
+          </button>
+        </div>
+      </header>
+
+      <div v-if="pageError" class="conversation-banner error" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" @click="initialize">重试</button>
+      </div>
+      <div v-if="streamError" class="conversation-banner" role="status">
+        <span>{{ streamError }}</span>
+        <button type="button" @click="resumeStream">重新连接</button>
+      </div>
+
+      <div ref="messageViewport" class="message-viewport" @scroll="onScroll">
+        <div v-if="loading" class="chat-loading" aria-label="正在加载会话">
+          <span /><span /><span />
+        </div>
+
+        <div v-else-if="!turns.length" class="conversation-welcome">
+          <header class="welcome-head">
+            <span class="welcome-symbol" aria-hidden="true"><el-icon><DataAnalysis /></el-icon></span>
+            <div>
+              <h2>从一个问题，找到数据依据。</h2>
+              <p>查询设备与指标，解释变化，结合知识手册验证判断。</p>
+            </div>
+          </header>
+
+          <div class="welcome-prompts" aria-label="选择分析问题">
+            <button v-for="item in suggestions" :key="item.title" type="button" @click="useSuggestion(item.prompt)">
+              <span class="prompt-icon"><el-icon><component :is="item.icon" /></el-icon></span>
+              <span class="prompt-copy"><strong>{{ item.title }}</strong><span>{{ item.description }}</span></span>
+              <el-icon class="prompt-go"><TopRight /></el-icon>
+            </button>
+          </div>
+
+          <section v-if="abnormalDevices.length" class="triage-strip" aria-label="异常设备快速分析">
+            <div class="triage-label"><span>需要关注的设备</span><small>点击开始分析</small></div>
+            <div class="triage-chips">
+              <button
+                v-for="item in abnormalDevices"
+                :key="item.code"
+                type="button"
+                class="triage-chip"
+                :class="item.status"
+                @click="triageDevice(item)"
+              >
+                <span class="chip-severity">{{ statusText[item.status] }}</span>
+                <strong>{{ item.name }}</strong>
+                <code class="mono">{{ item.code }}</code>
+                <span class="chip-val mono">{{ primaryReading(item) }}</span>
+                <el-icon><TopRight /></el-icon>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <div v-else class="conversation-messages" role="log" aria-label="对话消息">
+          <AgentMessage
+            v-for="task in turns"
+            :key="task.id"
+            :task="task"
+            @inspect="(tab, reference) => inspect(task, tab, reference)"
+            @retry="retryQuestion(task)"
+          />
+        </div>
+      </div>
+
+      <div class="composer-area">
+        <button v-if="!atBottom && turns.length" type="button" class="latest-message" @click="scrollLatest">
+          <el-icon><Bottom /></el-icon>回到最新消息
+        </button>
+
+        <div class="chat-composer" :class="{ 'composer-busy': currentTask }">
+          <el-input
+            ref="composerInput"
+            v-model="question"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
+            maxlength="4000"
+            resize="none"
+            :disabled="sending"
+            aria-label="输入分析问题"
+            :placeholder="turns.length ? '继续追问，或补充设备与时间范围…' : '输入问题，例如：过去 12 小时，哪些设备指标出现异常？'"
+            @keydown="composerKeydown"
+          />
+
+          <div class="chat-composer-bottom">
+            <div class="composer-scope">
+              <el-select
+                :model-value="deviceCode"
+                :empty-values="[null, undefined]"
+                :disabled="sending || loading"
+                aria-label="选择设备范围"
+                @change="changeDeviceScope"
+              >
+                <template #prefix><el-icon><Aim /></el-icon></template>
+                <template v-if="selectedId" #header>
+                  <span class="scope-menu-hint">切换范围会开启新会话</span>
+                </template>
+                <el-option value="" label="全部授权设备" />
+                <el-option v-for="device in devices" :key="device.code" :value="device.code" :label="`${device.name} (${device.code})`">
+                  <span class="scope-option">
+                    <i class="scope-dot" :class="device.status" />
+                    <span>{{ device.name }}</span>
+                    <small class="mono">{{ device.code }}</small>
+                  </span>
+                </el-option>
+              </el-select>
+            </div>
+
+            <div class="send-controls">
+              <div
+                class="reasoning-segmented"
+                role="group"
+                aria-label="选择思考强度"
+                :class="{ disabled: (status && !status.supportsThinking) || !!currentTask || sending }"
+              >
+                <span class="reasoning-label">思考</span>
+                <button
+                  v-for="mode in reasoningOptions"
+                  :key="mode.value"
+                  type="button"
+                  :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
+                  :aria-pressed="reasoningLevel === mode.value"
+                  :aria-label="mode.title"
+                  :title="`${mode.title}：${mode.description}`"
+                  @click="setReasoning(mode.value)"
+                >
+                  {{ mode.shortLabel }}
+                </button>
+              </div>
+
+              <span class="keyboard-hint">Enter 发送</span>
+
+              <button
+                v-if="currentTask"
+                type="button"
+                class="stop-message"
+                :disabled="cancelling || currentTask.status === 'cancelling'"
+                aria-label="停止生成"
+                @click="cancel"
+              >
+                <span />停止
+              </button>
+              <button
+                v-else
+                type="button"
+                class="send-message"
+                :disabled="question.trim().length < 2 || sending || loading"
+                aria-label="发送消息"
+                @click="submit"
+              >
+                <el-icon v-if="sending" class="spinning"><Loading /></el-icon>
+                <el-icon v-else><Top /></el-icon>
+                <span>{{ sending ? '发送中' : '发送' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-footnote">
+          <span>会话独立保存，分析依据可查看</span>
+          <span>Enter 发送 · Shift + Enter 换行</span>
+        </div>
+        <p v-if="sendError" class="composer-error" role="alert">{{ sendError }}</p>
+      </div>
+    </main>
+
+    <AgentMemoryPanel
+      v-model="memoryOpen"
+      :memory="memory"
+      :loading="memoryLoading"
+      :error="memoryError"
+      @reference="openMemoryReference"
+      @retry="openMemory"
+    />
+
+    <el-drawer v-model="trashOpen" title="最近删除" size="min(460px, 100vw)" append-to-body>
+      <div v-loading="trashLoading" class="trash-list">
+        <p class="trash-description">删除的会话可随时恢复。恢复后，历史对话、依据来源和会话记忆将完整保留。</p>
+        <el-alert v-if="trashError" :title="trashError" type="error" :closable="false" class="trash-alert">
+          <el-button size="small" @click="openTrash">重试</el-button>
+        </el-alert>
+        <div v-if="restoredNotice" class="trash-restored">
+          <span>已恢复「{{ restoredNotice.title }}」</span>
+          <button type="button" @click="openRestored(restoredNotice.id)">立即打开 →</button>
+        </div>
+        <div v-for="item in deletedConversations" :key="item.id" class="trash-item">
+          <div>
+            <strong>{{ item.title }}</strong>
+            <p class="mono">{{ item.turnCount }} 轮对话 · {{ dateLabel(item.deletedAt || item.updatedAt) }}</p>
+          </div>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="restoring === item.id"
+            @click="recoverConversation(item)"
+          >
+            恢复
+          </el-button>
+        </div>
+        <el-empty
+          v-if="!trashLoading && !trashError && !deletedConversations.length"
+          description="暂无已删除会话"
+          :image-size="70"
+        />
+      </div>
+    </el-drawer>
+
+    <AgentEvidencePanel
+      v-model="panelOpen"
+      :task="panelTask"
+      :loading="panelLoading"
+      :error="panelError"
+      :focus-id="focusReference"
+      :initial-tab="panelTab"
+      @retry="retryEvidence"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ElMessageBox } from 'element-plus';
+import 'element-plus/es/components/message-box/style/css';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  Aim,
+  ArrowRight,
+  Bottom,
+  ChatLineSquare,
+  Collection,
+  DataAnalysis,
+  DataLine,
+  Delete,
+  Document,
+  EditPen,
+  Expand,
+  Fold,
+  Loading,
+  Refresh,
+  Top,
+  TopRight,
+  TrendCharts,
+} from '@element-plus/icons-vue';
+import { getDevices, type Device } from '../../api/thesis';
+import {
+  agentError,
+  cancelAgentTask,
+  createConversation,
+  deleteConversation,
+  getAgentStatus,
+  getAgentTask,
+  getConversation,
+  getConversationMemory,
+  getConversations,
+  getDeletedConversations,
+  restoreConversation,
+  sendConversationMessage,
+  streamAgentTask,
+  type AgentConversation,
+  type AgentStatus,
+  type AgentTask,
+  type ConversationMemory,
+  type ReasoningLevel,
+} from '../../api/thesis/agent';
+import { formatValue, statusText } from './format';
+import AgentMessage from './AgentMessage.vue';
+import AgentMemoryPanel from './AgentMemoryPanel.vue';
+import AgentEvidencePanel from './AgentEvidencePanel.vue';
+
+const route = useRoute();
+const router = useRouter();
+const viewport = window.matchMedia('(max-width: 900px)');
+
+const conversations = ref<AgentConversation[]>([]);
+const conversation = ref<AgentConversation>();
+const turns = ref<AgentTask[]>([]);
+const devices = ref<Device[]>([]);
+const status = ref<AgentStatus>();
+const selectedId = ref('');
+const question = ref('');
+const deviceCode = ref('');
+const historyOpen = ref(window.innerWidth > 1150);
+const atBottom = ref(true);
+
+const loading = ref(false);
+const listLoading = ref(false);
+const sending = ref(false);
+const cancelling = ref(false);
+const pageError = ref('');
+const sendError = ref('');
+const streamError = ref('');
+
+const messageViewport = ref<HTMLElement>();
+const composerInput = ref<{ focus: () => void }>();
+const panelOpen = ref(false);
+const panelLoading = ref(false);
+const panelError = ref('');
+const panelTask = ref<AgentTask>();
+const panelTab = ref<'sources' | 'process'>('sources');
+const focusReference = ref('');
+
+const reasoningLevel = ref<ReasoningLevel>('medium');
+const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; title: string; description: string; thinkingBudget: number }[] = [
+  { value: 'low', shortLabel: '低', title: '低 · 快速响应', description: '轻量思考，优先响应速度', thinkingBudget: 512 },
+  { value: 'medium', shortLabel: '中', title: '中 · 均衡分析', description: '平衡思考深度与响应时间', thinkingBudget: 2048 },
+  { value: 'high', shortLabel: '高', title: '高 · 深入分析', description: '增加思考预算，适合复杂根因分析', thinkingBudget: 8192 },
+];
+const reasoningOptions = computed(() => {
+  const profiles = status.value?.reasoningProfiles;
+  if (!profiles?.length) return defaultReasoningOptions;
+  return defaultReasoningOptions.map((fallback) => {
+    const remote = profiles.find((item) => item.value === fallback.value);
+    return remote
+      ? { ...fallback, title: remote.label, description: remote.description, thinkingBudget: remote.thinkingBudget }
+      : fallback;
+  });
+});
+
+const deleting = ref('');
+const restoring = ref('');
+const trashOpen = ref(false);
+const trashLoading = ref(false);
+const trashError = ref('');
+const deletedConversations = ref<AgentConversation[]>([]);
+const restoredNotice = ref<AgentConversation>();
+
+const memoryOpen = ref(false);
+const memoryLoading = ref(false);
+const memoryError = ref('');
+const memory = ref<ConversationMemory>();
+
+let memoryController: AbortController | undefined;
+const drafts = new Map<string, string>();
+let stopped = false;
+let ready = false;
+let selection = 0;
+let streamVersion = 0;
+let selectionController: AbortController | undefined;
+let streamController: AbortController | undefined;
+let panelController: AbortController | undefined;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let renderFrame = 0;
+
+const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
+const currentTask = computed(() => turns.value.find(active));
+const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.compressed));
+const abnormalDevices = computed(() => devices.value.filter((device) => device.status !== 'normal'));
+const scopeName = computed(() => {
+  const code = conversation.value?.deviceCode || deviceCode.value;
+  return devices.value.find((device) => device.code === code)?.name || code || '全部授权设备';
+});
+
+const suggestions = [
+  {
+    tag: '全局巡检',
+    title: '产线异常概览',
+    description: '汇总设备状态与历史越限告警',
+    prompt: '总结授权设备的末次状态与历史告警，列出需要关注的异常及发生时间。',
+    icon: DataAnalysis,
+  },
+  {
+    tag: '多指标关联',
+    title: '炉温与引风关联分析',
+    description: '比较炉温与转速的变化关系',
+    prompt: '分析1号加热炉炉温升高与1号引风机降速的关系。请查询历史采样并计算相关系数，区分观测事实和待验证原因。',
+    icon: TrendCharts,
+  },
+  {
+    tag: '越限溯源',
+    title: '设备变化区间追踪',
+    description: '定位首次越限与关键采样',
+    prompt: '分析1号加热炉在监测时段内的温度变化，给出首次越限时间、采样统计及证据。',
+    icon: DataLine,
+  },
+  {
+    tag: '规程核查',
+    title: '核对知识手册',
+    description: '结合采样与规程整理验证步骤',
+    prompt: '结合采样、告警及运维知识，分析1号引风机转速异常，给出候选原因和逐项验证步骤。',
+    icon: Document,
+  },
+];
+
+function primaryReading(device: Device): string {
+  const metric = device.metrics[0];
+  if (!metric) return '';
+  return `${formatValue(device.latest[metric.key])} ${metric.unit}`;
+}
+
+function triageDevice(device: Device) {
+  if (sending.value || currentTask.value) return;
+  deviceCode.value = device.code;
+  const metric = device.metrics[0];
+  const metricText = metric ? `${metric.name}（当前 ${primaryReading(device)}）` : '运行状态';
+  question.value = `分析 ${device.name}（${device.code}）的${metricText}变化趋势，核对越限时间、关联设备影响及排查建议。`;
+  if (status.value) void submit();
+  else void nextTick(() => composerInput.value?.focus());
+}
+
+const dateLabel = (value: string) =>
+  new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' }).format(
+    new Date(value),
+  );
+
+function syncViewport(event: MediaQueryListEvent) {
+  if (event.matches) historyOpen.value = false;
+}
+
+function haltStream() {
+  streamVersion++;
+  streamController?.abort();
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+}
+
+function rememberDraft() {
+  drafts.set(selectedId.value, question.value);
+}
+
+async function updateRoute(id: string) {
+  if (stopped || route.path !== '/agent' || route.query.conversation === (id || undefined)) return;
+  const query = { ...route.query };
+  if (id) query.conversation = id;
+  else delete query.conversation;
+  await router.replace({ path: '/agent', query });
+}
+
+async function refreshList() {
+  listLoading.value = true;
+  try {
+    const list = await getConversations();
+    if (!stopped) {
+      conversations.value = list;
+      const current = list.find((item) => item.id === selectedId.value);
+      if (current && conversation.value?.id === current.id) conversation.value = current;
+    }
+  } catch (error) {
+    if (!stopped) pageError.value = agentError(error);
+  } finally {
+    listLoading.value = false;
+  }
+}
+
+async function initialize() {
+  pageError.value = '';
+  try {
+    const [connection, assets] = await Promise.all([getAgentStatus(), getDevices()]);
+    if (stopped) return;
+    status.value = connection;
+    devices.value = assets;
+    const savedLevel = localStorage.getItem('industrial-reasoning:' + connection.username);
+    if (savedLevel && ['low', 'medium', 'high'].includes(savedLevel)) {
+      reasoningLevel.value = savedLevel as ReasoningLevel;
+    }
+    await refreshList();
+    if (stopped || route.path !== '/agent') return;
+    ready = true;
+    const presetPrompt = typeof route.query.prompt === 'string' ? route.query.prompt.trim() : '';
+    const presetDevice = typeof route.query.device === 'string' ? route.query.device : '';
+    if (!route.query.conversation && presetPrompt) {
+      const draftOnly = route.query.draft === '1';
+      if (presetDevice && devices.value.some((d) => d.code === presetDevice)) {
+        deviceCode.value = presetDevice;
+      }
+      question.value = presetPrompt;
+      await router.replace({ path: '/agent' });
+      if (stopped || route.path !== '/agent') return;
+      if (draftOnly) await nextTick(() => composerInput.value?.focus());
+      else void submit();
+      return;
+    }
+    const routeId = typeof route.query.conversation === 'string' ? route.query.conversation : '';
+    const canOpenRecent = !sending.value && !question.value && !deviceCode.value;
+    const id = routeId || selectedId.value || (canOpenRecent ? conversations.value[0]?.id : undefined);
+    if (id) await selectConversation(id, false);
+  } catch (error) {
+    if (!stopped) pageError.value = agentError(error);
+  }
+}
+
+async function selectConversation(id: string, navigate = true) {
+  if (sending.value) return;
+  rememberDraft();
+  const version = ++selection;
+  haltStream();
+  selectionController?.abort();
+  panelController?.abort();
+  memoryController?.abort();
+  memoryOpen.value = false;
+  panelOpen.value = false;
+  selectedId.value = id;
+  turns.value = [];
+  conversation.value = conversations.value.find((item) => item.id === id);
+  deviceCode.value = conversation.value?.deviceCode ?? '';
+  question.value = drafts.get(id) || '';
+  sendError.value = '';
+  streamError.value = '';
+  loading.value = true;
+  const controller = new AbortController();
+  selectionController = controller;
+  if (viewport.matches) historyOpen.value = false;
+  if (navigate) void updateRoute(id);
+  try {
+    const data = await getConversation(id, controller.signal);
+    if (stopped || version !== selection) return;
+    conversation.value = data.conversation;
+    deviceCode.value = data.conversation.deviceCode;
+    turns.value = data.turns;
+    loading.value = false;
+    atBottom.value = true;
+    await scrollLatest();
+    const running = turns.value.find(active);
+    if (running) listen(running.id);
+  } catch (error) {
+    if (!controller.signal.aborted && !stopped) pageError.value = agentError(error);
+  } finally {
+    if (version === selection) loading.value = false;
+  }
+}
+
+function newConversation() {
+  rememberDraft();
+  selection++;
+  haltStream();
+  selectionController?.abort();
+  panelController?.abort();
+  selectedId.value = '';
+  conversation.value = undefined;
+  turns.value = [];
+  question.value = drafts.get('') || '';
+  deviceCode.value = '';
+  loading.value = false;
+  sendError.value = '';
+  streamError.value = '';
+  pageError.value = '';
+  memoryOpen.value = false;
+  memoryController?.abort();
+  panelOpen.value = false;
+  if (viewport.matches) historyOpen.value = false;
+  void updateRoute('');
+  void nextTick(() => composerInput.value?.focus());
+}
+
+function changeDeviceScope(code: string) {
+  if (code === deviceCode.value) return;
+  if (selectedId.value) newConversation();
+  deviceCode.value = code;
+}
+
+function upsert(task: AgentTask) {
+  const index = turns.value.findIndex((item) => item.id === task.id);
+  if (index >= 0) turns.value[index] = task;
+  else turns.value.push(task);
+  if (panelTask.value?.id === task.id) panelTask.value = task;
+}
+
+function listen(id: string) {
+  haltStream();
+  const version = streamVersion;
+  const controller = new AbortController();
+  streamController = controller;
+  streamError.value = '';
+  void streamAgentTask(id, controller.signal, (event) => {
+    if (stopped || version !== streamVersion) return;
+    if (event.type === 'snapshot') upsert(event.task);
+    else {
+      const task = turns.value.find((item) => item.id === id);
+      if (task) task.draft = event.text;
+    }
+    scheduleScroll();
+  })
+    .then(() => {
+      if (stopped || controller.signal.aborted || version !== streamVersion) return;
+      if (turns.value.some((item) => item.id === id && active(item))) throw new Error('消息连接已断开，正在恢复…');
+      streamError.value = '';
+      void refreshList();
+    })
+    .catch((error) => {
+      if (stopped || controller.signal.aborted || version !== streamVersion) return;
+      streamError.value = agentError(error);
+      reconnectTimer = setTimeout(() => listen(id), 2500);
+    });
+}
+
+function resumeStream() {
+  if (currentTask.value) listen(currentTask.value.id);
+}
+
+async function submit() {
+  const text = question.value.trim();
+  if (sending.value || currentTask.value || text.length < 2) return;
+  if (!status.value) {
+    sendError.value = '分析服务尚未连接成功，请稍候或点击上方重试。';
+    return;
+  }
+  sending.value = true;
+  sendError.value = '';
+  let createdId = '';
+  try {
+    if (!selectedId.value) {
+      const created = await createConversation(deviceCode.value);
+      createdId = created.id;
+      conversation.value = created;
+      selectedId.value = created.id;
+      await updateRoute(created.id);
+    }
+    const task = await sendConversationMessage(selectedId.value, text, reasoningLevel.value);
+    if (stopped) return;
+    upsert(task);
+    question.value = '';
+    drafts.delete(selectedId.value);
+    drafts.delete('');
+    atBottom.value = true;
+    await scrollLatest();
+    listen(task.id);
+    void refreshList();
+  } catch (error) {
+    if (createdId) {
+      void deleteConversation(createdId).catch(() => {});
+      selectedId.value = '';
+      conversation.value = undefined;
+      void updateRoute('');
+    }
+    sendError.value = agentError(error);
+  } finally {
+    sending.value = false;
+    void nextTick(() => composerInput.value?.focus());
+  }
+}
+
+async function cancel() {
+  if (!currentTask.value || cancelling.value) return;
+  cancelling.value = true;
+  try {
+    upsert(await cancelAgentTask(currentTask.value.id));
+  } catch (error) {
+    sendError.value = agentError(error);
+  } finally {
+    cancelling.value = false;
+  }
+}
+
+function composerKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    void submit();
+  }
+}
+
+function useSuggestion(prompt: string) {
+  if (sending.value || currentTask.value) return;
+  question.value = prompt;
+  if (status.value) void submit();
+  else void nextTick(() => composerInput.value?.focus());
+}
+
+function setReasoning(value: ReasoningLevel) {
+  if ((status.value && !status.value.supportsThinking) || currentTask.value || sending.value) return;
+  reasoningLevel.value = value;
+  if (status.value) localStorage.setItem('industrial-reasoning:' + status.value.username, value);
+}
+
+async function removeConversation(item: AgentConversation) {
+  try {
+    await ElMessageBox.confirm('会话将移至最近删除，可随时恢复。正在进行的分析会停止。', '删除会话', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    });
+  } catch {
+    return;
+  }
+  deleting.value = item.id;
+  try {
+    await deleteConversation(item.id);
+    drafts.delete(item.id);
+    if (selectedId.value === item.id) newConversation();
+    await refreshList();
+  } catch (error) {
+    pageError.value = agentError(error);
+  } finally {
+    deleting.value = '';
+  }
+}
+
+async function openTrash() {
+  trashOpen.value = true;
+  trashLoading.value = true;
+  trashError.value = '';
+  restoredNotice.value = undefined;
+  try {
+    deletedConversations.value = await getDeletedConversations();
+  } catch (error) {
+    trashError.value = agentError(error);
+  } finally {
+    trashLoading.value = false;
+  }
+}
+
+async function recoverConversation(item: AgentConversation) {
+  restoring.value = item.id;
+  try {
+    await restoreConversation(item.id);
+    deletedConversations.value = deletedConversations.value.filter((row) => row.id !== item.id);
+    restoredNotice.value = item;
+    await refreshList();
+  } catch (error) {
+    trashError.value = agentError(error);
+  } finally {
+    restoring.value = '';
+  }
+}
+
+function openRestored(id: string) {
+  trashOpen.value = false;
+  restoredNotice.value = undefined;
+  void selectConversation(id);
+}
+
+async function openMemory() {
+  if (!selectedId.value) return;
+  memoryOpen.value = true;
+  memoryLoading.value = true;
+  memoryError.value = '';
+  memory.value = undefined;
+  memoryController?.abort();
+  const controller = new AbortController();
+  memoryController = controller;
+  try {
+    const result = await getConversationMemory(selectedId.value, controller.signal);
+    if (!controller.signal.aborted) memory.value = result;
+  } catch (error) {
+    if (!controller.signal.aborted) memoryError.value = agentError(error);
+  } finally {
+    if (!controller.signal.aborted) memoryLoading.value = false;
+  }
+}
+
+function openMemoryReference(id: string) {
+  memoryOpen.value = false;
+  const task = turns.value[turns.value.length - 1];
+  if (task) void inspect(task, 'sources', id);
+}
+
+function retryQuestion(task: AgentTask) {
+  if (!currentTask.value && !sending.value) {
+    question.value = task.prompt;
+    void submit();
+  }
+}
+
+function onScroll() {
+  const el = messageViewport.value;
+  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+}
+
+async function scrollLatest() {
+  atBottom.value = true;
+  await nextTick();
+  const el = messageViewport.value;
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+function scheduleScroll() {
+  if (!renderFrame) {
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = 0;
+      if (atBottom.value) void scrollLatest();
+    });
+  }
+}
+
+async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: string) {
+  if (!reference && tab === 'sources' && !(task.evidenceCount ?? task.evidence.length)) {
+    reference = task.result.match(/\b(?:H\d+)?E\d+\b/)?.[0];
+  }
+  const match = reference?.match(/^H(\d+)(E\d+)$/);
+  const source = match ? turns.value.find((item) => item.turn === Number(match[1])) : task;
+  focusReference.value = match ? match[2] : reference || '';
+  panelTab.value = tab;
+  panelOpen.value = true;
+  panelError.value = '';
+  panelController?.abort();
+  const controller = new AbortController();
+  panelController = controller;
+  if (!source) {
+    panelTask.value = undefined;
+    panelError.value = '未找到该引用对应的历史轮次';
+    return;
+  }
+  panelTask.value = source;
+  panelLoading.value = true;
+  try {
+    const full = await getAgentTask(source.id, controller.signal);
+    if (!stopped && !controller.signal.aborted) {
+      panelTask.value = full;
+      upsert(full);
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) panelError.value = agentError(error);
+  } finally {
+    if (!controller.signal.aborted) panelLoading.value = false;
+  }
+}
+
+function retryEvidence() {
+  if (panelTask.value) void inspect(panelTask.value, panelTab.value, focusReference.value);
+}
+
+watch(
+  () => route.query.conversation,
+  (id) => {
+    // Leaving the analysis page also clears the query parameter.
+    if (route.path !== '/agent' || !ready || sending.value) return;
+    if (typeof id === 'string' && id !== selectedId.value) void selectConversation(id, false);
+    else if (id === undefined && selectedId.value) newConversation();
+  },
+);
+
+onMounted(() => {
+  viewport.addEventListener('change', syncViewport);
+  void initialize();
+});
+
+onBeforeUnmount(() => {
+  stopped = true;
+  viewport.removeEventListener('change', syncViewport);
+  haltStream();
+  selectionController?.abort();
+  panelController?.abort();
+  memoryController?.abort();
+  if (renderFrame) cancelAnimationFrame(renderFrame);
+});
+</script>
+
+<style scoped src="./agent-chat.css"></style>

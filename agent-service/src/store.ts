@@ -1,0 +1,179 @@
+import { Pool, type PoolClient } from 'pg';
+import type { Config } from './config.js';
+import type { ContextSeed, ConversationMemory } from './memory.js';
+import type { ReasoningLevel } from './reasoning.js';
+import { HttpError } from './industrial.js';
+
+export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+export type Actor = 'coordinator' | 'maintenance';
+export interface TaskEvent {
+  id: number; at: string; actor: Actor; type: 'start' | 'tool_start' | 'tool_end' | 'tool_error' | 'delegate_start' | 'delegate_end' | 'finish' | 'memory_start' | 'memory_end' | 'thinking_start' | 'thinking_end';
+  title: string; summary?: string; tool?: string; durationMs?: number;
+}
+export interface Evidence { id: string; actor: Actor; tool: string; title: string; source: string; summary: string; url?: string; data: unknown }
+export interface Task {
+  id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
+  conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
+  context?: { compressed: boolean; throughTurn: number; recentTurns: number; characters: number; updatedAt?: string; error?: string };
+  model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[];
+  usage: { input: number; output: number }; createdAt: string; updatedAt: string;
+}
+export interface Conversation {
+  id: string; title: string; deviceCode: string; createdAt: string; updatedAt: string;
+  turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string;
+}
+export class TaskStore {
+  private pool: Pool;
+  private lease?: PoolClient;
+  available = false;
+  constructor(config: Config) {
+    this.pool = new Pool({ ...config.postgres, max: 5, connectionTimeoutMillis: 5000 });
+    this.pool.on('error', () => { this.available = false; console.error('Agent task database connection interrupted'); });
+  }
+  async initialize() {
+    this.lease = await this.pool.connect();
+    const lock = await this.lease.query('SELECT pg_try_advisory_lock(926008093) AS acquired');
+    if (!lock.rows[0].acquired) {
+      this.lease.release();
+      this.lease = undefined;
+      await this.pool.end();
+      throw new Error('已有工业 Agent 服务在使用该任务库');
+    }
+    this.lease.on('error', () => { this.available = false; console.error('Agent task database lease interrupted; restart the service'); });
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS agent_tasks (
+      id UUID PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(username), prompt TEXT NOT NULL,
+      status TEXT NOT NULL, document JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await this.pool.query(`CREATE INDEX IF NOT EXISTS agent_tasks_owner_created ON agent_tasks(owner, created_at DESC)`);
+    await this.migrateConversations();
+    await this.pool.query(`UPDATE agent_tasks SET status='interrupted', updated_at=NOW(),
+      document=document || jsonb_build_object('status','interrupted','error','服务重启，任务已中断，请重新发起。','updatedAt',NOW())
+      WHERE status IN ('running','cancelling')`);
+    this.available = true;
+  }
+  private async migrateConversations() {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`CREATE TABLE IF NOT EXISTS agent_conversations (
+        id UUID PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(username), title TEXT NOT NULL,
+        device_code TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(id,owner)
+      )`);
+      await client.query('ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS conversation_id UUID');
+      await client.query('ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
+      await client.query('ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS memory JSONB');
+      await client.query(`INSERT INTO agent_conversations(id,owner,title,device_code,created_at,updated_at)
+        SELECT id,owner,LEFT(prompt,42),COALESCE(document->>'deviceCode',''),created_at,updated_at
+        FROM agent_tasks WHERE conversation_id IS NULL ON CONFLICT(id) DO NOTHING`);
+      await client.query(`UPDATE agent_tasks SET conversation_id=id,
+        document=document || jsonb_build_object('conversationId',id,'turn',1) WHERE conversation_id IS NULL`);
+      await client.query(`CREATE INDEX IF NOT EXISTS agent_tasks_conversation ON agent_tasks(conversation_id,created_at)`);
+      await client.query(`DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='agent_tasks_conversation_owner_fk' AND conrelid='agent_tasks'::regclass) THEN
+          ALTER TABLE agent_tasks ADD CONSTRAINT agent_tasks_conversation_owner_fk
+          FOREIGN KEY(conversation_id,owner) REFERENCES agent_conversations(id,owner);
+        END IF;
+      END $$`);
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+  }
+  async createConversation(id: string, owner: string, deviceCode: string): Promise<Conversation> {
+    await this.pool.query(`INSERT INTO agent_conversations(id,owner,title,device_code) VALUES($1,$2,'新会话',$3)`, [id, owner, deviceCode]);
+    return (await this.conversation(id, owner))!;
+  }
+  async conversations(owner: string, deleted = false): Promise<Conversation[]> {
+    const result = await this.pool.query(`SELECT c.id,c.title,c.device_code AS "deviceCode",c.created_at AS "createdAt",c.updated_at AS "updatedAt",c.deleted_at AS "deletedAt",
+      (SELECT COUNT(*)::int FROM agent_tasks t WHERE t.conversation_id=c.id) AS "turnCount",
+      COALESCE(last.prompt,'') AS "lastPrompt",last.status AS "lastStatus"
+      FROM agent_conversations c LEFT JOIN LATERAL (
+        SELECT prompt,status FROM agent_tasks WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1
+      ) last ON TRUE WHERE c.owner=$1 AND c.deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY c.updated_at DESC LIMIT 100`, [owner]);
+    return result.rows;
+  }
+  async conversation(id: string, owner: string, deleted = false): Promise<Conversation | undefined> {
+    const result = await this.pool.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt"
+      FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`, [id, owner]);
+    return result.rows[0] ? { ...result.rows[0], turnCount: 0, lastPrompt: '' } : undefined;
+  }
+  async turns(id: string, owner: string, full = false): Promise<Task[]> {
+    const projection = full ? 'document' : `document - 'events' - 'evidence' || jsonb_build_object(
+      'events','[]'::jsonb,'evidence','[]'::jsonb,
+      'eventCount',jsonb_array_length(document->'events'),'evidenceCount',jsonb_array_length(document->'evidence'))`;
+    const result = await this.pool.query(`SELECT ${projection} AS document FROM agent_tasks
+      WHERE conversation_id=$1 AND owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.deleted_at IS NULL) ORDER BY created_at ASC`, [id, owner]);
+    return result.rows.map((row) => row.document as Task);
+  }
+  async recentTurns(id: string, owner: string): Promise<Task[]> {
+    const result = await this.pool.query(`SELECT document FROM agent_tasks WHERE conversation_id=$1 AND owner=$2
+      AND status='completed' ORDER BY created_at DESC LIMIT 6`, [id, owner]);
+    return result.rows.map((row) => row.document as Task).reverse();
+  }
+  async createTurn(task: Task): Promise<ContextSeed> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const conversation = await client.query('SELECT id,memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL FOR UPDATE', [task.conversationId, task.owner]);
+      if (!conversation.rowCount) throw new HttpError(404, '未找到该账号的会话');
+      const busy = await client.query(`SELECT id FROM agent_tasks WHERE conversation_id=$1 AND status IN ('running','cancelling') LIMIT 1`, [task.conversationId]);
+      if (busy.rowCount) throw new HttpError(409, '当前会话正在回复，请等待完成或停止生成');
+      const count = await client.query('SELECT COUNT(*)::int AS n FROM agent_tasks WHERE conversation_id=$1', [task.conversationId]);
+      task.turn = count.rows[0].n + 1;
+      const history = await client.query(`SELECT document FROM agent_tasks WHERE conversation_id=$1 AND owner=$2
+        AND status='completed' AND COALESCE((document->>'turn')::int,0)>$3 ORDER BY created_at ASC`, [task.conversationId, task.owner, conversation.rows[0].memory?.throughTurn ?? 0]);
+      await client.query('INSERT INTO agent_tasks(id,owner,prompt,status,document,conversation_id) VALUES($1,$2,$3,$4,$5,$6)',
+        [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId]);
+      await client.query(`UPDATE agent_conversations SET title=CASE WHEN $3=1 THEN LEFT($4,42) ELSE title END,
+        updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt]);
+      await client.query('COMMIT');
+      return { history: history.rows.map((row) => row.document as Task), memory: conversation.rows[0].memory ?? undefined };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+  }
+  async create(task: Task) {
+    await this.pool.query('INSERT INTO agent_tasks (id,owner,prompt,status,document) VALUES ($1,$2,$3,$4,$5)',
+      [task.id, task.owner, task.prompt, task.status, JSON.stringify(task)]);
+  }
+  async save(task: Task) {
+    task.updatedAt = new Date().toISOString();
+    await this.pool.query('UPDATE agent_tasks SET status=$3,document=$4,updated_at=NOW() WHERE id=$1 AND owner=$2',
+      [task.id, task.owner, task.status, JSON.stringify(task)]);
+  }
+  async find(id: string, owner: string): Promise<Task | undefined> {
+    const result = await this.pool.query('SELECT document FROM agent_tasks t WHERE t.id=$1 AND t.owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$2 AND c.deleted_at IS NULL)', [id, owner]);
+    return result.rows[0]?.document;
+  }
+  async list(owner: string) {
+    const result = await this.pool.query(`SELECT document - 'events' - 'evidence' - 'result' AS document
+      FROM agent_tasks t WHERE owner=$1 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$1 AND c.deleted_at IS NULL) ORDER BY created_at DESC LIMIT 30`, [owner]);
+    return result.rows.map((row) => row.document as Task);
+  }
+  async deleteConversation(id: string, owner: string) {
+    const result = await this.pool.query('UPDATE agent_conversations SET deleted_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NULL RETURNING id', [id, owner]);
+    if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
+  }
+  async restoreConversation(id: string, owner: string) {
+    const result = await this.pool.query('UPDATE agent_conversations SET deleted_at=NULL,updated_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NOT NULL RETURNING id', [id, owner]);
+    if (!result.rowCount) throw new HttpError(404, '未找到该账号的已删除会话');
+    return (await this.conversation(id, owner))!;
+  }
+  async memory(id: string, owner: string): Promise<ConversationMemory | undefined> {
+    const result = await this.pool.query('SELECT memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner]);
+    if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
+    return result.rows[0].memory ?? undefined;
+  }
+  async saveMemory(id: string, owner: string, memory: ConversationMemory) {
+    const result = await this.pool.query('UPDATE agent_conversations SET memory=$3 WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner, JSON.stringify(memory)]);
+    if (!result.rowCount) throw new HttpError(404, '会话已删除，摘要未保存');
+  }
+  async close() {
+    if (this.lease) {
+      try { await this.lease.query('SELECT pg_advisory_unlock(926008093)'); } catch { /* A lost PostgreSQL connection already releases its advisory lock. */ }
+      this.lease.release();
+      this.lease = undefined;
+    }
+    await this.pool.end();
+  }
+}
