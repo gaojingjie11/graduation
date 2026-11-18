@@ -33,107 +33,78 @@
         </div>
       </header>
 
-      <nav class="twin-tabs" aria-label="档案内容">
-        <button v-for="tab in sections" :key="tab.key" :aria-pressed="section === tab.key" @click="section = tab.key">{{ tab.label }}</button>
-      </nav>
-      <div v-if="section === 'metrics'" class="metric-grid">
-        <article
-          v-for="(item, idx) in metricCards"
-          :key="item.metric.key"
-          class="panel metric-card stagger-in"
-          :style="{ '--stagger': idx }"
-        >
-          <div class="metric-card-top">
-            <div>
-              <span class="metric-name">{{ item.metric.name }}</span>
-              <div class="metric-val">
-                <span v-if="item.latest === undefined">—</span><AnimatedNumber v-else :value="item.latest" :decimals="item.decimals" />
-                <small>{{ item.metric.unit }}</small>
+      <div class="device-sheet">
+        <section class="readings" aria-labelledby="readings-title">
+          <header class="sheet-head">
+            <h2 id="readings-title">运行指标</h2>
+            <span v-if="points.length" class="section-meta">末次采样 {{ formatDate(points[points.length - 1].time) }}</span>
+          </header>
+          <table class="readings-table">
+            <thead><tr>
+              <th scope="col">监测指标</th><th scope="col">当前读数</th><th scope="col">7 天最低 / 最高</th><th scope="col">均值</th>
+              <th scope="col">阈值</th><th scope="col">越限点 / 采样点</th><th scope="col">当前状态</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="item in metricCards" :key="item.metric.key">
+                <th scope="row">{{ item.metric.name }}</th>
+                <td class="reading" data-label="当前读数">{{ displayValue(item.latest) }} <small>{{ item.metric.unit }}</small></td>
+                <td data-label="7 天最低 / 最高">{{ displayValue(item.min) }} <span class="separator">/</span> {{ displayValue(item.max) }}</td>
+                <td data-label="均值">{{ displayValue(item.avg) }}</td>
+                <td data-label="阈值">{{ item.metric.threshold === undefined ? '—' : (item.upperBound ? '上限 ' : '下限 ') + formatValue(item.metric.threshold) }}</td>
+                <td data-label="越限点 / 采样点">
+                  {{ item.metric.threshold === undefined ? '—' : formatValue(item.breachCount) }} <span class="separator">/</span> {{ formatValue(item.count) }}
+                  <small v-if="item.metric.threshold !== undefined && item.count" class="rate">({{ item.breachPct }}%)</small>
+                </td>
+                <td class="channel-state"><span :class="['status-dot', item.latest == null || item.metric.threshold === undefined ? '' : item.breached ? 'is-breached' : 'is-safe']"></span>{{ item.latest == null ? '无读数' : item.metric.threshold === undefined ? '监测通道' : item.breached ? '当前越限' : '阈值内' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <div class="charts-grid">
+          <section class="chart-panel" aria-labelledby="heat-title">
+            <header class="sheet-head">
+              <h2 id="heat-title">分日逐时均值</h2>
+              <el-select v-if="device.metrics.length" v-model="heatmapMetricKey" size="small" aria-label="选择热力图指标">
+                <el-option v-for="m in device.metrics" :key="m.key" :label="m.name + ' (' + m.unit + ')'" :value="m.key" />
+              </el-select>
+            </header>
+            <div class="chart-box">
+              <ChartCanvas v-if="heatmapOption" :option="heatmapOption" label="逐日小时均值热力图" />
+              <p v-else class="empty-note">{{ loading ? '正在读取采样…' : '该指标在当前窗口内没有采样' }}</p>
+            </div>
+          </section>
+          <section v-if="device.metrics.length >= 2" class="chart-panel" aria-labelledby="scatter-title">
+            <header class="sheet-head">
+              <div><h2 id="scatter-title">双指标相关性</h2><p class="axis-caption">{{ device.metrics[0].name }} × {{ device.metrics[1].name }}</p></div>
+              <span v-if="pairCorrelation !== null" class="corr-pill">r = {{ pairCorrelation > 0 ? '+' : '' }}{{ pairCorrelation }}</span>
+            </header>
+            <div class="chart-box">
+              <ChartCanvas v-if="scatterOption" :option="scatterOption" label="双指标物理散点图" />
+              <p v-else class="empty-note">{{ loading ? '正在读取采样…' : '当前窗口内没有成对采样' }}</p>
+            </div>
+          </section>
+        </div>
+
+        <section class="alerts-panel" aria-labelledby="incidents-title">
+          <header class="sheet-head">
+            <h2 id="incidents-title">本机告警记录 <span class="count">{{ deviceAlerts.length }}</span></h2>
+            <RouterLink class="section-link" to="/alerts">查看全车间告警</RouterLink>
+          </header>
+          <p v-if="!deviceAlerts.length" class="empty-alerts">当前采样窗口内暂无本机告警</p>
+          <ul v-else class="incident-list">
+            <li v-for="alert in deviceAlerts" :key="alert.id" class="incident-row">
+              <time :datetime="alert.occurredAt">{{ formatDate(alert.occurredAt) }}</time>
+              <div class="incident-body">
+                <div class="incident-title"><el-tag :type="statusType[alert.severity]" size="small">{{ statusText[alert.severity] }}</el-tag><strong>{{ alert.title }}</strong></div>
+                <p>{{ alert.action }}</p>
               </div>
-            </div>
-            <div class="safety-badge" :class="item.latest === undefined ? '' : item.breached ? 'is-breached' : 'is-safe'">
-              {{ item.latest === undefined ? "无读数" : item.metric.threshold !== undefined ? (item.breached ? "当前越限" : "阈值内") : "监测通道" }}
-            </div>
-          </div>
-
-          <div v-if="item.metric.threshold !== undefined && item.latest !== undefined" class="margin-bar-wrap">
-            <div class="margin-labels">
-              <span>{{ item.upperBound ? "上限阈值" : "下限阈值" }}：<b class="mono">{{ formatValue(item.metric.threshold) }} {{ item.metric.unit }}</b></span>
-              <span class="mono">越限 {{ item.breachCount }} 个采样点（{{ item.breachPct }}%）</span>
-            </div>
-            <div class="margin-track">
-              <div class="margin-fill" :class="{ breached: item.breached }" :style="{ width: `${item.gaugePct}%` }" />
-            </div>
-          </div>
-
-          <dl class="metric-stats">
-            <div><dt>7 天最低</dt><dd class="mono">{{ item.min === undefined ? "—" : formatValue(item.min) }}</dd></div>
-            <div><dt>7 天最高</dt><dd class="mono">{{ item.max === undefined ? "—" : formatValue(item.max) }}</dd></div>
-            <div><dt>均值</dt><dd class="mono">{{ item.avg === undefined ? "—" : formatValue(item.avg) }}</dd></div>
-            <div><dt>采样点数</dt><dd class="mono">{{ formatValue(points.length) }}</dd></div>
-          </dl>
-        </article>
-      </div>
-
-      <!-- Visual Grid: 7x24 Heatmap + Physical Coupling Scatter -->
-      <div v-if="section === 'charts'" class="charts-grid">
-        <section class="panel chart-panel stagger-in" style="--stagger: 2">
-          <header class="panel-head">
-            <div>
-              <h2>分日逐时均值</h2>
-              <p>按采样日期和小时比较指标水平</p>
-            </div>
-            <el-select v-model="heatmapMetricKey" size="small" aria-label="选择热力图指标">
-              <el-option v-for="m in device.metrics" :key="m.key" :label="`${m.name} (${m.unit})`" :value="m.key" />
-            </el-select>
-          </header>
-          <div class="chart-box">
-            <ChartCanvas v-if="heatmapOption" :option="heatmapOption" label="逐日小时均值热力图" />
-          </div>
-        </section>
-
-        <section v-if="device.metrics.length >= 2" class="panel chart-panel stagger-in" style="--stagger: 3">
-          <header class="panel-head">
-            <div>
-              <h2>双指标物理工况散点与耦合</h2>
-              <p>{{ device.metrics[0].name }} × {{ device.metrics[1].name }}（历史采样分布）</p>
-            </div>
-            <span v-if="pairCorrelation !== null" class="corr-pill mono">
-              相关系数 r = {{ pairCorrelation > 0 ? `+${pairCorrelation}` : pairCorrelation }}
-            </span>
-          </header>
-          <div class="chart-box">
-            <ChartCanvas v-if="scatterOption" :option="scatterOption" label="双指标物理散点图" />
-          </div>
+              <div class="incident-values">触发 <b>{{ formatValue(alert.value) }} {{ alert.unit }}</b> <span class="separator">/</span> 阈值 {{ formatValue(alert.threshold) }} {{ alert.unit }}</div>
+              <div class="incident-links"><RouterLink :to="`/alerts/${alert.id}`">详情</RouterLink><RouterLink :to="`/replay?alert=${alert.id}`">回放此刻</RouterLink></div>
+            </li>
+          </ul>
         </section>
       </div>
-
-      <!-- Equipment Incident Timeline -->
-      <section v-if="section === 'alerts'" class="panel alerts-panel stagger-in" style="--stagger: 4">
-        <header class="panel-head">
-          <div>
-            <h2>本机历史越限与排查记录</h2>
-            <p>共 {{ deviceAlerts.length }} 条关联告警记录</p>
-          </div>
-          <RouterLink class="section-link" to="/alerts">查看全车间告警</RouterLink>
-        </header>
-        <el-empty v-if="!deviceAlerts.length" description="该设备在当前 7 天窗口内暂无越限告警" :image-size="68" />
-        <ul v-else class="incident-list">
-          <li v-for="alert in deviceAlerts" :key="alert.id" class="incident-row">
-            <div class="inc-head">
-              <el-tag :type="statusType[alert.severity]" size="small">{{ statusText[alert.severity] }}</el-tag>
-              <strong>{{ alert.title }}</strong>
-              <span class="mono">{{ formatDate(alert.occurredAt) }}</span>
-            </div>
-            <p class="inc-action">{{ alert.action }}</p>
-            <div class="inc-links">
-              <span class="mono">触发 {{ formatValue(alert.value) }} {{ alert.unit }} / 阈值 {{ formatValue(alert.threshold) }} {{ alert.unit }}</span>
-              <RouterLink :to="`/alerts/${alert.id}`">详情</RouterLink>
-              <RouterLink :to="`/replay?alert=${alert.id}`">回放此刻</RouterLink>
-            </div>
-          </li>
-        </ul>
-      </section>
     </template>
   </section>
 </template>
@@ -144,7 +115,6 @@ import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft, DataLine, MagicStick, VideoPlay } from "@element-plus/icons-vue";
 import type { EChartsOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
-import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import { errorMessage, getHistory, getOverview } from "../../api/thesis";
 import type { Alert, Device, Overview, Point } from "../../api/thesis";
 import { formatDate, formatValue, statusText, statusType } from "./format";
@@ -156,8 +126,7 @@ const overview = ref<Overview>();
 const points = ref<Point[]>([]);
 const loading = ref(true);
 const error = ref("");
-const sections = [{key:'metrics',label:'运行指标'},{key:'charts',label:'分布与相关性'},{key:'alerts',label:'告警记录'}] as const;
-const section = ref<(typeof sections)[number]['key']>('metrics');
+const displayValue = (value?: number) => value == null ? "—" : formatValue(value);
 const heatmapMetricKey = ref("");
 let controller: AbortController | undefined;
 
@@ -178,11 +147,7 @@ const metricCards = computed(() => {
     const breachPct = values.length ? ((breachCount / values.length) * 100).toFixed(1) : "0.0";
     const upperBound = isUpperBoundMetric(metric.key);
     const breached = isMetricBreached(metric, latest);
-    const gaugePct = metric.threshold && latest !== undefined
-      ? Math.max(8, Math.min(100, Math.round((latest / (metric.threshold * 1.15)) * 100)))
-      : 50;
-    const decimals = Number.isInteger(latest) ? 0 : 1;
-    return { metric, latest, min, max, avg, breachCount, breachPct, upperBound, breached, gaugePct, decimals };
+    return { metric, latest, min, max, avg, count: values.length, breachCount, breachPct, upperBound, breached };
   });
 });
 
@@ -239,6 +204,7 @@ const heatmapOption = computed<EChartsOption | undefined>(() => {
     animationDuration: 360,
     grid: { top: 14, left: 48, right: 16, bottom: 52 },
     tooltip: {
+      confine: true,
       position: "top",
       backgroundColor: "#152132",
       borderColor: "#304868",
@@ -259,9 +225,10 @@ const heatmapOption = computed<EChartsOption | undefined>(() => {
       left: "center",
       bottom: 4,
       itemWidth: 12,
-      itemHeight: 160,
+      itemHeight: 110,
+      text: [formatValue(maxVal), formatValue(minVal)],
       textStyle: { color: "#5a6a82", fontSize: 10 },
-      inRange: { color: ["#eaf0fc", "#7aa7ff", "#f59e0b", "#c83636"] },
+      inRange: { color: ["#eaf2fb", "#9ebfe1", "#527fac", "#234777"] },
     },
     series: [{
       type: "heatmap",
@@ -285,11 +252,13 @@ const scatterOption = computed<EChartsOption | undefined>(() => {
     const isBreach = isMetricBreached(m0, x) || isMetricBreached(m1, y);
     (isBreach ? breachPts : normalPts).push([x, y, formatDate(p.time)]);
   }
+  if (!normalPts.length && !breachPts.length) return undefined;
   return {
     animationDuration: 360,
     grid: { top: 28, right: 24, bottom: 38, left: 52 },
     legend: { top: 0, right: 12, textStyle: { color: "#5a6a82", fontSize: 11 } },
     tooltip: {
+      confine: true,
       backgroundColor: "#152132",
       borderColor: "#304868",
       textStyle: { color: "#f0f5fc", fontSize: 12 },
@@ -380,8 +349,7 @@ onUnmounted(() => controller?.abort());
 </script>
 
 <style scoped>
-.twin-page { display: grid; gap: 16px; min-height: 280px; }
-.twin-page{align-content:start}.twin-tabs{display:flex;gap:5px;border-bottom:1px solid var(--border)}.twin-tabs button{padding:8px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);cursor:pointer}.twin-tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:650}
+.twin-page { min-width: 0; display: grid; align-content: start; gap: 12px; min-height: 240px; }
 .twin-error { display: grid; gap: 10px; justify-items: start; }
 .error-actions { display: flex; gap: 8px; }
 .twin-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; }
@@ -409,46 +377,69 @@ onUnmounted(() => controller?.abort());
 .action-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .action-btn.primary:hover { background: var(--accent-hover); color: #fff; }
 
-.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
-.metric-card { display: grid; gap: 12px; }
-.metric-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.metric-name { font-size: 12.5px; color: var(--muted); font-weight: 600; }
-.metric-val { margin-top: 4px; font-size: clamp(24px, 2.5vw, 34px); font-weight: 740; color: var(--ink); letter-spacing: -.03em; }
-.metric-val small { margin-left: 5px; font-size: 13px; color: var(--muted); font-weight: 500; }
-.safety-badge { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 650; }
-.safety-badge.is-safe { background: #e8f5ef; color: #1e7a58; }
-.safety-badge.is-breached { background: #fdecec; color: #c83636; }
-
-.margin-bar-wrap { display: grid; gap: 6px; }
-.margin-labels { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
-.margin-track { height: 7px; border-radius: 999px; background: var(--inset); overflow: hidden; }
-.margin-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2254b8, #4f85ea); transition: width 420ms var(--ease-out); }
-.margin-fill.breached { background: linear-gradient(90deg, #d95f24, #c83636); }
-
-.metric-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+.twin-header .muted { margin: 3px 0 0; font-size: 12px; }
+.device-sheet { min-width: 0; border: 1px solid var(--border); border-radius: var(--panel-radius); background: var(--surface); overflow: hidden; }
+.sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; min-height: 27px; margin-bottom: 7px; }
+.sheet-head h2 { font-size: 15px; line-height: 1.35; }
+.section-meta, .axis-caption, .rate, .separator { color: var(--muted); }
+.section-meta, .axis-caption, .rate { font-size: 11.5px; }
+.readings, .chart-panel, .alerts-panel { min-width: 0; padding: 12px 16px; }
+.readings-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; text-align: left; }
+.readings-table th, .readings-table td { padding: 5px 8px; }
+.readings-table thead { background: var(--surface-raised); color: var(--muted); font-size: 11.5px; }
+.readings-table thead th { font-weight: 550; }
+.readings-table tbody tr + tr { border-top: 1px solid var(--border); }
+.reading { font-size: 18px; font-weight: 700; white-space: nowrap; }
+.reading small { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.channel-state { font-size: 12px; white-space: nowrap; }
+.status-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--muted); vertical-align: 1px; }
+.status-dot.is-safe { background: #218263; }
+.status-dot.is-breached { background: #bf463a; }
+.charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr)); border-block: 1px solid var(--border); }
+.chart-panel + .chart-panel { border-left: 1px solid var(--border); }
+.chart-panel .sheet-head { min-height: 38px; margin-bottom: 1px; }
+.axis-caption { margin: 2px 0 0; }
+.chart-panel :deep(.el-select) { width: 150px; }
+.chart-box { height: clamp(165px, 24vh, 235px); }
+.corr-pill, .count { color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.empty-note { display: grid; height: 100%; place-items: center; color: var(--muted); font-size: 13px; }
+.empty-alerts { margin: 0; padding: 8px 0; color: var(--muted); font-size: 13px; }
+.incident-list { list-style: none; margin: 0; padding: 0; }
+.incident-row { display: grid; grid-template-columns: auto minmax(10em, 1fr) auto auto; align-items: center; gap: 6px 16px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.incident-row time, .incident-body p, .incident-values { color: var(--muted); }
+.incident-body p { font-size: 12px; line-height: 1.45; margin: 4px 0 0; }
+.incident-title, .incident-links { display: flex; align-items: center; gap: 8px; }
+.incident-title strong { font-size: 13px; }
+.incident-links a { color: var(--accent); font-weight: 650; padding-block: 5px; }
+.incident-links a:hover { text-decoration: underline; }
+@media (max-width: 1100px) {
+  .incident-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .incident-body { grid-column: 1; grid-row: span 2; }
+  .incident-row time { grid-column: 2; grid-row: 1; text-align: right; }
+  .incident-links { justify-content: flex-end; }
 }
-.metric-stats dt { font-size: 11px; color: var(--muted); }
-.metric-stats dd { margin: 3px 0 0; font-size: 14px; font-weight: 680; color: var(--ink); }
-
-.charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; }
-.chart-panel { display: flex; flex-direction: column; }
-.chart-panel :deep(.el-select) { width: 170px; }
-.chart-box { height: 270px; min-height: 220px; }
-.corr-pill { padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 680; }
-
-.incident-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.incident-row { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); display: grid; gap: 6px; }
-.inc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.inc-head span { margin-left: auto; color: var(--muted); font-size: 12px; }
-.inc-action { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
-.inc-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
-.inc-links span { color: var(--ink); font-weight: 600; margin-right: auto; }
-.inc-links a { color: var(--accent); font-weight: 650; }
-.inc-links a:hover { text-decoration: underline; }
+@container device-sheet (max-width: 760px) {
+  .readings-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .readings-table tbody { display: grid; gap: 4px; }
+  .readings-table tbody tr { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: center; gap: 3px 8px; padding: 6px 0; }
+  .readings-table th, .readings-table td { padding: 0; }
+  .readings-table td[data-label]::before { display: block; content: attr(data-label); font-size: 11px; color: var(--muted); }
+  .readings-table .reading::before { display: none; }
+  .readings-table .channel-state { grid-row: 1; grid-column: 3 / 5; text-align: right; }
+}
+.device-sheet { container: device-sheet / inline-size; }
+@container device-sheet (max-width: 630px) {
+  .charts-grid { grid-template-columns: 1fr; }
+  .chart-panel + .chart-panel { border-left: 0; border-top: 1px solid var(--border); }
+  .chart-box { height: 185px; }
+  .readings, .chart-panel, .alerts-panel { padding: 10px 12px; }
+  .incident-row { grid-template-columns: 1fr; }
+  .incident-row time, .incident-body { grid-row: auto; grid-column: auto; text-align: left; }
+  .incident-links { justify-content: flex-start; }
+}
+@media (max-width: 650px) {
+  .twin-header { gap: 7px; }
+  .header-actions { gap: 5px; }
+  .action-btn { padding: 6px 8px; font-size: 12px; }
+}
 </style>
