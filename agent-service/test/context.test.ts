@@ -43,7 +43,7 @@ test('a follow-up requesting pressure history cannot substitute the previous ove
   assert.ok(completionIssues(followup, '压力末值见 [H1E1]', context).some((item) => item.includes('pressure')));
   followup.evidence = turn(1).evidence;
   assert.ok(completionIssues(followup, '见 [E1]', context).some((item) => item.includes('pressure')));
-  followup.evidence[0].data = { metric: 'pressure', series: [] };
+  followup.evidence[0].data = { deviceCode: 'RHF-01', sampleCount: 2, metric: 'pressure', series: [] };
   assert.deepEqual(completionIssues(followup, '压力历史见 [E1]，前次数据见 [H1E1]', context), []);
 });
 test('evidence policy requires real metric tools for a follow-up but leaves a history summary free to answer', () => {
@@ -52,7 +52,7 @@ test('evidence policy requires real metric tools for a follow-up but leaves a hi
   assert.equal(requiredEvidenceTool(task, context), 'get_overview');
   task.evidence.push({ ...turn(1).evidence[0], tool: 'get_overview', data: {} });
   assert.equal(requiredEvidenceTool(task, context), 'query_metric_history');
-  task.evidence.push({ ...turn(1).evidence[0], data: { metric: 'pressure' } });
+  task.evidence.push({ ...turn(1).evidence[0], data: { deviceCode: 'RHF-01', metric: 'pressure', sampleCount: 2 } });
   assert.equal(requiredEvidenceTool(task, context), undefined);
   assert.equal(requiredEvidenceTool({ ...task, evidence: [], prompt: '总结前两轮的排查结论' }, context), undefined);
   assert.equal(requiredEvidenceTool({ ...task, prompt: '计算炉温与转速的相关系数' }, context), 'compare_metrics');
@@ -61,11 +61,11 @@ test('a change analysis cannot accept a one-point historical query', () => {
   const context = conversationContext([turn(1)]);
   const task = { ...turn(2), prompt: '继续查同期烟道静压，说明变化趋势', evidence: [
     { ...turn(1).evidence[0], tool: 'get_overview', data: {} },
-    { ...turn(1).evidence[0], id: 'E2', data: { metric: 'pressure', sampleCount: 1 } },
+    { ...turn(1).evidence[0], id: 'E2', data: { deviceCode: 'RHF-01', metric: 'pressure', sampleCount: 1 } },
   ] };
   assert.equal(requiredEvidenceTool(task, context), 'query_metric_history');
   assert.ok(completionIssues(task, '压力见 [E2]', context).some((issue) => issue.includes('至少两个')));
-  task.evidence[1].data = { metric: 'pressure', sampleCount: 2016 };
+  task.evidence[1].data = { deviceCode: 'RHF-01', metric: 'pressure', sampleCount: 2016 };
   assert.equal(requiredEvidenceTool(task, context), undefined);
   assert.deepEqual(completionIssues(task, '压力变化见 [E2]，历史见 [H1E1]', context), []);
 });

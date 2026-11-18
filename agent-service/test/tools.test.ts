@@ -42,7 +42,7 @@ test('tools refuse unauthorized equipment before history request and keep bearer
 test('knowledge retrieval returns traceable matching sections and honest empty results', async () => {
   const sections = await searchKnowledge('引风机转速下降和炉温升高');
   assert.ok(sections.some((item) => item.title.includes('加热炉')));
-  assert.ok(sections.every((item) => item.source.includes('项目演示知识') && item.id.includes('#')));
+  assert.ok(sections.every((item) => item.source === '热轧产线回放分析指引' && item.id.includes('#')));
   assert.deepEqual(await searchKnowledge('nonexistentxyz'), []);
 });
 

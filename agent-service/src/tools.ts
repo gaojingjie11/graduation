@@ -80,11 +80,11 @@ export function industrialTools(api: IndustrialClient) {
           left: { deviceCode: leftCode, metric: leftMetric, unit: ls.unit, ...metricSummary(left.points, leftMetric, ls.threshold, direction(left.overview, leftCode, leftMetric)) },
           right: { deviceCode: rightCode, metric: rightMetric, unit: rs.unit, ...metricSummary(right.points, rightMetric, rs.threshold, direction(right.overview, rightCode, rightMetric)) } };
       }),
-    defineTool('search_knowledge', '检索运维知识', '检索本项目演示排查指引。返回带文档与章节来源的知识片段，作为建议依据。',
+    defineTool('search_knowledge', '检索运维知识', '检索本项目热轧排查指引。返回带文档与章节来源的知识片段，作为建议依据。',
       Type.Object({ query: Type.String({ minLength: 2, maxLength: 500 }) }), async ({ query }) => {
         const chunks = await searchKnowledge(query);
-        return { kind: 'knowledge', title: '运维知识检索', source: '项目演示知识 v1 · 本地关键词检索',
-          summary: `命中 ${chunks.length} 个相关章节`, chunks };
+        return { kind: 'knowledge', title: '运维知识检索', source: '热轧产线回放分析指引',
+          summary: `${chunks.length ? '命中 ' + chunks.length + ' 个相关章节' : '项目知识库中没有匹配章节'}`, chunks };
       }),
   ];
 }
