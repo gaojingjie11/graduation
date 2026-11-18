@@ -8,12 +8,12 @@
       <header class="overview-heading">
         <div>
           <h1>运行总览</h1>
-          <p>{{ overview.workshop }}的设备、运行状态与数据</p>
+          <p>{{ overview.workshop }} · 设备运行与采样分析</p>
         </div>
         <div class="heading-actions">
           <RouterLink class="replay-link" to="/replay">
             <el-icon><VideoPlay /></el-icon>
-            时空回放剧场
+            时空回放
           </RouterLink>
           <RouterLink class="analysis-link" to="/agent">
             <el-icon><ChatDotRound /></el-icon>
@@ -29,7 +29,7 @@
           <dd><AnimatedNumber :value="overview.deviceCount" /> <small>台</small></dd>
         </div>
         <div class="health-stat stagger-in" style="--stagger: 1">
-          <dt>运行正常率</dt>
+          <dt>运行正常</dt>
           <dd class="normal-value">
             <span class="normal-pair">
               <AnimatedNumber :value="overview.normalCount" />
@@ -71,25 +71,8 @@
         </div>
 
         <div class="overview-content">
-          <section v-if="view === 'map'" class="facility-panel" aria-labelledby="facility-title">
-            <header class="surface-head facility-head">
-              <div><h2 id="facility-title">产线全景</h2><p>悬停查看因果耦合链路，点击进入数字孪生档案</p></div>
-              <RouterLink class="panel-link" to="/visualization"><el-icon><Monitor /></el-icon>可视化大屏</RouterLink>
-            </header>
-            <div v-if="overview.devices.length" class="facility-picker">
-              <el-select v-model="mapCode" aria-label="选择产线设备" size="small">
-                <el-option v-for="device in overview.devices" :key="device.code" :label="device.name" :value="device.code" />
-              </el-select>
-              <RouterLink v-if="mapCode" class="panel-link" :to="`/device/${encodeURIComponent(mapCode)}`">
-                设备档案 <el-icon><ArrowRight /></el-icon>
-              </RouterLink>
-            </div>
-            <div class="facility-body" tabindex="0" aria-label="产线工艺视图">
-              <WorkshopMap :devices="overview.devices" :alerts="overview.alerts" :selected-code="mapCode" />
-            </div>
-          </section>
-
-          <section v-if="view !== 'trend'" class="attention-panel" aria-labelledby="attention-title">
+          <LineAtlas v-if="view === 'map'" :overview="overview" />
+          <section v-if="view === 'alerts'" class="attention-panel" aria-labelledby="attention-title">
             <header class="surface-head">
               <div>
                 <h2 id="attention-title">近期重点告警</h2>
@@ -155,20 +138,20 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, Bell, ChatDotRound, CircleCheck, DataLine, Grid, Monitor, VideoPlay } from "@element-plus/icons-vue";
+import { ArrowRight, Bell, ChatDotRound, CircleCheck, DataLine, Grid, VideoPlay } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import type { EChartsOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
-import WorkshopMap from "./WorkshopMap.vue";
+import LineAtlas from "./LineAtlas.vue";
 import { errorMessage, getHistory, getOverview } from "../../api/thesis";
 import type { Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText, statusType } from "../thesis/format";
 import { isUpperBoundMetric } from "../thesis/metrics";
 
 const views = [
-  { key: "map", label: "产线设备", icon: Grid },
+  { key: "map", label: "产线总览", icon: Grid },
   { key: "trend", label: "指标趋势", icon: DataLine },
   { key: "alerts", label: "告警", icon: Bell },
 ] as const;
@@ -179,7 +162,7 @@ const error = ref("");
 const trendBusy = ref(false);
 const trendError = ref("");
 const trendReload = ref(0);
-const mapCode = ref("");
+
 const trendCode = ref("");
 const metricKey = ref("");
 const points = ref<Point[]>([]);
@@ -288,9 +271,6 @@ async function load(force = false) {
   error.value = "";
   try {
     overview.value = await getOverview(force);
-    if (!overview.value.devices.some(device => device.code === mapCode.value)) {
-      mapCode.value = overview.value.devices[0]?.code ?? "";
-    }
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {
@@ -430,7 +410,7 @@ onMounted(() => load());
 }
 .view-switch button:hover { background: var(--page); }
 .view-switch button[aria-pressed="true"] { border-color: var(--border); background: var(--surface); color: var(--accent); box-shadow: 0 2px 5px #1521320b; }
-.overview :is(a, button, .facility-body):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.overview :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .snapshot { color: var(--muted); font-size: 11px; text-align: right; }
 .snapshot time { white-space: nowrap; }
 .overview-content {
@@ -439,8 +419,7 @@ onMounted(() => load());
   grid-template-columns: minmax(0, 1fr);
   flex: 1;
 }
-.view-map .attention-panel { display: none; }
-.facility-panel, .attention-panel, .trends-panel {
+.attention-panel, .trends-panel {
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -449,17 +428,6 @@ onMounted(() => load());
 }
 .surface-head { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .surface-head h2 { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.35; font-weight: 680; }
-.facility-head { align-items: center; margin-bottom: 10px; }
-.facility-head > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
-.facility-head p { margin: 0; }
-.facility-picker { display: none; }
-.facility-body { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; border-radius: 10px; }
-.facility-body :deep(.workshop-map) { display: flex; flex-direction: column; min-height: 100%; border-color: var(--border); background: var(--surface-raised); }
-.facility-body :deep(.map-head), .facility-body :deep(.scada-inspector) { flex: none; }
-.facility-body :deep(.scada-wrap) { display: flex; flex: 1; flex-direction: column; min-height: 0; justify-content: space-between; }
-.facility-body :deep(.scada-svg) { flex: 1; height: 100%; min-height: 0; }
-.facility-body :deep(.map-chart) { min-height: 135px; max-height: min(30dvh, 295px); }
-
 .attention-panel { background: #f8fafd; }
 .attention-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0; }
 .attention-list li { border-top: 1px solid var(--border); }
@@ -484,16 +452,6 @@ onMounted(() => load());
 .trend-region { position: relative; min-height: 140px; flex: 1; }
 .trend-region :deep(.el-alert) { margin-bottom: 8px; }
 .trend-chart { position: absolute; inset: 0; }
-@container (min-width: 860px) {
-  .view-map .overview-content { grid-template-columns: minmax(0, 1fr) minmax(270px, .38fr); }
-  .view-map .attention-panel { display: flex; border-inline-start: 1px solid var(--border); }
-}
-@container (max-width: 680px) {
-  .facility-picker { display: flex; flex: none; gap: 6px; align-items: center; margin-bottom: 8px; }
-  .facility-picker .el-select { width: min(205px, 63%); }
-  .facility-picker .panel-link { padding-block: 4px; }
-  .facility-body :deep(.scada-inspector) { display: none; }
-}
 @container (max-width: 520px) {
   .overview { gap: 9px; }
   .overview-heading p { font-size: 11px; }
@@ -514,7 +472,9 @@ onMounted(() => load());
   .snapshot time { display: block; }
   .surface-head h2 { font-size: 14px; }
   .trend-value { margin-left: 0; }
-  .facility-body :deep(.scada-svg) { min-width: min(460px, 136%); }
-  .facility-body :deep(.map-title) { flex-wrap: wrap; }
+}
+@container (min-width:721px) {
+  .summary-strip > div { grid-template-columns:auto 1fr; align-items:center; justify-items:start; gap:12px; padding-block:11px; }
+  .summary-strip dd.normal-value {width:100%}.health-ring {width:25px;height:25px}
 }
 </style>

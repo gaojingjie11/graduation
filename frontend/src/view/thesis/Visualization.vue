@@ -57,7 +57,7 @@
         </span>
       </div>
 
-      <div class="board-grid" :class="{ 'wide-overview': wideLayout && showMap, 'device-view': view === 'devices' }">
+      <div class="board-grid" :class="{ 'wide-overview': wideLayout && showMap && !mapFocus, 'device-view': view === 'devices' }">
         <section v-if="showDevices" class="panel devices-panel" aria-labelledby="devices-title">
           <div class="panel-head">
             <div><h2 id="devices-title">监测设备</h2><p>{{ visibleDevices.length }} 台授权设备</p></div>
@@ -85,13 +85,14 @@
 
         <section v-if="showMap" class="panel map-panel" aria-labelledby="map-title">
           <div class="panel-head">
-            <div><h2 id="map-title">产线工艺图</h2><p>{{ wideLayout ? "选择设备联动右侧曲线" : "选择设备，再查看趋势" }}</p></div>
+            <div><h2 id="map-title">三维产线</h2><p>{{ selectedArea || overview.workshop }} · {{ visibleDevices.length }} 台设备</p></div>
+            <button v-if="wideLayout" type="button" class="board-action" :aria-pressed="mapFocus" @click="mapFocus = !mapFocus">{{ mapFocus ? "恢复分栏" : "展开产线" }}</button>
             <button v-if="!wideLayout && selectedDevice" class="board-action" type="button" @click="view = 'trend'">
               <el-icon><TrendCharts /></el-icon>查看趋势
             </button>
           </div>
           <div class="map-scroll">
-            <WorkshopMap :devices="overview.devices" :alerts="overview.alerts" screen :selected-code="selectedCode" @select="selectDevice" />
+            <WorkshopMap :devices="visibleDevices" :alerts="overview.alerts" screen :selected-code="selectedCode" @select="selectDevice" />
           </div>
           <div class="map-footer" aria-label="设备状态图例">
             <span v-for="state in states" :key="state" class="status" :class="state"><i />{{ statusText[state] }}</span>
@@ -203,9 +204,10 @@ const views = [
 const view = ref<(typeof views)[number]["id"]>("overview");
 const desktopMedia = window.matchMedia("(min-width: 1100px)");
 const wideLayout = ref(desktopMedia.matches);
+const mapFocus = ref(false);
 const showMap = computed(() => view.value === "overview");
-const showDevices = computed(() => view.value === "devices" || (showMap.value && wideLayout.value));
-const showTrend = computed(() => view.value === "trend" || (showMap.value && wideLayout.value));
+const showDevices = computed(() => view.value === "devices" || (showMap.value && wideLayout.value && !mapFocus.value));
+const showTrend = computed(() => view.value === "trend" || (showMap.value && wideLayout.value && !mapFocus.value));
 const overview = ref<Overview>();
 const loading = ref(true);
 const overviewError = ref("");
@@ -547,7 +549,7 @@ onUnmounted(() => {
 .active-scope { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--board-muted); font-size: 12px; }
 .active-scope .status { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .board-grid { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; gap: var(--board-panel-gap); }
-.board-grid.wide-overview { grid-template-columns: minmax(180px, .82fr) minmax(0, 2.04fr) minmax(276px, 1.35fr); }
+.board-grid.wide-overview { grid-template-columns: minmax(178px, .75fr) minmax(0, 2.7fr) minmax(260px, 1.12fr); }
 .panel {
   display: flex;
   flex-direction: column;

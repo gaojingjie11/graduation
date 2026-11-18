@@ -233,7 +233,7 @@
                 aria-label="选择设备范围"
                 @change="changeDeviceScope"
               >
-                <template #prefix><el-icon><Aim /></el-icon></template>
+                <template #prefix><el-icon><Aim /></el-icon><span class="scope-caption">设备范围</span></template>
                 <template v-if="selectedId" #header>
                   <span class="scope-menu-hint">切换范围会开启新会话</span>
                 </template>

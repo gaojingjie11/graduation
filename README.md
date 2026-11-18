@@ -2,14 +2,18 @@
 
 基于锐通前端 Vue 3、Element Plus 和 ECharts，以及后端 Gin 工程改造的毕设本地版。前端沿用锐通源码的居中登录、左侧设备树、顶部页签、设备查询和历史记录表。演示范围覆盖热轧一线的板坯加热、烟气系统、轧制输送和层流冷却。
 
+运行总览使用按授权设备绘制的 Three.js 产线。点击设备或定位告警后，可沿采样时间轴查看当时的读数，带着设备、指标和时段打开数据中心或 AI 草稿。三维模型按工艺编排，浏览器缺少 WebGL 时自动切换到工艺流图。
+
 工作台右上角的「可视化大屏」进入独立的 `/visualization` 页面。页面沿用原 Web 的独立可视化入口与实验室可视化项目的中心工艺图、两侧设备及指标面板，提供工段筛选、设备联动、指标切换、24 小时 / 3 天 / 7 天趋势、告警详情跳转和浏览器全屏。大屏与工作台共用当前登录权限。
 
 ## 本地启动
 
-本机 PostgreSQL 使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。启动数据库和后端。
+本机 PostgreSQL 由 Apple container 管理，使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。启动数据库和后端。
 
 ```sh
-docker start superbiz-postgres
+container system start
+container start superbiz-postgres
+container exec superbiz-postgres pg_isready -d industrial_thesis
 cd backend
 go run .
 ```

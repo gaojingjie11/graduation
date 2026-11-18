@@ -125,11 +125,11 @@ const tiltStyle = computed(() => ({
 svg { display: block; width: 100%; overflow: visible; }
 .flow-station {
   opacity: 0.6;
-  transition: opacity 380ms var(--ease-out), filter 380ms var(--ease-out), transform 380ms var(--ease-out);
+  transition: opacity 380ms var(--ease-out), filter 380ms var(--ease-out), translate 380ms var(--ease-out);
 }
-.focus-devices .station-devices { opacity: 1; transform: translate(173px, 203px); filter: drop-shadow(0 8px 18px #2254b81f); }
-.focus-data .station-data { opacity: 1; transform: translate(435px, 153px); filter: drop-shadow(0 8px 18px #2254b81f); }
-.focus-ai .station-ai { opacity: 1; transform: translate(696px, 203px); filter: drop-shadow(0 8px 18px #2254b824); }
+.focus-devices .station-devices { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b81f); }
+.focus-data .station-data { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b81f); }
+.focus-ai .station-ai { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b824); }
 .flow-trace { stroke-dasharray: 750; stroke-dashoffset: 0; animation: draw-flow 1.3s var(--ease-out) both; }
 .flow-stream { animation: packet-stream 2.2s linear infinite; }
 .beacon-dot { animation: beacon-soft 2.2s ease-in-out infinite; }
@@ -141,6 +141,7 @@ svg { display: block; width: 100%; overflow: visible; }
 @keyframes ground-reveal { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .flow-trace, .flow-stream, .beacon-dot, .ground { animation: none; }
-  .flow-station, .industrial-flow { transition: none; transform: none !important; }
+  .flow-station { transition: none; translate:none; }
+  .industrial-flow { transition:none; transform:none!important; }
 }
 </style>

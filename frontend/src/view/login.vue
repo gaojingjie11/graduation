@@ -13,7 +13,7 @@
       <section class="login-story" aria-label="平台能力">
         <div class="story-copy">
           <h1>热轧产线<br />数据工作空间</h1>
-          <p>查看设备状态、回放时空演进，或让 AI 追踪异常根因。</p>
+          <p>沿产线查看设备和历史读数，带着告警时段进入 AI 分析。</p>
         </div>
         <div class="flow-frame"><IndustrialFlow :active="activeStage" :parallax-x="parallax.x" :parallax-y="parallax.y" /></div>
         <div class="capability-switch" role="group" aria-label="了解平台能力">
@@ -67,7 +67,7 @@ import ProductMark from "../compoents/identity/ProductMark.vue";
 const activeStage = ref<'devices' | 'data' | 'ai'>('data');
 const parallax = reactive({ x: 0, y: 0 });
 const stages = [
-  { key: 'devices', name: '设备连接', icon: Connection, detail: '从加热炉到层流冷却，完整呈现在线状态与热工负荷。' },
+  { key: 'devices', name: '设备连接', icon: Connection, detail: '从加热炉到层流冷却，查看授权设备与末次采样状态。' },
   { key: 'data', name: '数据洞察', icon: DataLine, detail: '沿着 7 天时间线回放演化过程，量化指标越限与相关性。' },
   { key: 'ai', name: '智能分析', icon: MagicStick, detail: '联动设备采样与排查规程，由多智能体输出可核验依据。' },
 ] as const;
@@ -113,8 +113,8 @@ async function loginHome() {
 
 <style scoped>
 .login { min-height: 100dvh; position: relative; isolation: isolate; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; background: #edf2f8; color: var(--ink); }
-.login::before { content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(ellipse at 74% 38%, #fdfefe 0%, #f1f5fb80 35%, transparent 62%), linear-gradient(135deg, #f5f8fc 0%, #e7eef7 62%, #dde6f3 100%); }
-.login::after { content: ""; pointer-events: none; z-index: -1; position: absolute; width: 68vw; height: 68vw; border: 1px solid #b4c1d622; border-radius: 50%; left: -24vw; bottom: -50vw; box-shadow: 0 0 0 95px #c4cede0a, 0 0 0 96px #b4c1d615, 0 0 0 190px #c4cede08, 0 0 0 191px #b4c1d610; }
+.login::before {content:"";position:absolute;inset:0;z-index:-2;background:radial-gradient(ellipse at 30% 48%,#fbfaf3,transparent 70%),linear-gradient(110deg,#ebece4,#dce4e2)}
+.login::after {content:"";pointer-events:none;position:absolute;inset:0;z-index:-1;background-image:linear-gradient(#687d8510 1px,transparent 1px),linear-gradient(90deg,#687d8510 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(90deg,black,transparent 82%)}
 .login-light { pointer-events: none; position: absolute; z-index: -1; width: 520px; height: 340px; left: -160px; bottom: -50px; background: #e28654; opacity: .16; filter: blur(95px); }
 .login-masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: none; padding: 30px clamp(28px, 5.5vw, 100px) 10px; }
 .login-brand { display: flex; align-items: center; gap: 12px; }
@@ -126,7 +126,7 @@ async function loginHome() {
 .login-main { width: 100%; max-width: 1620px; margin: auto; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 390px); align-items: center; gap: clamp(40px, 7vw, 112px); padding: 28px clamp(28px, 7.5vw, 130px) 16px clamp(28px, 5.5vw, 100px); }
 .login-story { min-width: 0; align-self: center; }
 .story-copy { position: relative; z-index: 2; padding-left: 4px; }
-.story-copy h1 { font-size: clamp(40px, 3.8vw, 64px); line-height: 1.24; font-weight: 600; letter-spacing: -.035em; color: #28364d; }
+.story-copy h1 { font-size: clamp(40px, 3.8vw, 64px); line-height: 1.24; font-weight: 600; letter-spacing: -.035em; color: #243b40; }
 .story-copy p { color: var(--muted); margin-top: 18px; font-size: 14px; line-height: 1.7; }
 .flow-frame { margin: -22px -64px -28px -24px; }
 .capability-switch { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 560px; gap: 4px; border-bottom: 1px solid #c8d3e4; }
@@ -139,15 +139,15 @@ async function loginHome() {
 .stage-dot { height: 5px; width: 5px; margin-left: auto; border-radius: 50%; background: transparent; }
 [aria-pressed="true"] .stage-dot { background: var(--accent); }
 .capability-detail { color: #62718a; font-size: 12px; margin: 13px 0 0 8px; line-height: 1.7; min-height: 21px; }
-.login-panel { position: relative; padding: 38px 32px 27px; background: #ffffffb8; border: 1px solid #ffffff; border-radius: 24px; box-shadow: 0 30px 70px #4b638b16, 0 4px 12px #4b638b07, inset 0 0 0 1px #f9fbff; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); animation: panel-reveal 650ms var(--ease-out) both; }
-.login-panel::before { content: ""; position: absolute; inset: -9px; z-index: -1; border: 1px solid #ffffff88; border-radius: 32px; pointer-events: none; }
+.login-panel {position:relative;padding:38px 32px 27px;background:linear-gradient(145deg,#2e444c,#192c34 75%);color:#edf4f2;border:1px solid #47616a;border-radius:6px 22px 6px 6px;box-shadow:0 18px 40px #24383c24;animation:panel-reveal 480ms var(--ease-out) both}
+.login-panel::before {content:"";position:absolute;left:32px;top:-1px;width:54px;height:3px;background:#e2a16c}
 .login-heading { margin-bottom: 27px; }
 .login-heading h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; line-height: 1.25; }
-.login-heading p { margin-top: 9px; color: var(--muted); font-size: 13px; }
+.login-heading p { margin-top: 9px; color: #c0d0d0; font-size: 13px; }
 .login-message { margin-bottom: 15px; border-radius: 9px; }
 .login-panel :deep(.el-form-item) { margin-bottom: 20px; }
-.login-panel :deep(.el-form-item__label) { font-weight: 550; font-size: 13px; color: #3f4d64; margin-bottom: 7px; line-height: 20px; }
-.login-panel :deep(.el-input__wrapper) { padding-inline: 14px; min-height: 49px; background: #f9fbfdd9; border-radius: 10px; box-shadow: 0 0 0 1px #d5ddeb inset, 0 1px 1px #fff; }
+.login-panel :deep(.el-form-item__label) { font-weight: 550; font-size: 13px; color: #d9e4e2; margin-bottom: 7px; line-height: 20px; }
+.login-panel :deep(.el-input__wrapper) { padding-inline: 14px; min-height: 49px; background: #f0f5f3; border-radius: 10px; box-shadow: 0 0 0 1px #d5ddeb inset, 0 1px 1px #fff; }
 .login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px #a5b4d3 inset; }
 .login-panel :deep(.el-input__wrapper.is-focus) { background: #fff; }
 .login-panel :deep(.el-input__prefix) { color: #7788a6; margin-right: 4px; }
@@ -156,7 +156,7 @@ async function loginHome() {
 .login-submit :deep(>span) { width: 100%; display: flex; justify-content: space-between; }
 .login-submit .el-icon { transition: transform 180ms ease; }
 .login-submit:hover .el-icon { transform: translateX(3px); }
-.login-access { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11px; color: #73819a; margin-top: 23px; padding-top: 18px; border-top: 1px solid #dce3ef; }
+.login-access { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11px; color: #bfd0d0; margin-top: 23px; padding-top: 18px; border-top: 1px solid #4b6269; }
 @keyframes panel-reveal { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 @media (min-width: 960px) and (max-height: 740px) { .login { min-height: 600px; } .login-masthead { padding-top: 20px; } .login-main { padding-block: 10px; } .story-copy h1 { font-size: 42px; } .flow-frame { margin-top: -26px; margin-bottom: -38px; } .login-panel { padding-top: 24px; } }
 @media (max-width: 1050px) and (min-width: 960px) { .login-main { gap: 35px; padding-right: 40px; } .story-copy h1 { font-size: 38px; } .flow-frame { margin-inline: -50px; } .story-copy p { font-size: 12px; } }
@@ -170,6 +170,10 @@ async function loginHome() {
   .login { height: auto; min-height: 100dvh; overflow: visible; }
   .login-main { flex: 1; gap: 16px; }
   .story-copy p { display: none; }
+}
+@media (min-width:960px){
+  .flow-frame{margin:0 0 -4px -10px}
+  .flow-frame :deep(svg){height:clamp(190px,39dvh,370px);overflow:hidden}
 }
 @media (prefers-reduced-motion: reduce) { .login-panel { animation: none; } .capability-switch button::after, .login-submit .el-icon { transition: none; } }
 </style>

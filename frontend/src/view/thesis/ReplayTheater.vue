@@ -5,7 +5,7 @@
         <span class="theater-badge"><i />时空演进回放</span>
         <div>
           <h1>热轧产线故障演进剧场</h1>
-          <p>真实 7 天 × 5 分钟采样序列联动回放 · UTC+8</p>
+          <p>历史设备采样联动回放 · UTC+8</p>
         </div>
       </div>
 
@@ -31,7 +31,10 @@
       <el-button type="primary" @click="loadAll(true)">重试加载</el-button>
     </div>
 
-    <div v-else-if="ready" class="theater-grid">
+    <div v-if="ready" class="mobile-panes" role="group" aria-label="切换回放面板">
+      <button v-for="p in panes" :key="p.key" :aria-pressed="pane === p.key" @click="pane = p.key">{{ p.label }}</button>
+    </div>
+    <div v-if="ready" class="theater-grid" :class="'show-'+pane">
       <!-- Left: Physics-driven Animated Rolling Line Twin -->
       <section class="theater-stage" aria-label="动态产线孪生舞台">
         <div class="stage-bar">
@@ -206,7 +209,7 @@
       <aside class="theater-scope" aria-label="双通道同步波形与关联探测">
         <div class="scope-head">
           <div>
-            <h2>同步示波与因果探测</h2>
+            <h2>同步趋势与相关性</h2>
             <p>观察主光标前后 {{ windowHours }} 小时对齐曲线与相关系数</p>
           </div>
           <div class="win-pills" role="group" aria-label="观察窗宽">
@@ -261,7 +264,7 @@
           <RouterLink class="scope-link" :to="`/device/${encodeURIComponent(selectedDevice.code)}`">
             查看 {{ selectedDevice.name }} 孪生档案 <el-icon><ArrowRight /></el-icon>
           </RouterLink>
-          <RouterLink class="scope-link" :to="{ path: '/dataCenter', query: { code: selectedDevice.code } }">
+          <RouterLink v-if="leftChannel" class="scope-link" :to="{ path: '/dataCenter', query: { code:leftChannel.device.code, metric:leftChannel.metric.key, compare:rightChannelId || undefined, from:timeline[windowBounds.start], to:timeline[windowBounds.end], at:currentTime } }">
             前往数据中心 <el-icon><ArrowRight /></el-icon>
           </RouterLink>
         </div>
@@ -357,6 +360,8 @@ const historyByCode = ref<Record<string, Point[]>>({});
 const loading = ref(true);
 const error = ref("");
 
+const panes = [{key:'line',label:'产线回放'},{key:'chart',label:'趋势对照'}] as const;
+const pane = ref<'line'|'chart'>('line');
 const frameIndex = ref(0);
 const playing = ref(false);
 const speed = ref(4);
@@ -474,7 +479,7 @@ const rightBreached = computed(() => rightChannel.value ? isMetricBreached(right
 const windowBounds = computed(() => {
   const total = timeline.value.length;
   if (!total) return { start: 0, end: 0 };
-  const halfFrames = Math.round((windowHours.value * 12) / 2);
+  const halfFrames = Math.round((windowHours.value * 60 / (overview.value?.sampleMinutes || 5)) / 2);
   let start = Math.max(0, frameIndex.value - halfFrames);
   let end = Math.min(total - 1, start + halfFrames * 2);
   start = Math.max(0, end - halfFrames * 2);
@@ -613,7 +618,7 @@ const aiTarget = computed(() => {
   const to = timeline.value[end];
   const right = rightChannel.value;
   const prompt = right
-    ? `请结合回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），联合分析 ${left.device.name}（${left.device.code}）的${left.metric.name}与 ${right.device.name}（${right.device.code}）的${right.metric.name}变化时序及因果关联（观察到窗口相关系数 r=${windowCorrelation.value ?? "待核算"}），给出证据与排查建议。`
+    ? `请结合回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），联合分析 ${left.device.name}（${left.device.code}）的${left.metric.name}与 ${right.device.name}（${right.device.code}）的${right.metric.name}变化时序与统计相关性（观察到窗口相关系数 r=${windowCorrelation.value ?? "待核算"}），区分已观察到的事实和仍待核查的原因。`
     : `请结合回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），分析 ${left.device.name}（${left.device.code}）的${left.metric.name}越限演进过程与建议核查项。`;
   return {
     path: "/agent",
@@ -730,18 +735,19 @@ async function loadAll(force = false) {
     } else if (targetAlert) {
       selectedCode.value = targetAlert.deviceCode;
       const idx = alertFrameIndex(targetAlert);
-      frameIndex.value = Math.max(0, idx - 8);
+      frameIndex.value = Math.max(0, idx);
     } else if (ov.devices[0]) {
       selectedCode.value = ov.devices[0].code;
       frameIndex.value = Math.max(0, Math.floor((entries[0]?.[1].length ?? 1) * 0.85));
     }
 
-    if (ov.devices.some((d) => d.code === "RHF-01") && ov.devices.some((d) => d.code === "IDF-01")) {
-      leftChannelId.value = "RHF-01:temperature";
-      rightChannelId.value = "IDF-01:rpm";
-    } else if (ov.devices[0]) {
-      leftChannelId.value = `${ov.devices[0].code}:${ov.devices[0].metrics[0]?.key ?? ""}`;
-      if (ov.devices[0].metrics[1]) rightChannelId.value = `${ov.devices[0].code}:${ov.devices[0].metrics[1].key}`;
+    const initial = ov.devices.find(d => d.code === selectedCode.value);
+    if (initial) {
+      const focusMetric = targetAlert?.deviceCode === initial.code ? targetAlert.metric : initial.metrics[0]?.key;
+      leftChannelId.value = initial.code + ':' + (focusMetric ?? '');
+      const counterpart = initial.code === 'RHF-01' ? 'IDF-01:rpm' : initial.code === 'IDF-01' ? 'RHF-01:temperature' : '';
+      const other = initial.metrics.find(m => m.key !== focusMetric);
+      rightChannelId.value = counterpart && hasDev(counterpart.split(':')[0]) ? counterpart : other ? initial.code + ':' + other.key : '';
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause);
@@ -1025,7 +1031,13 @@ onUnmounted(() => {
   100% { transform: translate(948px, 200px); opacity: 0; }
 }
 
+.mobile-panes{display:none}
 @media (max-width: 1080px) {
+  .mobile-panes{display:flex;gap:4px}.mobile-panes button{background:var(--board-surface);color:var(--board-muted);border:1px solid var(--board-line);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:12px}.mobile-panes button[aria-pressed=true]{color:white;border-color:#789dc7}
+  .show-line .theater-scope,.show-chart .theater-stage{display:none}
+  .theater-scope,.theater-stage{overflow:auto}
+  .chapter-strip{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.chapter-pill{flex:none}
+
   .theater-grid { grid-template-columns: 1fr; }
   .chapter-strip { margin-left: 0; }
 }

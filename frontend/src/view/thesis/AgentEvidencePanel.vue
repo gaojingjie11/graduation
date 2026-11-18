@@ -3,8 +3,7 @@
   <aside v-if="docked && modelValue" class="docked-evidence" aria-label="同屏分析依据面板">
     <header class="docked-header">
       <div class="evidence-heading">
-        <span>分析依据</span>
-        <h2>数据有出处，过程可回看</h2>
+        <h2>分析依据</h2>
       </div>
       <button type="button" class="close-docked" aria-label="关闭分析依据面板" @click="emit('update:modelValue', false)">
         <el-icon><Close /></el-icon>
@@ -33,8 +32,7 @@
   >
     <template #header>
       <div class="evidence-heading">
-        <span>分析依据</span>
-        <h2>数据有出处，过程可回看</h2>
+        <h2>分析依据</h2>
       </div>
     </template>
 

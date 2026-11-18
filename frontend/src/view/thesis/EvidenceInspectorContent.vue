@@ -40,7 +40,7 @@
               <div class="evidence-chart">
                 <ChartCanvas :option="chartOption(item)!" :label="item.title + '采样趋势'" />
               </div>
-              <p class="chart-caption">展示工具返回的抽样趋势；统计值基于完整采样。</p>
+              <p class="chart-caption">曲线展示抽样点，统计值使用完整采样。</p>
             </template>
             <div v-if="knowledgeChunks(item).length" class="knowledge-chunks">
               <section v-for="chunk in knowledgeChunks(item)" :key="chunk.id">
@@ -50,9 +50,9 @@
               </section>
             </div>
             <RouterLink
-              v-if="safeLink(item.url)"
+              v-if="sourceLink(item)"
               class="source-link"
-              :to="item.url!"
+              :to="sourceLink(item)!"
               @click="emit('navigate')"
             >
               查看平台来源 <el-icon><ArrowRight /></el-icon>
@@ -103,6 +103,20 @@ defineProps<{
 const emit = defineEmits<{ "update:tab": [tab: "sources" | "process"]; retry: []; navigate: [] }>();
 
 const safeLink = (value?: string) => !!value && /^\/(homePage|dataCenter|alerts|device|replay)(\?|\/|$)/.test(value);
+interface RecordedChannel {
+  deviceCode?:string; metric?:string; from?:string; to?:string; firstBreach?:{time?:string};
+}
+function sourceLink(item:AgentEvidence) {
+  const data = item.data as (RecordedChannel & {kind?:string; left?:RecordedChannel;right?:RecordedChannel}) | null;
+  const left = data?.kind === 'comparison' ? data.left : data?.kind === 'history' ? data : undefined;
+  if (left && typeof left.deviceCode === 'string' && typeof left.metric === 'string' && left.from && left.to) {
+    const query = new URLSearchParams({code:left.deviceCode, metric:left.metric, from:left.from, to:left.to});
+    if (left.firstBreach?.time) query.set('at',left.firstBreach.time);
+    if (data?.right?.deviceCode && data.right.metric) query.set('compare',data.right.deviceCode+':'+data.right.metric);
+    return '/dataCenter?'+query.toString();
+  }
+  return safeLink(item.url) ? item.url : undefined;
+}
 const clock = (value: string) =>
   new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",

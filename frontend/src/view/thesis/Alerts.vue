@@ -74,6 +74,7 @@
           path: '/agent',
           query: {
             device: detail.deviceCode,
+            draft: '1',
             prompt: `针对告警「${detail.title}」（${detail.deviceName} ${detail.deviceCode}，触发时刻 ${formatDate(detail.occurredAt)}，读数 ${formatValue(detail.value)} ${detail.unit}，阈值 ${formatValue(detail.threshold)} ${detail.unit}），分析异常变化过程、关联设备影响及逐项排查步骤。`,
           },
         }"><el-icon><ChatDotRound /></el-icon><span>AI 协同排查</span></RouterLink>

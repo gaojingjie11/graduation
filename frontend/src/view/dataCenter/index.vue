@@ -48,6 +48,7 @@
         </div>
         <div v-if="device" class="filter-row window-row">
           <el-radio-group :model-value="windowKind" aria-label="选择时间窗口" @update:model-value="selectWindowKind">
+            <el-radio-button v-if="linkedWindow" value="selection">选定时段</el-radio-button>
             <el-radio-button value="all">全部记录</el-radio-button>
             <el-radio-button value="tail">末尾 12 小时</el-radio-button>
             <el-radio-button v-if="focusedAlert" value="incident">事发前后 2 小时</el-radio-button>
@@ -165,7 +166,7 @@ const catalogError = ref("");
 const historyBusy = ref(false);
 const historyError = ref("");
 const metricKey = ref("");
-const windowKind = ref<"all" | "tail" | "incident" | "custom">("all");
+const windowKind = ref<"all" | "tail" | "incident" | "custom" | "selection">("all");
 const activeView = ref<"trend" | "records">("trend");
 const timeLineVal = ref<[string, string] | null>(null);
 const queriedDates = ref<[string, string] | null>(null);
@@ -243,8 +244,16 @@ function isOutsideSampleRange(date: Date): boolean {
   const time = date.getTime();
   return time < startDay || time > endDay;
 }
+const linkedWindow = computed(() => {
+  const ov = overview.value;
+  if (!ov || !device.value || typeof route.query.from !== 'string' || typeof route.query.to !== 'string') return;
+  const from = Math.max(Date.parse(ov.start), Date.parse(route.query.from));
+  const to = Math.min(Date.parse(ov.end), Date.parse(route.query.to));
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) return;
+  return {from:new Date(from).toISOString(), to:new Date(to).toISOString()};
+});
 function selectWindowKind(value: string | number | boolean | undefined) {
-  if (value === "all" || value === "tail" || value === "incident") {
+  if (value === "all" || value === "tail" || value === "incident" || value === "selection") {
     windowKind.value = value;
     timeLineVal.value = null;
     queriedDates.value = null;
@@ -253,6 +262,7 @@ function selectWindowKind(value: string | number | boolean | undefined) {
 const range = computed(() => {
   const data = overview.value;
   if (!data) return undefined;
+  if (windowKind.value === "selection" && linkedWindow.value) return linkedWindow.value;
   const start = Date.parse(data.start);
   const end = Date.parse(data.end);
   let from = start;
@@ -299,11 +309,11 @@ const analysisTarget = computed(() => {
   };
 });
 
-watch([device, focusedAlert], ([current, alert]) => {
-  metricKey.value = alert?.metric ?? current?.metrics[0]?.key ?? "";
-  windowKind.value = alert ? "incident" : "all";
+watch([device, focusedAlert, () => route.fullPath], ([current, alert]) => {
+  metricKey.value = current?.metrics.find(m => m.key === route.query.metric)?.key ?? alert?.metric ?? current?.metrics[0]?.key ?? "";
+  windowKind.value = linkedWindow.value ? "selection" : alert ? "incident" : "all";
   compareSameType.value = false;
-  compareChannelId.value = "";
+  compareChannelId.value = crossChannelOptions.value.find(o => o.id === route.query.compare)?.id ?? "";
   onlyBreached.value = false;
   timeLineVal.value = null;
   queriedDates.value = null;
@@ -311,7 +321,7 @@ watch([device, focusedAlert], ([current, alert]) => {
 }, { immediate: true });
 
 watch([code, range, comparisonCode, retry], async ([selected, bounds, compared, retryCount], [prevSelected, prevBounds, prevCompared, prevRetry], onCleanup) => {
-  if (!selected || !bounds) return;
+  if (!device.value || !selected || !bounds) { points.value = []; comparisonPoints.value = []; historyBusy.value = false; return; }
   const controller = new AbortController();
   onCleanup(() => controller.abort());
   const force = retryCount !== (prevRetry ?? 0) && selected === prevSelected && bounds === prevBounds && compared === prevCompared;
@@ -371,6 +381,10 @@ const option = computed<EChartsOption | undefined>(() => {
   const marks = [];
   if (channel.threshold !== undefined) {
     marks.push({ name: "告警阈值", yAxis: channel.threshold, label: { formatter: `阈值 ${channel.threshold} ${channel.unit}` } });
+  }
+  const focus = typeof route.query.at === 'string' ? Date.parse(route.query.at) : NaN;
+  if (Number.isFinite(focus) && range.value && focus >= Date.parse(range.value.from) && focus <= Date.parse(range.value.to)) {
+    marks.push({name:'焦点时刻', xAxis:focus, label:{formatter:'焦点时刻'}});
   }
   const eventTime = event?.metric === channel.key ? Date.parse(event.occurredAt) : undefined;
   const trigger = points.value.find((point) => Date.parse(point.time) === eventTime);

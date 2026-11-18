@@ -17,7 +17,7 @@
             <code class="mono code-pill">{{ device.code }}</code>
             <el-tag :type="statusType[device.status]">{{ statusText[device.status] }}</el-tag>
           </div>
-          <p class="muted">{{ device.area }} · {{ device.type }} · 7 天 2,016 点数字孪生运行画像（UTC+8）</p>
+          <p class="muted">{{ device.area }} · {{ device.type }} · {{ formatValue(points.length) }} 个设备采样点（UTC+8）</p>
         </div>
 
         <div class="header-actions">
@@ -33,8 +33,10 @@
         </div>
       </header>
 
-      <!-- Dual Metric Safety Gauges -->
-      <div class="metric-grid">
+      <nav class="twin-tabs" aria-label="档案内容">
+        <button v-for="tab in sections" :key="tab.key" :aria-pressed="section === tab.key" @click="section = tab.key">{{ tab.label }}</button>
+      </nav>
+      <div v-if="section === 'metrics'" class="metric-grid">
         <article
           v-for="(item, idx) in metricCards"
           :key="item.metric.key"
@@ -45,19 +47,19 @@
             <div>
               <span class="metric-name">{{ item.metric.name }}</span>
               <div class="metric-val">
-                <AnimatedNumber :value="item.latest" :decimals="item.decimals" />
+                <span v-if="item.latest === undefined">—</span><AnimatedNumber v-else :value="item.latest" :decimals="item.decimals" />
                 <small>{{ item.metric.unit }}</small>
               </div>
             </div>
-            <div class="safety-badge" :class="item.breached ? 'is-breached' : 'is-safe'">
-              {{ item.metric.threshold !== undefined ? (item.breached ? "当前越限" : "安全可控") : "监测通道" }}
+            <div class="safety-badge" :class="item.latest === undefined ? '' : item.breached ? 'is-breached' : 'is-safe'">
+              {{ item.latest === undefined ? "无读数" : item.metric.threshold !== undefined ? (item.breached ? "当前越限" : "阈值内") : "监测通道" }}
             </div>
           </div>
 
-          <div v-if="item.metric.threshold !== undefined" class="margin-bar-wrap">
+          <div v-if="item.metric.threshold !== undefined && item.latest !== undefined" class="margin-bar-wrap">
             <div class="margin-labels">
               <span>{{ item.upperBound ? "上限阈值" : "下限阈值" }}：<b class="mono">{{ formatValue(item.metric.threshold) }} {{ item.metric.unit }}</b></span>
-              <span class="mono">7 天越限 {{ item.breachCount }} 次（{{ item.breachPct }}%）</span>
+              <span class="mono">越限 {{ item.breachCount }} 个采样点（{{ item.breachPct }}%）</span>
             </div>
             <div class="margin-track">
               <div class="margin-fill" :class="{ breached: item.breached }" :style="{ width: `${item.gaugePct}%` }" />
@@ -65,28 +67,28 @@
           </div>
 
           <dl class="metric-stats">
-            <div><dt>7 天最低</dt><dd class="mono">{{ formatValue(item.min) }}</dd></div>
-            <div><dt>7 天最高</dt><dd class="mono">{{ formatValue(item.max) }}</dd></div>
-            <div><dt>均值</dt><dd class="mono">{{ formatValue(item.avg) }}</dd></div>
+            <div><dt>7 天最低</dt><dd class="mono">{{ item.min === undefined ? "—" : formatValue(item.min) }}</dd></div>
+            <div><dt>7 天最高</dt><dd class="mono">{{ item.max === undefined ? "—" : formatValue(item.max) }}</dd></div>
+            <div><dt>均值</dt><dd class="mono">{{ item.avg === undefined ? "—" : formatValue(item.avg) }}</dd></div>
             <div><dt>采样点数</dt><dd class="mono">{{ formatValue(points.length) }}</dd></div>
           </dl>
         </article>
       </div>
 
       <!-- Visual Grid: 7x24 Heatmap + Physical Coupling Scatter -->
-      <div class="charts-grid">
+      <div v-if="section === 'charts'" class="charts-grid">
         <section class="panel chart-panel stagger-in" style="--stagger: 2">
           <header class="panel-head">
             <div>
-              <h2>7 × 24 小时运行热力矩阵</h2>
-              <p>每小时均值的 7 天时段分布，快速识别突升或恢复窗口</p>
+              <h2>分日逐时均值</h2>
+              <p>按采样日期和小时比较指标水平</p>
             </div>
             <el-select v-model="heatmapMetricKey" size="small" aria-label="选择热力图指标">
               <el-option v-for="m in device.metrics" :key="m.key" :label="`${m.name} (${m.unit})`" :value="m.key" />
             </el-select>
           </header>
           <div class="chart-box">
-            <ChartCanvas v-if="heatmapOption" :option="heatmapOption" label="7x24 小时热力图" />
+            <ChartCanvas v-if="heatmapOption" :option="heatmapOption" label="逐日小时均值热力图" />
           </div>
         </section>
 
@@ -94,7 +96,7 @@
           <header class="panel-head">
             <div>
               <h2>双指标物理工况散点与耦合</h2>
-              <p>{{ device.metrics[0].name }} × {{ device.metrics[1].name }}（实测样本分布）</p>
+              <p>{{ device.metrics[0].name }} × {{ device.metrics[1].name }}（历史采样分布）</p>
             </div>
             <span v-if="pairCorrelation !== null" class="corr-pill mono">
               相关系数 r = {{ pairCorrelation > 0 ? `+${pairCorrelation}` : pairCorrelation }}
@@ -107,7 +109,7 @@
       </div>
 
       <!-- Equipment Incident Timeline -->
-      <section class="panel alerts-panel stagger-in" style="--stagger: 4">
+      <section v-if="section === 'alerts'" class="panel alerts-panel stagger-in" style="--stagger: 4">
         <header class="panel-head">
           <div>
             <h2>本机历史越限与排查记录</h2>
@@ -154,6 +156,8 @@ const overview = ref<Overview>();
 const points = ref<Point[]>([]);
 const loading = ref(true);
 const error = ref("");
+const sections = [{key:'metrics',label:'运行指标'},{key:'charts',label:'分布与相关性'},{key:'alerts',label:'告警记录'}] as const;
+const section = ref<(typeof sections)[number]['key']>('metrics');
 const heatmapMetricKey = ref("");
 let controller: AbortController | undefined;
 
@@ -166,15 +170,15 @@ const metricCards = computed(() => {
   if (!current) return [];
   return current.metrics.map((metric) => {
     const values = points.value.map((p) => p.values[metric.key]).filter(Number.isFinite);
-    const latest = current.latest[metric.key] ?? values[values.length - 1] ?? 0;
-    const min = values.length ? Math.min(...values) : latest;
-    const max = values.length ? Math.max(...values) : latest;
-    const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : latest;
+    const latest = current.latest[metric.key] ?? values[values.length - 1];
+    const min = values.length ? Math.min(...values) : undefined;
+    const max = values.length ? Math.max(...values) : undefined;
+    const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined;
     const breachCount = values.filter((v) => isMetricBreached(metric, v)).length;
     const breachPct = values.length ? ((breachCount / values.length) * 100).toFixed(1) : "0.0";
     const upperBound = isUpperBoundMetric(metric.key);
     const breached = isMetricBreached(metric, latest);
-    const gaugePct = metric.threshold
+    const gaugePct = metric.threshold && latest !== undefined
       ? Math.max(8, Math.min(100, Math.round((latest / (metric.threshold * 1.15)) * 100)))
       : 50;
     const decimals = Number.isInteger(latest) ? 0 : 1;
@@ -377,6 +381,7 @@ onUnmounted(() => controller?.abort());
 
 <style scoped>
 .twin-page { display: grid; gap: 16px; min-height: 280px; }
+.twin-page{align-content:start}.twin-tabs{display:flex;gap:5px;border-bottom:1px solid var(--border)}.twin-tabs button{padding:8px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);cursor:pointer}.twin-tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:650}
 .twin-error { display: grid; gap: 10px; justify-items: start; }
 .error-actions { display: flex; gap: 8px; }
 .twin-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; }

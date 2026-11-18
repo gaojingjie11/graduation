@@ -107,7 +107,7 @@
         :key="node.device.code"
         class="scada-node"
         :class="[
-          node.device.status,
+          node.device.updatedAt ? node.device.status : 'missing',
           {
             'is-selected': selectedCode === node.device.code,
             'is-hovered': hoveredCode === node.device.code,
@@ -118,7 +118,7 @@
         tabindex="0"
         role="button"
         :aria-pressed="interactive ? selectedCode === node.device.code : undefined"
-        :aria-label="`${node.device.name} ${statusText[node.device.status]} ${primaryReading(node.device)}`"
+        :aria-label="`${node.device.name} ${(node.device.updatedAt ? statusText[node.device.status] : '无采样')} ${primaryReading(node.device)}`"
         @click="open(node.device.code)"
         @keydown.enter.prevent="open(node.device.code)"
         @keydown.space.prevent="open(node.device.code)"
@@ -178,7 +178,7 @@
         </g>
 
         <!-- Historical breach marker on recovered equipment -->
-        <g v-if="node.device.status === 'normal' && historicalAlertCodes.has(node.device.code)">
+        <g v-if="node.device.updatedAt && node.device.status === 'normal' && historicalAlertCodes.has(node.device.code)">
           <circle :cx="node.x + node.w - 40" :cy="node.y + 15" r="3.5" class="history-dot" />
         </g>
 
@@ -189,7 +189,7 @@
         <!-- Bottom primary metric readout & status -->
         <text :x="node.x + 12" :y="node.y + node.h - 11" class="node-metric">{{ primaryReading(node.device) }}</text>
         <text :x="node.x + node.w - 10" :y="node.y + node.h - 11" text-anchor="end" class="node-status">
-          {{ statusText[node.device.status] }}
+          {{ (node.device.updatedAt ? statusText[node.device.status] : '无采样') }}
         </text>
       </g>
     </svg>
@@ -197,19 +197,19 @@
     <!-- Live telemetry inspection strip on hover or selection -->
     <div v-if="inspectedDevice" class="scada-inspector" aria-live="polite">
       <div class="inspector-title">
-        <span class="status-dot" :class="inspectedDevice.status" />
+        <span class="status-dot" :class="inspectedDevice.updatedAt ? inspectedDevice.status : 'missing'" />
         <strong>{{ inspectedDevice.name }}</strong>
         <code class="mono">{{ inspectedDevice.code }}</code>
         <span class="inspector-area">{{ inspectedDevice.area }}</span>
         <span v-if="couplingSummary" class="inspector-coupling">{{ couplingSummary }}</span>
-        <span v-else-if="inspectedDevice.status === 'normal' && historicalAlertCodes.has(inspectedDevice.code)" class="inspector-history">
+        <span v-else-if="inspectedDevice.updatedAt && inspectedDevice.status === 'normal' && historicalAlertCodes.has(inspectedDevice.code)" class="inspector-history">
           历史曾越限（已恢复）
         </span>
       </div>
       <div class="inspector-metrics">
         <span v-for="metric in inspectedDevice.metrics" :key="metric.key" class="inspector-pill">
           {{ metric.name }}：
-          <strong class="mono">{{ formatValue(inspectedDevice.latest[metric.key]) }} {{ metric.unit }}</strong>
+          <strong class="mono">{{ Number.isFinite(inspectedDevice.latest[metric.key]) ? formatValue(inspectedDevice.latest[metric.key]) : "—" }} {{ metric.unit }}</strong>
           <small v-if="metric.threshold !== undefined">（阈值 {{ formatValue(metric.threshold) }}）</small>
         </span>
       </div>
@@ -319,7 +319,7 @@ function flowClass(a: string, kind: "hot" | "flue" | "cool", b?: string) {
 
 function primaryReading(device: Device): string {
   const metric = device.metrics[0];
-  if (!metric) return "—";
+  if (!metric || !Number.isFinite(device.latest[metric.key])) return "—";
   return `${formatValue(device.latest[metric.key])} ${metric.unit}`;
 }
 
@@ -515,4 +515,5 @@ function open(code: string) {
   .pipe-flow, .billet-runner, .furnace-aura, .fan-spin, .alert-halo { animation: none; }
   .billet-runner { transform: translate(600px, 208px); }
 }
+.scada-node.missing .node-accent,.status-dot.missing{fill:#8b9a9e;background:#8b9a9e}
 </style>
