@@ -9,6 +9,9 @@
         <RouterLink class="board-action back-action" to="/homePage" aria-label="返回工作台">
           <el-icon><Back /></el-icon><span>工作台</span>
         </RouterLink>
+        <RouterLink class="board-action" to="/replay" aria-label="打开时空回放剧场">
+          <el-icon><VideoPlay /></el-icon><span>时空回放</span>
+        </RouterLink>
         <button v-if="visibleDevices.length > 1" type="button" class="board-action" :aria-pressed="autoTour" @click="toggleAutoTour">
           <el-icon><component :is="autoTour ? VideoPause : VideoPlay" /></el-icon>{{ autoTour ? "暂停巡检" : "自动巡检" }}
         </button>
@@ -37,7 +40,7 @@
       <dl class="kpis" aria-label="监测指标">
         <div v-for="item in kpis" :key="item.label" class="kpi" :class="item.color">
           <dt><el-icon><component :is="item.icon" /></el-icon>{{ item.label }}</dt>
-          <dd><strong>{{ formatValue(item.value) }}</strong><small>{{ item.unit }}</small></dd>
+          <dd><strong><AnimatedNumber :value="item.value" /></strong><small>{{ item.unit }}</small></dd>
         </div>
       </dl>
 
@@ -88,7 +91,7 @@
             </button>
           </div>
           <div class="map-scroll">
-            <WorkshopMap :devices="overview.devices" screen :selected-code="selectedCode" @select="selectDevice" />
+            <WorkshopMap :devices="overview.devices" :alerts="overview.alerts" screen :selected-code="selectedCode" @select="selectDevice" />
           </div>
           <div class="map-footer" aria-label="设备状态图例">
             <span v-for="state in states" :key="state" class="status" :class="state"><i />{{ statusText[state] }}</span>
@@ -98,8 +101,8 @@
         <section v-if="showTrend" class="panel trend-panel" aria-labelledby="trend-title">
           <div class="panel-head">
             <div><h2 id="trend-title">设备趋势</h2><p v-if="selectedDevice">{{ selectedDevice.name }} · <code>{{ selectedDevice.code }}</code></p></div>
-            <RouterLink v-if="selectedDevice" class="detail-link" :to="{ path: '/dataCenter', query: { code: selectedCode } }">
-              历史数据 <el-icon><ArrowRight /></el-icon>
+            <RouterLink v-if="selectedDevice" class="detail-link" :to="`/device/${encodeURIComponent(selectedCode)}`">
+              孪生档案 <el-icon><ArrowRight /></el-icon>
             </RouterLink>
           </div>
           <div v-if="selectedDevice" class="trend-body">
@@ -184,8 +187,10 @@ import { errorMessage, getHistory, getOverview } from "../../api/thesis";
 import type { Device, DeviceStatus, Overview, Point } from "../../api/thesis";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
+import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import WorkshopMap from "../homePage/WorkshopMap.vue";
 import { formatDate, formatTick, formatValue, statusText } from "./format";
+import { isUpperBoundMetric } from "./metrics";
 
 const states: DeviceStatus[] = ["normal", "warning", "critical"];
 const ranges = [{ label: "24 小时", hours: 24 }, { label: "3 天", hours: 72 }, { label: "7 天", hours: 168 }];
@@ -239,7 +244,7 @@ const kpis = computed(() => {
   return [
     { label: "监测设备", value: data.deviceCount, unit: "台", icon: Cpu, color: "neutral" },
     { label: "末次采样异常", value: data.deviceCount - data.normalCount, unit: "台", icon: Warning, color: "amber" },
-    { label: "设备采样", value: data.sampleCount, unit: "个点", icon: DataLine, color: "teal" },
+    { label: "设备采样", value: data.sampleCount, unit: "个点", icon: DataLine, color: "sapphire" },
     { label: "历史告警", value: data.alertCount, unit: "条", icon: Bell, color: "rose" },
   ];
 });
@@ -354,32 +359,33 @@ function syncLayout(event: MediaQueryListEvent) {
 const chartOption = computed<EChartsOption>(() => {
   const metric = selectedMetric.value;
   const threshold = metric?.threshold;
-  const upperBound = metric?.key === "temperature" || metric?.key === "current";
+  const upperBound = metric ? isUpperBoundMetric(metric.key) : true;
   const stats = trendStats.value;
   return {
     animationDuration: 450,
     animationEasing: "cubicOut",
-    grid: { left: 10, right: 18, top: 24, bottom: 5, containLabel: true },
+    grid: { left: 10, right: 18, top: 36, bottom: 5, containLabel: true },
     visualMap: threshold !== undefined && stats
-      ? thresholdVisualMap(threshold, stats, upperBound, { normal: "#a6baff", breached: "#ffab9a" })
+      ? thresholdVisualMap(threshold, stats, upperBound, { normal: "#7aa7ff", breached: "#f87171" })
       : undefined,
     xAxis: {
       type: "time",
       splitNumber: 4,
-      axisLabel: { formatter: formatTick, hideOverlap: true, color: "#b1c0d5", fontSize: 11 },
-      axisLine: { lineStyle: { color: "#3c5358" } },
+      axisLabel: { formatter: formatTick, hideOverlap: true, color: "#9eb2cc", fontSize: 11 },
+      axisLine: { lineStyle: { color: "#2b4263" } },
     },
     yAxis: {
       type: "value", scale: true,
       name: metric?.unit,
-      nameTextStyle: { color: "#b1c0d5" },
+      nameGap: 12,
+      nameTextStyle: { color: "#9eb2cc", fontSize: 11 },
       splitNumber: 4,
-      axisLabel: { color: "#b1c0d5", fontSize: 11 },
-      splitLine: { lineStyle: { color: "#34435b", type: "dashed" } },
+      axisLabel: { color: "#9eb2cc", fontSize: 11, formatter: formatValue },
+      splitLine: { lineStyle: { color: "#233652", type: "dashed" } },
     },
     tooltip: {
-      trigger: "axis", renderMode: "richText", backgroundColor: "#29394e", borderColor: "#4d6769",
-      textStyle: { color: "#eef5fd", fontSize: 12 },
+      trigger: "axis", renderMode: "richText", backgroundColor: "#0e192cf5", borderColor: "#355078",
+      textStyle: { color: "#f0f5fc", fontSize: 12 },
       formatter: (items) => {
         const item = Array.isArray(items) ? items[0] : items;
         const value = item?.value;
@@ -389,19 +395,19 @@ const chartOption = computed<EChartsOption>(() => {
     },
     series: [{
       type: "line", data: trendData.value, showSymbol: false,
-      lineStyle: { width: 2.2 },
-      itemStyle: { color: "#a6baff" },
+      lineStyle: { width: 2.3 },
+      itemStyle: { color: "#7aa7ff" },
       areaStyle: {
         color: {
           type: "linear", x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [{ offset: 0, color: "#a6baff2b" }, { offset: 1, color: "#a6baff00" }],
+          colorStops: [{ offset: 0, color: "#7aa7ff2e" }, { offset: 1, color: "#7aa7ff00" }],
         },
       },
       markLine: threshold === undefined ? undefined : {
         silent: true,
         symbol: "none",
-        label: { position: "insideEndTop", formatter: () => `阈值 ${formatValue(threshold)} ${metric?.unit ?? ""}`.trim(), color: "#f3bb82", fontSize: 10 },
-        lineStyle: { type: "dashed", color: "#e9a869" },
+        label: { position: "insideEndTop", formatter: () => `阈值 ${formatValue(threshold)} ${metric?.unit ?? ""}`.trim(), color: "#fbbf24", fontSize: 10 },
+        lineStyle: { type: "dashed", color: "#f59e0b" },
         data: [{ yAxis: threshold }],
       },
     }],
@@ -438,13 +444,6 @@ onUnmounted(() => {
 
 <style scoped>
 .board {
-  --board-bg: #141c2a;
-  --board-surface: #1c283a;
-  --board-inset: #172233;
-  --board-line: #34445e;
-  --board-text: #f2f5fc;
-  --board-muted: #b1c0d5;
-  --board-accent: #acbfff;
   --board-panel-gap: 12px;
   display: flex;
   flex-direction: column;
@@ -454,12 +453,12 @@ onUnmounted(() => {
   min-height: 380px;
   overflow: hidden;
   padding: clamp(12px, 2vw, 24px) clamp(12px, 2.8vw, 42px);
-  background: var(--board-bg);
+  background: radial-gradient(circle at 50% 0%, #15243c 0%, var(--board-bg) 62%);
   color: var(--board-text);
   color-scheme: dark;
-  scrollbar-color: #52716f var(--board-inset);
+  scrollbar-color: #365075 var(--board-inset);
 }
-.board ::selection { background: #42547c; color: white; }
+.board ::selection { background: #2d4c84; color: white; }
 .board-header, .replay-meta, .kpis, .view-bar, .board-grid, .notice {
   width: 100%;
   max-width: 1800px;
@@ -483,7 +482,7 @@ onUnmounted(() => {
   padding: 4px 10px;
   border: 1px solid var(--board-line);
   border-radius: 8px;
-  background: #253246;
+  background: #17263f;
   color: var(--board-text);
   font: inherit;
   font-size: 12px;
@@ -492,9 +491,9 @@ onUnmounted(() => {
   cursor: pointer;
   transition: background .18s ease-out, border-color .18s ease-out;
 }
-.board-action:hover, .board-action[aria-pressed="true"] { background: #344361; border-color: #8098cb; }
-.board-action.primary { background: var(--board-accent); color: #182442; border-color: transparent; font-weight: 650; }
-.board-action.primary:hover { background: #c7d4ff; }
+.board-action:hover, .board-action[aria-pressed="true"] { background: #22385c; border-color: #5b89d9; }
+.board-action.primary { background: var(--board-accent); color: #0c1422; border-color: transparent; font-weight: 680; }
+.board-action.primary:hover { background: #9cbdff; }
 .replay-meta { gap: 8px; flex-wrap: wrap; color: var(--board-muted); font-size: 12px; }
 .time-window { display: inline-flex; flex-wrap: wrap; gap: 4px 7px; color: var(--board-text); }
 .time-zone { padding: 2px 6px; border: 1px solid var(--board-line); border-radius: 4px; font-size: 10px; }
@@ -512,9 +511,9 @@ onUnmounted(() => {
 }
 .kpi { --kpi-ink: var(--board-text); min-width: 0; padding: 9px clamp(10px, 1.4vw, 21px); }
 .kpi + .kpi { border-left: 1px solid var(--board-line); }
-.kpi.amber { --kpi-ink: #f4c885; }
-.kpi.teal { --kpi-ink: #b4c5fb; }
-.kpi.rose { --kpi-ink: #ffb4a9; }
+.kpi.amber { --kpi-ink: #f5b961; }
+.kpi.sapphire { --kpi-ink: #8cb4ff; }
+.kpi.rose { --kpi-ink: #fca5a5; }
 .kpi dt { display: flex; align-items: center; gap: 6px; color: var(--board-muted); font-size: 11px; line-height: 1.25; }
 .kpi dt .el-icon { color: var(--kpi-ink); }
 .kpi dd { margin: 4px 0 0; }
@@ -537,14 +536,14 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .view-controls button { font-size: 12px; }
-.view-controls button:hover, .range-controls button:hover { background: #2c3c54; color: var(--board-text); }
+.view-controls button:hover, .range-controls button:hover { background: #1e314e; color: var(--board-text); }
 .view-controls button[aria-pressed="true"], .range-controls button[aria-pressed="true"] {
-  background: #354863;
-  border-color: #52698e;
-  color: #edf2ff;
+  background: #233b60;
+  border-color: #466ba6;
+  color: #edf3ff;
   font-weight: 650;
 }
-.view-count { padding-inline: 3px; color: #ffb4a9; font-size: 10px; }
+.view-count { padding-inline: 3px; color: #fca5a5; font-size: 10px; }
 .active-scope { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--board-muted); font-size: 12px; }
 .active-scope .status { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .board-grid { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; gap: var(--board-panel-gap); }
@@ -567,7 +566,7 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  min-height: 58px;
+  min-height: 56px;
   margin: 0;
   padding-block: 8px;
 }
@@ -577,10 +576,10 @@ onUnmounted(() => {
   min-width: 0;
   max-width: 100%;
   min-height: 31px;
-  padding: 4px 5px;
-  border: 1px solid #47625f;
+  padding: 4px 7px;
+  border: 1px solid #30476b;
   border-radius: 7px;
-  background: #21363d;
+  background: #101b2e;
   color: var(--board-text);
   font: inherit;
   font-size: 12px;
@@ -603,47 +602,49 @@ onUnmounted(() => {
   padding: 8px 9px;
   border: 1px solid var(--board-line);
   border-radius: 8px;
-  background: #213044;
+  background: #17253d;
   color: var(--board-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: background .18s ease-out, border-color .18s ease-out;
 }
-.device-row:hover, .device-row[aria-pressed="true"] { border-color: #8299d0; background: #30415e; }
+.device-row:hover, .device-row[aria-pressed="true"] { border-color: #6b99f0; background: #21375a; }
 .device-row-top, .device-row-bottom { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .device-row strong { overflow-wrap: anywhere; font-size: 12px; line-height: 1.2; font-weight: 620; }
 .device-row code { color: var(--board-muted); }
 .device-readout, .device-row code, .device-reading { font-size: 11px; }
-.device-reading { color: #b4c5fb; white-space: nowrap; }
-.status { display: inline-flex; align-items: center; gap: 5px; flex: none; color: #9ce2cb; white-space: nowrap; font-size: 11px; font-style: normal; }
+.device-reading { color: #8cb4ff; white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: 5px; flex: none; color: #6ee7b7; white-space: nowrap; font-size: 11px; font-style: normal; }
 .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.status.warning { color: #f4c885; }
-.status.critical { color: #ffb4a9; }
-.map-scroll { flex: 1; min-height: 0; overflow: auto; }
+.status.warning { color: #fbbf24; }
+.status.critical { color: #fca5a5; }
+.map-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .map-scroll :deep(.screen-map) {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  flex: 1;
+  min-height: 0;
   padding: 10px;
   border-color: var(--board-line);
-  background: #1a2638;
+  background: #0f1929;
 }
+.map-scroll :deep(.scada-wrap) { display: flex; flex-direction: column; flex: 1; min-height: 0; justify-content: space-between; }
+.map-scroll :deep(.scada-svg) { flex: 1; min-height: 0; width: 100%; height: 100%; }
 .map-scroll :deep(.map-stage) { display: flex; flex-direction: column; flex: 1; justify-content: center; }
-.map-scroll :deep(.map-chart) { height: clamp(176px, 36dvh, 475px); min-height: 0; max-height: none; aspect-ratio: auto; }
-.map-scroll :deep(.scada-svg) { min-width: 480px; }
+.map-scroll :deep(.map-chart) { height: clamp(185px, 38dvh, 475px); min-height: 0; max-height: none; aspect-ratio: auto; }
 .map-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding-top: 9px; }
 .trend-body { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
 .trend-main, .trend-toolbar, .trend-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .trend-main { flex-wrap: wrap; }
 .reading p { margin: 0 0 2px; font-size: 11px; font-weight: 500; color: var(--board-muted); }
-.reading strong { font-size: clamp(23px, 2.8vw, 35px); line-height: 1.15; color: #b4c5fb; }
+.reading strong { font-size: clamp(23px, 2.8vw, 35px); line-height: 1.15; color: #8cb4ff; }
 .trend-selectors { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
 .range-controls { display: flex; flex-wrap: wrap; gap: 4px; }
 .range-controls button { padding: 4px 7px; border-color: var(--board-line); font-size: 11px; }
 .tour-indicator, .trend-foot { color: var(--board-muted); font-size: 11px; }
 .trend-foot { flex-wrap: wrap; }
-.chart-frame { flex: 1 0 145px; min-height: 145px; position: relative; }
+.chart-frame { flex: 1 0 155px; min-height: 155px; position: relative; }
 .trend-chart { height: 100%; position: absolute; inset: 0; }
 .trend-stats { display: flex; gap: 0; margin: 0; padding: 7px 0; border-block: 1px solid var(--board-line); }
 .trend-stats div { min-width: 0; flex: 1; padding-inline: 6px; }
@@ -655,13 +656,13 @@ onUnmounted(() => {
 .alarm-table { min-height: 0; overflow: auto; border: 1px solid var(--board-line); border-radius: 8px; }
 .alarm-table table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; font-size: 12px; }
 .alarm-table th, .alarm-table td { padding: 9px 10px; }
-.alarm-table th { position: sticky; top: 0; z-index: 1; color: var(--board-muted); font-size: 11px; font-weight: 550; background: #23383f; }
+.alarm-table th { position: sticky; top: 0; z-index: 1; color: var(--board-muted); font-size: 11px; font-weight: 550; background: #16243b; }
 .alarm-table td { border-top: 1px solid var(--board-line); }
 .alarm-table td:not(:nth-child(4)) { white-space: nowrap; }
-.alarm-table tbody tr:hover { background: #21363d; }
+.alarm-table tbody tr:hover { background: #1b2c47; }
 .notice, .empty { padding: 10px 4px; color: var(--board-muted); font-size: 13px; }
 .inline-action { padding: 0; border: 0; background: transparent; color: var(--board-accent); font: inherit; cursor: pointer; }
-.board :is(a, button, select, [tabindex]):focus-visible { outline: 2px solid #b9c8ff; outline-offset: 2px; }
+.board :is(a, button, select, [tabindex]):focus-visible { outline: 2px solid #9ec0ff; outline-offset: 2px; }
 
 @media (max-height: 780px) {
   .board { --board-panel-gap: 8px; padding-block: 12px; }

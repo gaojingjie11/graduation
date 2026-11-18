@@ -67,6 +67,9 @@
         <RouterLink class="el-button el-button--primary" :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">
           <el-icon><DataLine /></el-icon><span>查看事发趋势</span>
         </RouterLink>
+        <RouterLink class="el-button" :to="{ path: '/replay', query: { alert: detail.id } }">
+          <el-icon><VideoPlay /></el-icon><span>回放事发时刻</span>
+        </RouterLink>
         <RouterLink class="el-button" :to="{
           path: '/agent',
           query: {
@@ -80,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, ChatDotRound, DataLine } from "@element-plus/icons-vue";
+import { ArrowRight, ChatDotRound, DataLine, VideoPlay } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { errorMessage, getAlert, getAlerts } from "../../api/thesis";

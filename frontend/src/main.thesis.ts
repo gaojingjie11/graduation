@@ -4,10 +4,7 @@ import {
   ElAlert,
   ElAside,
   ElAvatar,
-  ElBreadcrumb,
-  ElBreadcrumbItem,
   ElButton,
-  ElCard,
   ElContainer,
   ElDatePicker,
   ElDrawer,
@@ -15,7 +12,6 @@ import {
   ElDropdownItem,
   ElDropdownMenu,
   ElEmpty,
-  ElFooter,
   ElForm,
   ElFormItem,
   ElHeader,
@@ -29,7 +25,6 @@ import {
   ElPagination,
   ElRadio,
   ElSelect,
-  ElSubMenu,
   ElSwitch,
   ElTabPane,
   ElTable,
@@ -41,10 +36,7 @@ import {
 import zhCN from "element-plus/es/locale/lang/zh-cn";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/avatar/style/css";
-import "element-plus/es/components/breadcrumb/style/css";
-import "element-plus/es/components/breadcrumb-item/style/css";
 import "element-plus/es/components/button/style/css";
-import "element-plus/es/components/card/style/css";
 import "element-plus/es/components/container/style/css";
 import "element-plus/es/components/date-picker/style/css";
 import "element-plus/es/components/drawer/style/css";
@@ -63,7 +55,6 @@ import "element-plus/es/components/pagination/style/css";
 import "element-plus/es/components/radio-button/style/css";
 import "element-plus/es/components/radio-group/style/css";
 import "element-plus/es/components/select/style/css";
-import "element-plus/es/components/sub-menu/style/css";
 import "element-plus/es/components/switch/style/css";
 import "element-plus/es/components/tab-pane/style/css";
 import "element-plus/es/components/table/style/css";
@@ -78,10 +69,7 @@ const elementPlugins = [
   ElAlert,
   ElAside,
   ElAvatar,
-  ElBreadcrumb,
-  ElBreadcrumbItem,
   ElButton,
-  ElCard,
   ElContainer,
   ElDatePicker,
   ElDrawer,
@@ -89,7 +77,6 @@ const elementPlugins = [
   ElDropdownItem,
   ElDropdownMenu,
   ElEmpty,
-  ElFooter,
   ElForm,
   ElFormItem,
   ElHeader,
@@ -103,7 +90,6 @@ const elementPlugins = [
   ElPagination,
   ElRadio,
   ElSelect,
-  ElSubMenu,
   ElSwitch,
   ElTabPane,
   ElTable,
@@ -118,12 +104,15 @@ const router = createRouter({
     { path: "/login", component: () => import("./view/login.vue") },
     { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
     {
-      path: "/", component: () => import("./view/layOut/index.vue"),
+      path: "/",
+      component: () => import("./view/layOut/index.vue"),
       children: [
         { path: "", redirect: "/homePage" },
         { path: "homePage", component: () => import("./view/homePage/index.vue"), meta: { title: "运行总览" } },
+        { path: "replay", component: () => import("./view/thesis/ReplayTheater.vue"), meta: { title: "时空回放" } },
         { path: "agent", component: () => import("./view/thesis/AgentWorkbench.vue"), meta: { title: "智能分析" } },
         { path: "device", component: () => import("./view/device/index.vue"), meta: { title: "设备管理" } },
+        { path: "device/:code", component: () => import("./view/thesis/DeviceTwin.vue"), meta: { title: "设备数字孪生" } },
         { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "数据中心" } },
         { path: "alerts/:id?", component: () => import("./view/thesis/Alerts.vue"), meta: { title: "告警中心" } },
         { path: ":pathMatch(.*)*", redirect: "/homePage" },
@@ -146,6 +135,7 @@ router.beforeEach((to) => {
     if (code) return { path: to.path, query: { ...to.query, code }, hash: to.hash, replace: true };
   }
 });
+
 window.addEventListener("vite:preloadError", (event) => {
   const preloadEvent = event as Event & { payload?: unknown };
   if (recoverFromChunkLoadError(preloadEvent.payload)) {

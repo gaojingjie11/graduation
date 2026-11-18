@@ -40,10 +40,11 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  background: #f0f3f9;
-  border-right: 1px solid var(--chat-line);
+  background: #f2f5fb;
+  border-right: 0 solid var(--chat-line);
+  transition: width 220ms var(--ease-out), opacity 180ms ease;
 }
-.history-open .conversation-rail { width: 236px; opacity: 1; visibility: visible; pointer-events: auto; }
+.history-open .conversation-rail { width: 242px; opacity: 1; visibility: visible; pointer-events: auto; border-right-width: 1px; }
 .rail-header { min-width: 235px; display: flex; align-items: center; justify-content: space-between; padding: 16px 14px 12px 18px; min-height: 66px; }
 .rail-brand strong { display: block; color: var(--ink); font-size: 14px; font-weight: 650; }
 .new-conversation {
@@ -183,9 +184,8 @@
 .reasoning-segmented.disabled { opacity: .55; }
 .reasoning-segmented button { min-width: 30px; min-height: 28px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 550; cursor: pointer; transition: background .16s, border-color .16s, color .16s; }
 .reasoning-segmented button:hover:not(:disabled) { color: var(--accent); background: #e6ebf8; }
-.reasoning-segmented button[aria-pressed='true'] { background: #fff; border-color: #cdd6ef; color: var(--accent); box-shadow: 0 2px 3px #3e53bd0a; }
+.reasoning-segmented button[aria-pressed='true'] { background: #fff; border-color: #cdd6ef; color: var(--accent); box-shadow: 0 2px 3px #2254b80a; }
 .reasoning-segmented button:disabled { cursor: default; }
-.keyboard-hint { display: none; }
 .send-message, .stop-message { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 13px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s; }
 .send-message { border: 1px solid var(--accent); background: var(--accent); color: #fff; box-shadow: 0 2px 4px #3e53bd20; }
 .send-message:hover:not(:disabled) { background: #3045a8; border-color: #3045a8; box-shadow: 0 3px 7px #3e53bd28; }

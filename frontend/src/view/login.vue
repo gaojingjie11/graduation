@@ -1,21 +1,21 @@
 <template>
-  <main class="login">
+  <main class="login" @mousemove="onParallaxMove" @mouseleave="parallax.x = 0; parallax.y = 0">
     <div class="login-light" aria-hidden="true" />
     <header class="login-masthead">
       <div class="login-brand">
         <ProductMark />
         <div><strong>工业智能平台</strong><span>数据管理与 AI 分析</span></div>
       </div>
-      <span class="login-context">钢铁制造 <i aria-hidden="true" /> 热轧产线</span>
+      <span class="login-context">钢铁制造 <i aria-hidden="true" /> 热轧一线</span>
     </header>
 
     <div class="login-main">
       <section class="login-story" aria-label="平台能力">
         <div class="story-copy">
           <h1>热轧产线<br />数据工作空间</h1>
-          <p>查看设备状态、追溯历史采样，或让 AI 分析异常。</p>
+          <p>查看设备状态、回放时空演进，或让 AI 追踪异常根因。</p>
         </div>
-        <div class="flow-frame"><IndustrialFlow :active="activeStage" /></div>
+        <div class="flow-frame"><IndustrialFlow :active="activeStage" :parallax-x="parallax.x" :parallax-y="parallax.y" /></div>
         <div class="capability-switch" role="group" aria-label="了解平台能力">
           <button v-for="stage in stages" :key="stage.key" type="button" :aria-pressed="activeStage === stage.key"
             aria-controls="capability-detail" @click="activeStage = stage.key">
@@ -65,11 +65,21 @@ import IndustrialFlow from "../compoents/identity/IndustrialFlow.vue";
 import ProductMark from "../compoents/identity/ProductMark.vue";
 
 const activeStage = ref<'devices' | 'data' | 'ai'>('data');
+const parallax = reactive({ x: 0, y: 0 });
 const stages = [
-  { key: 'devices', name: '设备连接', icon: Connection, detail: '从加热炉到轧机，让设备状态清晰可见。' },
-  { key: 'data', name: '数据洞察', icon: DataLine, detail: '沿着时间线，追溯每一次采样与异常。' },
-  { key: 'ai', name: '智能分析', icon: MagicStick, detail: '关联设备、数据与知识，为问题寻找依据。' },
+  { key: 'devices', name: '设备连接', icon: Connection, detail: '从加热炉到层流冷却，完整呈现在线状态与热工负荷。' },
+  { key: 'data', name: '数据洞察', icon: DataLine, detail: '沿着 7 天时间线回放演化过程，量化指标越限与相关性。' },
+  { key: 'ai', name: '智能分析', icon: MagicStick, detail: '联动设备采样与排查规程，由多智能体输出可核验依据。' },
 ] as const;
+
+function onParallaxMove(event: MouseEvent) {
+  if (window.matchMedia("(max-width: 959px)").matches || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const rx = (event.clientX - rect.left) / rect.width - 0.5;
+  const ry = (event.clientY - rect.top) / rect.height - 0.5;
+  parallax.x = Math.round(rx * -12);
+  parallax.y = Math.round(ry * -8);
+}
 
 const route = useRoute();
 const router = useRouter();
@@ -102,13 +112,13 @@ async function loginHome() {
 </script>
 
 <style scoped>
-.login { min-height: 660px; height: 100dvh; position: relative; isolation: isolate; display: flex; flex-direction: column; overflow: hidden; background: #eaf0f7; color: var(--ink); }
-.login::before { content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(ellipse at 74% 38%, #fdfefe 0%, #f1f5fb80 35%, transparent 62%), linear-gradient(135deg, #f5f7fb 0%, #e8eef6 62%, #dfe7f4 100%); }
+.login { min-height: 100dvh; position: relative; isolation: isolate; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; background: #edf2f8; color: var(--ink); }
+.login::before { content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(ellipse at 74% 38%, #fdfefe 0%, #f1f5fb80 35%, transparent 62%), linear-gradient(135deg, #f5f8fc 0%, #e7eef7 62%, #dde6f3 100%); }
 .login::after { content: ""; pointer-events: none; z-index: -1; position: absolute; width: 68vw; height: 68vw; border: 1px solid #b4c1d622; border-radius: 50%; left: -24vw; bottom: -50vw; box-shadow: 0 0 0 95px #c4cede0a, 0 0 0 96px #b4c1d615, 0 0 0 190px #c4cede08, 0 0 0 191px #b4c1d610; }
-.login-light { pointer-events: none; position: absolute; z-index: -1; width: 500px; height: 320px; left: -180px; bottom: -60px; background: #dba98f; opacity: .13; filter: blur(95px); }
+.login-light { pointer-events: none; position: absolute; z-index: -1; width: 520px; height: 340px; left: -160px; bottom: -50px; background: #e28654; opacity: .16; filter: blur(95px); }
 .login-masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: none; padding: 30px clamp(28px, 5.5vw, 100px) 10px; }
 .login-brand { display: flex; align-items: center; gap: 12px; }
-.login-brand :deep(.product-mark) { width: 42px; height: 42px; box-shadow: 0 5px 12px #3e53bd18; border-radius: 12px; }
+.login-brand :deep(.product-mark) { width: 42px; height: 42px; box-shadow: 0 5px 14px #2254b822; border-radius: 12px; }
 .login-brand strong { display: block; font-size: 18px; font-weight: 650; letter-spacing: .02em; }
 .login-brand span { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
 .login-context { display: flex; align-items: center; gap: 12px; color: #617089; font-size: 12px; }

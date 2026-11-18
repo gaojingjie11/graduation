@@ -166,7 +166,7 @@
           </header>
 
           <div class="welcome-prompts" aria-label="选择分析问题">
-            <button v-for="item in suggestions" :key="item.title" type="button" @click="useSuggestion(item.prompt)">
+            <button v-for="item in suggestions" :key="item.title" type="button" @click="useSuggestion(item.prompt, item.deviceCode)">
               <span class="prompt-icon"><el-icon><component :is="item.icon" /></el-icon></span>
               <span class="prompt-copy"><strong>{{ item.title }}</strong><span>{{ item.description }}</span></span>
               <el-icon class="prompt-go"><TopRight /></el-icon>
@@ -270,8 +270,6 @@
                 </button>
               </div>
 
-              <span class="keyboard-hint">Enter 发送</span>
-
               <button
                 v-if="currentTask"
                 type="button"
@@ -350,6 +348,7 @@
 
     <AgentEvidencePanel
       v-model="panelOpen"
+      :docked="dockedEvidence"
       :task="panelTask"
       :loading="panelLoading"
       :error="panelError"
@@ -384,7 +383,7 @@ import {
   TopRight,
   TrendCharts,
 } from '@element-plus/icons-vue';
-import { getDevices, type Device } from '../../api/thesis';
+import { getAlerts, getDevices, type Alert, type Device } from '../../api/thesis';
 import {
   agentError,
   cancelAgentTask,
@@ -413,11 +412,14 @@ import AgentEvidencePanel from './AgentEvidencePanel.vue';
 const route = useRoute();
 const router = useRouter();
 const viewport = window.matchMedia('(max-width: 900px)');
+const wideMedia = window.matchMedia('(min-width: 1280px)');
+const dockedEvidence = ref(wideMedia.matches);
 
 const conversations = ref<AgentConversation[]>([]);
 const conversation = ref<AgentConversation>();
 const turns = ref<AgentTask[]>([]);
 const devices = ref<Device[]>([]);
+const alerts = ref<Alert[]>([]);
 const status = ref<AgentStatus>();
 const selectedId = ref('');
 const question = ref('');
@@ -493,36 +495,91 @@ const scopeName = computed(() => {
   return devices.value.find((device) => device.code === code)?.name || code || '全部授权设备';
 });
 
-const suggestions = [
-  {
-    tag: '全局巡检',
-    title: '产线异常概览',
-    description: '汇总设备状态与历史越限告警',
-    prompt: '总结授权设备的末次状态与历史告警，列出需要关注的异常及发生时间。',
-    icon: DataAnalysis,
-  },
-  {
-    tag: '多指标关联',
-    title: '炉温与引风关联分析',
-    description: '比较炉温与转速的变化关系',
-    prompt: '分析1号加热炉炉温升高与1号引风机降速的关系。请查询历史采样并计算相关系数，区分观测事实和待验证原因。',
-    icon: TrendCharts,
-  },
-  {
-    tag: '越限溯源',
-    title: '设备变化区间追踪',
-    description: '定位首次越限与关键采样',
-    prompt: '分析1号加热炉在监测时段内的温度变化，给出首次越限时间、采样统计及证据。',
-    icon: DataLine,
-  },
-  {
-    tag: '规程核查',
-    title: '核对知识手册',
-    description: '结合采样与规程整理验证步骤',
-    prompt: '结合采样、告警及运维知识，分析1号引风机转速异常，给出候选原因和逐项验证步骤。',
-    icon: Document,
-  },
-];
+const suggestions = computed(() => {
+  const list = devices.value;
+  const has = (code: string) => list.some((d) => d.code === code);
+  if (has('RHF-01') && has('IDF-01')) {
+    return [
+      {
+        title: '产线异常与恢复总览',
+        description: `汇总 ${list.length} 台授权设备末次状态与 ${alerts.value.length} 条历史告警`,
+        prompt: '总结授权设备的末次状态与历史告警，区分仍处于异常的设备和曾越限但已恢复正常的设备。',
+        icon: DataAnalysis,
+        deviceCode: undefined as string | undefined,
+      },
+      {
+        title: '炉温与引风因果关联分析',
+        description: '对齐 1 号炉均热段温度与 1 号引风机转速时序',
+        prompt: '分析1号加热炉炉温升高与1号引风机降速的关系。请查询历史采样并计算相关系数，区分观测事实和待验证原因。',
+        icon: TrendCharts,
+        deviceCode: undefined,
+      },
+      {
+        title: '粗轧过载历史突升复核',
+        description: '检查 RM-01 主电机电流历史越限及恢复情况',
+        prompt: '查询粗轧机组（RM-01）在监测时段内的主电机电流与轧制力变化，定位越限时段、峰值及恢复后工况。',
+        icon: DataLine,
+        deviceCode: 'RM-01',
+      },
+      {
+        title: '核对知识手册排查清单',
+        description: '结合低转速采样与运维规程梳理核查步骤',
+        prompt: '结合采样、告警及运维知识，分析1号引风机转速异常，给出候选原因和逐项验证步骤。',
+        icon: Document,
+        deviceCode: 'IDF-01',
+      },
+    ];
+  }
+
+  const primary = list[0];
+  if (!primary) {
+    return [
+      {
+        title: '授权产线异常概览',
+        description: '汇总当前账号授权设备的末次状态与历史告警',
+        prompt: '总结当前账号授权设备的末次状态与历史告警。',
+        icon: DataAnalysis,
+        deviceCode: undefined as string | undefined,
+      },
+    ];
+  }
+  const m0 = primary.metrics[0];
+  const m1 = primary.metrics[1];
+  return [
+    {
+      title: `${primary.name}运行总览`,
+      description: `汇总 ${primary.code} 监测范围、末次读数与历史告警情况`,
+      prompt: `总结 ${primary.name}（${primary.code}）的监测时间窗、末次读数、安全阈值裕度与历史告警情况。`,
+      icon: DataAnalysis,
+      deviceCode: primary.code,
+    },
+    ...(m0
+      ? [{
+          title: `${m0.name}全周期趋势稳定性`,
+          description: `统计 ${primary.code} 在 7 天窗口内的波动均值与极值`,
+          prompt: `查询 ${primary.name}（${primary.code}）的${m0.name}完整 7 天采样统计（最高、最低、均值与是否越限），给出曲线运行结论。`,
+          icon: DataLine,
+          deviceCode: primary.code,
+        }]
+      : []),
+    ...(m0 && m1
+      ? [{
+          title: `${m0.name}与${m1.name}工况关联`,
+          description: `对比分析 ${primary.code} 两项物理监测指标的相关系数`,
+          prompt: `对齐比较 ${primary.name}（${primary.code}）的${m0.name}与${m1.name}历史序列，计算皮尔逊相关系数并解释两指标关系。`,
+          icon: TrendCharts,
+          deviceCode: primary.code,
+        }]
+      : []),
+    {
+      title: '结合运维知识核查要点',
+      description: '检索本项目热轧巡检指引梳理日常检查项',
+      prompt: `结合本项目运维知识手册与 ${primary.name}（${primary.code}）采样数据，整理常规巡检重点与待核查事项。`,
+      icon: Document,
+      deviceCode: primary.code,
+    },
+  ];
+});
 
 function primaryReading(device: Device): string {
   const metric = device.metrics[0];
@@ -547,6 +604,10 @@ const dateLabel = (value: string) =>
 
 function syncViewport(event: MediaQueryListEvent) {
   if (event.matches) historyOpen.value = false;
+}
+
+function syncWideMedia(event: MediaQueryListEvent) {
+  dockedEvidence.value = event.matches;
 }
 
 function haltStream() {
@@ -587,10 +648,18 @@ async function refreshList() {
 async function initialize() {
   pageError.value = '';
   try {
-    const [connection, assets] = await Promise.all([getAgentStatus(), getDevices()]);
+    const [connection, assets, alertList] = await Promise.all([
+      getAgentStatus(),
+      getDevices(),
+      getAlerts().catch(() => [] as Alert[]),
+    ]);
     if (stopped) return;
     status.value = connection;
     devices.value = assets;
+    alerts.value = alertList;
+    if (assets.length === 1 && !deviceCode.value) {
+      deviceCode.value = assets[0].code;
+    }
     const savedLevel = localStorage.getItem('industrial-reasoning:' + connection.username);
     if (savedLevel && ['low', 'medium', 'high'].includes(savedLevel)) {
       reasoningLevel.value = savedLevel as ReasoningLevel;
@@ -790,8 +859,13 @@ function composerKeydown(event: KeyboardEvent) {
   }
 }
 
-function useSuggestion(prompt: string) {
+function useSuggestion(prompt: string, scopedDevice?: string) {
   if (sending.value || currentTask.value) return;
+  if (scopedDevice && devices.value.some((d) => d.code === scopedDevice)) {
+    deviceCode.value = scopedDevice;
+  } else if (devices.value.length > 1 && scopedDevice === undefined) {
+    deviceCode.value = '';
+  }
   question.value = prompt;
   if (status.value) void submit();
   else void nextTick(() => composerInput.value?.focus());
@@ -962,12 +1036,14 @@ watch(
 
 onMounted(() => {
   viewport.addEventListener('change', syncViewport);
+  wideMedia.addEventListener('change', syncWideMedia);
   void initialize();
 });
 
 onBeforeUnmount(() => {
   stopped = true;
   viewport.removeEventListener('change', syncViewport);
+  wideMedia.removeEventListener('change', syncWideMedia);
   haltStream();
   selectionController?.abort();
   panelController?.abort();

@@ -52,38 +52,38 @@
 </template>
 
 <script setup lang="ts">
-import { ChatLineSquare, Collection, Document, Plus, TopRight } from '@element-plus/icons-vue';
-import type { ConversationMemory } from '../../api/thesis/agent';
-import { formatDate } from './format';
+import { ChatLineSquare, Collection, Document, Plus, TopRight } from "@element-plus/icons-vue";
+import type { ConversationMemory } from "../../api/thesis/agent";
+import { formatDate } from "./format";
 
 defineProps<{ modelValue: boolean; memory?: ConversationMemory; loading: boolean; error: string }>();
-const emit = defineEmits<{ 'update:modelValue': [value: boolean]; reference: [id: string]; retry: [] }>();
+const emit = defineEmits<{ "update:modelValue": [value: boolean]; reference: [id: string]; retry: [] }>();
 </script>
 
 <style scoped>
-.memory-panel { min-height: 220px; color: #1b293a; }
+.memory-panel { min-height: 220px; color: var(--ink); }
 .memory-alert { margin-bottom: 12px; }
 .memory-status {
   display: flex;
   align-items: flex-start;
   gap: 12px;
   padding: 16px;
-  border: 1px solid #cbd9e8;
+  border: 1px solid #c9d7ef;
   border-radius: 12px;
-  background: #f3f7fc;
+  background: var(--surface-raised);
 }
-.memory-status > .el-icon { font-size: 22px; color: #275d98; margin-top: 2px; }
+.memory-status > .el-icon { font-size: 22px; color: var(--accent); margin-top: 2px; }
 .memory-status > div { flex: 1; }
 .memory-status strong { font-size: 14px; }
-.memory-status p { font-size: 12px; line-height: 1.7; color: #526275; margin-top: 4px; }
+.memory-status p { font-size: 12px; line-height: 1.7; color: var(--muted); margin-top: 4px; }
 .memory-status > span {
   font-size: 11px;
   font-weight: 600;
-  background: #e6f2ec;
-  border: 1px solid #bfdacc;
+  background: #e7f4ee;
+  border: 1px solid #bce0ce;
   border-radius: 5px;
   padding: 2px 7px;
-  color: #2b7251;
+  color: var(--status-normal);
   flex: none;
 }
 
@@ -93,54 +93,54 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; reference: [id
   justify-content: center;
   gap: 10px;
   padding: 18px 0;
-  color: #526275;
+  color: var(--muted);
   font-size: 12px;
 }
 .memory-flow span {
-  border: 1px solid #dbe4ee;
+  border: 1px solid var(--border);
   padding: 6px 10px;
   border-radius: 7px;
-  background: #f8fafd;
+  background: var(--surface-raised);
   font-weight: 550;
 }
 
 .memory-summary {
-  border: 1px solid #dbe4ee;
+  border: 1px solid var(--border);
   padding: 16px;
   border-radius: 12px;
   background: #ffffff;
-  box-shadow: 0 2px 6px rgba(27, 41, 58, 0.04);
+  box-shadow: 0 2px 6px #15213208;
 }
 .memory-summary header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-.memory-summary h3, .memory-empty h3 { font-size: 14px; color: #1b293a; }
-.memory-summary small { font-size: 11px; color: #526275; }
+.memory-summary h3, .memory-empty h3 { font-size: 14px; color: var(--ink); }
+.memory-summary small { font-size: 11px; color: var(--muted); }
 .memory-summary > p { white-space: pre-wrap; font-size: 13px; line-height: 1.8; margin-top: 12px; color: #364b61; }
-.memory-summary time { display: block; color: #64748b; font-size: 11px; margin-top: 14px; }
+.memory-summary time { display: block; color: var(--muted); font-size: 11px; margin-top: 14px; }
 
 .memory-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .memory-sources button {
-  border: 1px solid #bfd4eb;
+  border: 1px solid #bfd1f1;
   border-radius: 6px;
-  background: #edf4fc;
+  background: var(--accent-soft);
   padding: 4px 8px;
   font-size: 11.5px;
   font-weight: 600;
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  color: #275d98;
+  color: var(--accent);
   cursor: pointer;
 }
-.memory-sources button:hover { background: #dceafb; }
+.memory-sources button:hover { background: #dbe6fb; }
 
 .memory-empty {
-  border: 1px dashed #cbd8e6;
+  border: 1px dashed #c7d5e8;
   border-radius: 12px;
   padding: 26px 20px;
   text-align: center;
-  background: #f8fafd;
+  background: var(--surface-raised);
 }
-.memory-empty > .el-icon { font-size: 26px; color: #6c8aa8; margin-bottom: 10px; }
-.memory-empty p { font-size: 12.5px; line-height: 1.75; color: #526275; margin-top: 8px; }
-.memory-caption { font-size: 11.5px; line-height: 1.7; color: #64748b; margin: 14px 4px 0; }
+.memory-empty > .el-icon { font-size: 26px; color: var(--accent); margin-bottom: 10px; }
+.memory-empty p { font-size: 12.5px; line-height: 1.75; color: var(--muted); margin-top: 8px; }
+.memory-caption { font-size: 11.5px; line-height: 1.7; color: var(--muted); margin: 14px 4px 0; }
 </style>

@@ -5,13 +5,15 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { init, use } from "echarts/core";
-import { LineChart } from "echarts/charts";
+import { BarChart, HeatmapChart, LineChart, ScatterChart } from "echarts/charts";
 import {
   DataZoomComponent,
   GridComponent,
   LegendComponent,
+  MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
+  TitleComponent,
   TooltipComponent,
   VisualMapComponent,
 } from "echarts/components";
@@ -21,10 +23,15 @@ import type { EChartsOption } from "echarts";
 
 use([
   LineChart,
+  BarChart,
+  ScatterChart,
+  HeatmapChart,
   GridComponent,
+  TitleComponent,
   TooltipComponent,
   LegendComponent,
   DataZoomComponent,
+  MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
   VisualMapComponent,
