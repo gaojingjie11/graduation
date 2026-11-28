@@ -82,8 +82,10 @@ import type { Device, Alert } from "../../api/thesis";
 import { formatValue } from "../thesis/format";
 import type { CameraView, createSteelScene } from "./steelScene";
 import FacilitySchematic from "../thesis/FacilitySchematic.vue";
+import { workbenchTheme } from "../../utils/workbenchTheme";
 
 const props = defineProps<{ devices: Device[]; alerts?: Alert[]; screen?: boolean; selectedCode?: string }>();
+const night = computed(() => Boolean(props.screen) || workbenchTheme.value === "dark");
 const emit = defineEmits<{ select: [code: string] }>();
 const hallVisible = ref(true);
 const local = ref(""),
@@ -145,6 +147,7 @@ watch(host, async (element, _old, cleanup) => {
     await nextTick();
     if (stopped) return;
     scene = createSteelScene(element, Boolean(props.screen), select);
+    scene.setNight(night.value);
     scene.update(props.devices, code.value);
     scene.showHall(hallVisible.value);
     scene.frame(camera.value);
@@ -166,6 +169,7 @@ watch(host, async (element, _old, cleanup) => {
   }
 });
 watch(hallVisible, (value) => scene?.showHall(value));
+watch(night, (value) => scene?.setNight(value), { flush: "sync" });
 watch([() => props.devices, code], () => scene?.update(props.devices, code.value));
 onBeforeUnmount(() => {
   scene?.dispose();
@@ -193,6 +197,16 @@ onBeforeUnmount(() => {
   --paper: #142433;
   --map-ink: #d6e4ed;
   --control: #203747;
+}
+html.dark .workshop-map:not(.screen-map) {
+  --paper: #213143;
+  --map-ink: #e0eaf3;
+  --control: #1a2736;
+}
+html.dark .workshop-map:not(.screen-map) :deep(.station-label:not(.selected)) {
+  color: #d9e8f6;
+  background: #1b2a3ce8;
+  border-color: #53687e;
 }
 .map-head,
 .scene-footer {

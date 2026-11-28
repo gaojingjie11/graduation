@@ -1,12 +1,12 @@
 <template>
-  <div class="industrial-flow" :class="'focus-' + active" :style="tiltStyle" aria-hidden="true">
-    <svg viewBox="0 0 880 470" fill="none">
+  <div class="industrial-flow" :class="'focus-' + active" :style="tiltStyle">
+    <svg viewBox="0 0 880 470" fill="none" role="group" aria-label="工艺图功能节点">
       <defs>
         <linearGradient id="flow-base" x1="120" y1="170" x2="670" y2="450" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#F8FAFE" /><stop offset="1" stop-color="#CAD6E8" />
+          <stop class="ground-start" stop-color="#F8FAFE" /><stop class="ground-end" offset="1" stop-color="#CAD6E8" />
         </linearGradient>
         <linearGradient id="flow-sheet" x1="0" y1="-55" x2="80" y2="100" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#FFFFFF" /><stop offset=".6" stop-color="#E7EEF8" /><stop offset="1" stop-color="#BAC9E0" />
+          <stop class="sheet-start" stop-color="#FFFFFF" /><stop class="sheet-middle" offset=".6" stop-color="#E7EEF8" /><stop class="sheet-end" offset="1" stop-color="#BAC9E0" />
         </linearGradient>
         <linearGradient id="flow-metal" x1="-20" y1="-70" x2="60" y2="35" gradientUnits="userSpaceOnUse">
           <stop stop-color="#EDF2F8" /><stop offset=".3" stop-color="#6F82A6" /><stop offset=".6" stop-color="#E6EEF8" /><stop offset="1" stop-color="#96A5C2" />
@@ -98,6 +98,28 @@
         </g>
         <path d="m-20 88 22 12" stroke="#E4EBFC" stroke-width="2" />
       </g>
+
+      <g
+        v-for="node in nodes"
+        :key="node.key"
+        class="flow-hotspot"
+        :class="['hotspot-' + node.key, { active: active === node.key }]"
+        :transform="`translate(${node.x} ${node.y})`"
+        role="button"
+        tabindex="0"
+        :aria-label="`在工艺图查看${node.label}`"
+        :aria-pressed="active === node.key"
+        @click="emit('select', node.key)"
+        @keydown.enter.prevent="emit('select', node.key)"
+        @keydown.space.prevent="emit('select', node.key)"
+      >
+        <rect x="-115" y="-4" width="230" height="218" class="hotspot-target" />
+        <path d="M0 32v18" class="hotspot-leader" />
+        <circle cx="0" cy="50" r="3" class="hotspot-point" />
+        <rect x="-56" width="112" height="32" rx="8" class="hotspot-label" />
+        <text x="-16" y="17" dominant-baseline="middle" text-anchor="middle">{{ node.label }}</text>
+        <path d="m34 13 4 3-4 3" class="hotspot-arrow" />
+      </g>
     </svg>
   </div>
 </template>
@@ -105,10 +127,18 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+type FlowStage = "devices" | "data" | "ai";
+
 const props = withDefaults(
-  defineProps<{ active: "devices" | "data" | "ai"; parallaxX?: number; parallaxY?: number }>(),
+  defineProps<{ active: FlowStage; parallaxX?: number; parallaxY?: number }>(),
   { parallaxX: 0, parallaxY: 0 },
 );
+const emit = defineEmits<{ select: [stage: FlowStage] }>();
+const nodes = [
+  { key: "devices", label: "设备", x: 173, y: 103 },
+  { key: "data", label: "采样", x: 435, y: 53 },
+  { key: "ai", label: "分析", x: 696, y: 103 },
+] as const;
 
 const tiltStyle = computed(() => ({
   transform: `translate3d(${props.parallaxX}px, ${props.parallaxY}px, 0)`,
@@ -130,6 +160,39 @@ svg { display: block; width: 100%; overflow: visible; }
 .focus-devices .station-devices { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b81f); }
 .focus-data .station-data { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b81f); }
 .focus-ai .station-ai { opacity: 1; translate: 0 -8px; filter: drop-shadow(0 8px 18px #2254b824); }
+.industrial-flow:has(.hotspot-devices:hover) .station-devices,
+.industrial-flow:has(.hotspot-data:hover) .station-data,
+.industrial-flow:has(.hotspot-ai:hover) .station-ai { opacity: 1; }
+.flow-hotspot {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+  color: #37556e;
+}
+.hotspot-target { fill: transparent; stroke: none; pointer-events: all; }
+.flow-hotspot text { fill: currentColor; font-size: 16px; font-weight: 650; }
+.hotspot-label { fill: #f9fcff; stroke: #aec4d7; stroke-width: 1.5; transition: fill var(--motion-fast), stroke var(--motion-fast); }
+.hotspot-leader { stroke: #7897b0; stroke-width: 1.5; }
+.hotspot-point { fill: #7897b0; }
+.hotspot-arrow { stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.flow-hotspot:hover .hotspot-label { fill: #e6eff7; }
+.flow-hotspot.active { color: #fff; }
+.flow-hotspot.active .hotspot-label { fill: #365c7c; stroke: #365c7c; }
+.flow-hotspot.active .hotspot-point { fill: #bb6d38; }
+.flow-hotspot:focus-visible .hotspot-label { stroke: #1e415f; stroke-width: 3.5; }
+html.dark .ground-start { stop-color: #38536e; }
+html.dark .ground-end { stop-color: #233850; }
+html.dark .sheet-start { stop-color: #8fa6be; }
+html.dark .sheet-middle { stop-color: #627b97; }
+html.dark .sheet-end { stop-color: #3b5572; }
+html.dark .flow-track { stroke: #425871; }
+html.dark .flow-hotspot { color: var(--el-text-color-regular); }
+html.dark .hotspot-label { fill: var(--surface-raised); stroke: #58738e; }
+html.dark .flow-hotspot:hover .hotspot-label { fill: var(--rail-raised); }
+html.dark .flow-hotspot.active { color: #f1f7ff; }
+html.dark .flow-hotspot.active .hotspot-label { fill: var(--action); stroke: var(--accent); }
+html.dark .flow-hotspot.active .hotspot-point { fill: var(--heat); }
+html.dark .flow-hotspot:focus-visible .hotspot-label { stroke: var(--accent); }
 .flow-trace { stroke-dasharray: 750; stroke-dashoffset: 0; animation: draw-flow 1.3s var(--ease-out) both; }
 .flow-stream { animation: packet-stream 2.2s linear infinite; }
 .beacon-dot { animation: beacon-soft 2.2s ease-in-out infinite; }

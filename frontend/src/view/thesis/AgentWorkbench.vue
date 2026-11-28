@@ -15,11 +15,7 @@
       :inert="!historyOpen"
     >
       <div class="rail-header">
-        <div class="rail-brand">
-          <div>
-            <strong>分析记录</strong>
-          </div>
-        </div>
+        <strong>会话</strong>
         <button
           type="button"
           class="icon-button rail-collapse"
@@ -33,7 +29,6 @@
       <button type="button" class="new-conversation" :disabled="sending" @click="newConversation">
         <el-icon><EditPen /></el-icon>
         <span>新建会话</span>
-        <span class="new-conversation-plus" aria-hidden="true">+</span>
       </button>
 
       <div class="rail-section">
@@ -51,7 +46,7 @@
 
       <nav class="conversation-list">
         <p v-if="!conversations.length" class="rail-empty">
-          {{ listLoading ? '正在加载会话…' : '还没有分析记录。新建会话后，问题与依据会保存在这里。' }}
+          {{ listLoading ? '正在加载会话…' : '暂无会话' }}
         </p>
         <div
           v-for="item in conversations"
@@ -62,6 +57,8 @@
           <button
             type="button"
             class="conversation-item"
+            :title="item.title"
+            :aria-current="selectedId === item.id ? 'true' : undefined"
             :disabled="sending"
             @click="selectConversation(item.id)"
           >
@@ -69,7 +66,6 @@
               <el-icon><ChatLineSquare /></el-icon>
               <strong>{{ item.title }}</strong>
             </div>
-            <p>{{ item.lastPrompt || '等待输入问题' }}</p>
             <div class="conversation-meta">
               <span class="mono">{{ dateLabel(item.updatedAt) }}</span>
               <span v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'" class="conversation-running">
@@ -97,13 +93,6 @@
           <span>最近删除</span>
           <el-icon class="rail-arrow"><ArrowRight /></el-icon>
         </button>
-        <div class="rail-footer">
-          <span class="rail-footer-dot" />
-          <div>
-            <strong>{{ devices.length }} 台授权设备</strong>
-            <span>数据与知识来源可追溯</span>
-          </div>
-        </div>
       </div>
     </aside>
 
@@ -120,12 +109,8 @@
             <el-icon><component :is="historyOpen ? Fold : Expand" /></el-icon>
           </button>
           <div class="header-title-wrap">
-            <h1>{{ conversation?.title || 'AI 智能分析' }}</h1>
-            <p>
-              <span class="scope-tag">{{ scopeName }}</span>
-              <span v-if="turns.length">·</span>
-              <span v-if="turns.length" class="mono">{{ turns.length }} 轮对话</span>
-            </p>
+            <h1>{{ conversation?.title || 'AI 分析' }}</h1>
+            <p v-if="conversation?.deviceCode">{{ scopeName }}</p>
           </div>
         </div>
 
@@ -134,7 +119,7 @@
             <i />
             <span class="mono">{{ status.model }}</span>
           </span>
-          <button type="button" class="memory-button" :disabled="!selectedId" @click="openMemory">
+          <button v-if="selectedId" type="button" class="memory-button" @click="openMemory">
             <span v-if="hasCompressedContext" class="memory-active-dot" />
             <el-icon><Collection /></el-icon>
             <span>会话记忆</span>
@@ -157,38 +142,30 @@
         </div>
 
         <div v-else-if="!turns.length" class="conversation-welcome">
-          <header class="welcome-head">
-            <span class="welcome-symbol" aria-hidden="true"><el-icon><DataAnalysis /></el-icon></span>
-            <div>
-              <h2>从一个问题，找到数据依据。</h2>
-              <p>查询设备与指标，解释变化，结合知识手册验证判断。</p>
-            </div>
-          </header>
+          <h2>想查什么？</h2>
 
-          <div class="welcome-prompts" aria-label="选择分析问题">
+          <div class="welcome-prompts" aria-label="常用问题">
             <button v-for="item in suggestions" :key="item.title" type="button" @click="useSuggestion(item.prompt, item.deviceCode)">
-              <span class="prompt-icon"><el-icon><component :is="item.icon" /></el-icon></span>
-              <span class="prompt-copy"><strong>{{ item.title }}</strong><span>{{ item.description }}</span></span>
-              <el-icon class="prompt-go"><TopRight /></el-icon>
+              <el-icon class="prompt-icon"><component :is="item.icon" /></el-icon>
+              <span>{{ item.title }}</span>
+              <el-icon class="prompt-go" aria-hidden="true"><Plus /></el-icon>
             </button>
           </div>
 
-          <section v-if="abnormalDevices.length" class="triage-strip" aria-label="异常设备快速分析">
-            <div class="triage-label"><span>需要关注的设备</span><small>点击开始分析</small></div>
+          <section v-if="abnormalDevices.length" class="triage-strip" aria-labelledby="triage-title">
+            <h3 id="triage-title">异常设备</h3>
             <div class="triage-chips">
               <button
                 v-for="item in abnormalDevices"
                 :key="item.code"
                 type="button"
                 class="triage-chip"
-                :class="item.status"
+                :aria-label="item.name + '，' + statusText[item.status]"
+                :title="statusText[item.status] + ' · ' + primaryReading(item)"
                 @click="triageDevice(item)"
               >
-                <span class="chip-severity">{{ statusText[item.status] }}</span>
-                <strong>{{ item.name }}</strong>
-                <code class="mono">{{ item.code }}</code>
-                <span class="chip-val mono">{{ primaryReading(item) }}</span>
-                <el-icon><TopRight /></el-icon>
+                <i class="scope-dot" :class="item.status" aria-hidden="true" />
+                <span>{{ item.name }}</span>
               </button>
             </div>
           </section>
@@ -220,7 +197,7 @@
             resize="none"
             :disabled="sending"
             aria-label="输入分析问题"
-            :placeholder="turns.length ? '继续追问，或补充设备与时间范围…' : '输入问题，例如：过去 12 小时，哪些设备指标出现异常？'"
+            :placeholder="turns.length ? '继续追问…' : '输入分析问题…'"
             @keydown="composerKeydown"
           />
 
@@ -233,7 +210,7 @@
                 aria-label="选择设备范围"
                 @change="changeDeviceScope"
               >
-                <template #prefix><el-icon><Aim /></el-icon><span class="scope-caption">设备范围</span></template>
+                <template #prefix><el-icon><Aim /></el-icon></template>
                 <template v-if="selectedId" #header>
                   <span class="scope-menu-hint">切换范围会开启新会话</span>
                 </template>
@@ -297,7 +274,6 @@
         </div>
 
         <div class="composer-footnote">
-          <span>会话独立保存，分析依据可查看</span>
           <span>Enter 发送 · Shift + Enter 换行</span>
         </div>
         <p v-if="sendError" class="composer-error" role="alert">{{ sendError }}</p>
@@ -380,10 +356,10 @@ import {
   Loading,
   Refresh,
   Top,
-  TopRight,
+  Plus,
   TrendCharts,
 } from '@element-plus/icons-vue';
-import { getAlerts, getDevices, type Alert, type Device } from '../../api/thesis';
+import { getDevices, type Device } from '../../api/thesis';
 import {
   agentError,
   cancelAgentTask,
@@ -419,7 +395,6 @@ const conversations = ref<AgentConversation[]>([]);
 const conversation = ref<AgentConversation>();
 const turns = ref<AgentTask[]>([]);
 const devices = ref<Device[]>([]);
-const alerts = ref<Alert[]>([]);
 const status = ref<AgentStatus>();
 const selectedId = ref('');
 const question = ref('');
@@ -498,32 +473,28 @@ const scopeName = computed(() => {
 const suggestions = computed(() => {
   const list = devices.value;
   const has = (code: string) => list.some((d) => d.code === code);
-  if (has('RHF-01') && has('IDF-01')) {
+  if (has('RHF-01') && has('IDF-01') && has('RM-01')) {
     return [
       {
-        title: '产线异常与恢复总览',
-        description: `汇总 ${list.length} 台授权设备末次状态与 ${alerts.value.length} 条历史告警`,
+        title: '查看产线异常',
         prompt: '总结授权设备的末次状态与历史告警，区分仍处于异常的设备和曾越限但已恢复正常的设备。',
         icon: DataAnalysis,
         deviceCode: undefined as string | undefined,
       },
       {
-        title: '炉温与引风因果关联分析',
-        description: '对齐 1 号炉均热段温度与 1 号引风机转速时序',
+        title: '对比炉温与风机转速',
         prompt: '分析1号加热炉炉温升高与1号引风机降速的关系。请查询历史采样并计算相关系数，区分观测事实和待验证原因。',
         icon: TrendCharts,
         deviceCode: undefined,
       },
       {
-        title: '粗轧过载历史突升复核',
-        description: '检查 RM-01 主电机电流历史越限及恢复情况',
+        title: '追查粗轧过载',
         prompt: '查询粗轧机组（RM-01）在监测时段内的主电机电流与轧制力变化，定位越限时段、峰值及恢复后工况。',
         icon: DataLine,
         deviceCode: 'RM-01',
       },
       {
-        title: '核对知识手册排查清单',
-        description: '结合低转速采样与运维规程梳理核查步骤',
+        title: '查找风机排查依据',
         prompt: '结合采样、告警及运维知识，分析1号引风机转速异常，给出候选原因和逐项验证步骤。',
         icon: Document,
         deviceCode: 'IDF-01',
@@ -535,8 +506,7 @@ const suggestions = computed(() => {
   if (!primary) {
     return [
       {
-        title: '授权产线异常概览',
-        description: '汇总当前账号授权设备的末次状态与历史告警',
+        title: '查看授权设备告警',
         prompt: '总结当前账号授权设备的末次状态与历史告警。',
         icon: DataAnalysis,
         deviceCode: undefined as string | undefined,
@@ -548,7 +518,6 @@ const suggestions = computed(() => {
   return [
     {
       title: `${primary.name}运行总览`,
-      description: `汇总 ${primary.code} 监测范围、末次读数与历史告警情况`,
       prompt: `总结 ${primary.name}（${primary.code}）的监测时间窗、末次读数、安全阈值裕度与历史告警情况。`,
       icon: DataAnalysis,
       deviceCode: primary.code,
@@ -556,7 +525,6 @@ const suggestions = computed(() => {
     ...(m0
       ? [{
           title: `${m0.name}全周期趋势稳定性`,
-          description: `统计 ${primary.code} 在 7 天窗口内的波动均值与极值`,
           prompt: `查询 ${primary.name}（${primary.code}）的${m0.name}完整 7 天采样统计（最高、最低、均值与是否越限），给出曲线运行结论。`,
           icon: DataLine,
           deviceCode: primary.code,
@@ -565,15 +533,13 @@ const suggestions = computed(() => {
     ...(m0 && m1
       ? [{
           title: `${m0.name}与${m1.name}工况关联`,
-          description: `对比分析 ${primary.code} 两项物理监测指标的相关系数`,
           prompt: `对齐比较 ${primary.name}（${primary.code}）的${m0.name}与${m1.name}历史序列，计算皮尔逊相关系数并解释两指标关系。`,
           icon: TrendCharts,
           deviceCode: primary.code,
         }]
       : []),
     {
-      title: '结合运维知识核查要点',
-      description: '检索本项目热轧巡检指引梳理日常检查项',
+      title: '查找巡检依据',
       prompt: `结合本项目运维知识手册与 ${primary.name}（${primary.code}）采样数据，整理常规巡检重点与待核查事项。`,
       icon: Document,
       deviceCode: primary.code,
@@ -589,12 +555,8 @@ function primaryReading(device: Device): string {
 
 function triageDevice(device: Device) {
   if (sending.value || currentTask.value) return;
-  deviceCode.value = device.code;
-  const metric = device.metrics[0];
-  const metricText = metric ? `${metric.name}（当前 ${primaryReading(device)}）` : '运行状态';
-  question.value = `分析 ${device.name}（${device.code}）的${metricText}变化趋势，核对越限时间、关联设备影响及排查建议。`;
-  if (status.value) void submit();
-  else void nextTick(() => composerInput.value?.focus());
+  const metricText = device.metrics[0]?.name ?? '运行状态';
+  useSuggestion(`分析 ${device.name}（${device.code}）的${metricText}变化趋势，核对越限时间与排查建议。`, device.code);
 }
 
 const dateLabel = (value: string) =>
@@ -648,15 +610,10 @@ async function refreshList() {
 async function initialize() {
   pageError.value = '';
   try {
-    const [connection, assets, alertList] = await Promise.all([
-      getAgentStatus(),
-      getDevices(),
-      getAlerts().catch(() => [] as Alert[]),
-    ]);
+    const [connection, assets] = await Promise.all([getAgentStatus(), getDevices()]);
     if (stopped) return;
     status.value = connection;
     devices.value = assets;
-    alerts.value = alertList;
     if (assets.length === 1 && !deviceCode.value) {
       deviceCode.value = assets[0].code;
     }
@@ -867,8 +824,7 @@ function useSuggestion(prompt: string, scopedDevice?: string) {
     deviceCode.value = '';
   }
   question.value = prompt;
-  if (status.value) void submit();
-  else void nextTick(() => composerInput.value?.focus());
+  void nextTick(() => composerInput.value?.focus());
 }
 
 function setReasoning(value: ReasoningLevel) {

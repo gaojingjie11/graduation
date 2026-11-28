@@ -13,21 +13,21 @@
         "
       />
     </div>
-    <aside v-if="device" class="inspector">
+    <aside v-if="device" class="inspector" aria-label="所选设备读数">
       <header>
-        <code>{{ device.code }}</code>
+        <code class="mono">{{ device.code }}</code>
         <span class="state" :class="readingState">
-          {{ readingState === "missing" ? "无采样" : statusText[readingState] }}
+          <i />{{ readingState === "missing" ? "无采样" : statusText[readingState] }}
         </span>
       </header>
       <h2>{{ device.name }}</h2>
-      <p>{{ device.area }}</p>
       <div class="measurements" aria-label="焦点时刻读数">
         <button
           v-for="m in device.metrics"
           :key="m.key"
           type="button"
           :aria-pressed="metric?.key === m.key"
+          :class="{ breached: isMetricBreached(m, point?.values[m.key]) }"
           @click="
             metricKey = m.key;
             saveFocus();
@@ -41,26 +41,21 @@
         </button>
       </div>
       <div v-if="metric?.threshold !== undefined" class="limit">
-        <span>{{ isUpperBoundMetric(metric.key) ? "上限" : "下限" }}</span>
-        <b>{{ formatValue(metric.threshold) }} {{ metric.unit }}</b>
+        <span>{{ isUpperBoundMetric(metric.key) ? "上限" : "下限" }} <b>{{ formatValue(metric.threshold) }} {{ metric.unit }}</b></span>
+        <strong v-if="breachDetail">{{ breachDetail }}</strong>
       </div>
       <div class="inspector-links">
-        <RouterLink v-if="context" :to="{ path: '/dataCenter', query: context }">查看时段数据 ↗</RouterLink>
+        <RouterLink v-if="context" :to="{ path: '/dataCenter', query: context }">查看趋势</RouterLink>
         <RouterLink
           v-if="context && metric"
           :to="{ path: '/agent', query: { device: code, draft: '1', prompt: analysisPrompt } }"
         >
-          交给 AI 分析 ↗
+          AI 分析
         </RouterLink>
       </div>
     </aside>
     <footer class="time-dock">
       <header>
-        <strong>采样时间轴</strong>
-        <time v-if="time" :datetime="time">
-          {{ formatDate(time) }}
-          <small>UTC+8</small>
-        </time>
         <button
           v-if="times.length > 1"
           class="play-control"
@@ -70,12 +65,15 @@
           @click="togglePlayback"
         >
           <span aria-hidden="true">{{ playing ? "Ⅱ" : "▶" }}</span>
-          {{ playing ? "暂停" : "播放" }}
         </button>
+        <span v-if="time" class="time-label">所选时刻</span>
+        <time v-if="time" class="mono" :datetime="time">
+          {{ formatDate(time).slice(5) }}
+        </time>
         <select v-if="incidents.length" aria-label="定位告警时刻" value="" @change="jumpIncident">
-          <option value="">定位告警…</option>
+          <option value="">定位告警</option>
           <option v-for="a in incidents" :key="a.id" :value="a.id">
-            {{ formatDate(a.occurredAt).slice(5) }} · {{ a.title }}
+            {{ formatDate(a.occurredAt).slice(5) }} · {{ a.deviceName }}
           </option>
         </select>
       </header>
@@ -120,7 +118,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getHistory, type Overview, type Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText } from "../thesis/format";
-import { evaluatePointStatus, isUpperBoundMetric } from "../thesis/metrics";
+import { evaluatePointStatus, isMetricBreached, isUpperBoundMetric } from "../thesis/metrics";
 import WorkshopMap from "./WorkshopMap.vue";
 
 const route = useRoute(),
@@ -184,6 +182,13 @@ const framed = computed(() =>
     };
   }),
 );
+const breachDetail = computed(() => {
+  const selected = metric.value;
+  const value = selected ? point.value?.values[selected.key] : undefined;
+  if (!selected || selected.threshold === undefined || value === undefined || !isMetricBreached(selected, value)) return "";
+  const delta = formatValue(Math.abs(value - selected.threshold));
+  return `${isUpperBoundMetric(selected.key) ? "超出" : "低于"} ${delta} ${selected.unit}`.trim();
+});
 function chooseDevice(value: string) {
   const found = props.overview.devices.find((d) => d.code === value);
   if (!found) return;
@@ -350,7 +355,7 @@ watch(
 }
 .inspector-links a {
   padding: 4px 8px;
-  border: 1px solid #bacacf;
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--surface);
 }
@@ -365,8 +370,10 @@ watch(
   overflow: auto;
   border-left: 1px solid var(--border);
   padding: clamp(10px, 1.1vw, 18px);
-  background: #f7f8f4;
+  background: linear-gradient(160deg, #f3f6f9, #f7f8f4 76%);
 }
+html.dark .scene-pane { background: var(--inset); }
+html.dark .inspector { background: linear-gradient(160deg, var(--surface-raised), var(--surface) 76%); }
 .inspector code,
 .axis,
 .time-dock time,
@@ -375,20 +382,16 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 .inspector code {
-  color: #3e5a68;
+  color: var(--accent);
   font:
     600 12px ui-monospace,
     monospace;
   letter-spacing: 0.06em;
 }
 .inspector h2 {
-  font-size: clamp(16px, 1.6vw, 22px);
+  font-size: clamp(16px, 1.5vw, 20px);
   line-height: 1.3;
-  margin: 12px 0 5px;
-}
-.inspector p {
-  font-size: 12px;
-  color: var(--muted);
+  margin: 10px 0 5px;
 }
 .state {
   font-size: 11px;
@@ -406,7 +409,7 @@ watch(
 .measurements {
   display: grid;
   gap: 5px;
-  margin: 16px 0 10px;
+  margin: 14px 0 10px;
 }
 .measurements button {
   border: 1px solid transparent;
@@ -417,15 +420,17 @@ watch(
   text-align: left;
   cursor: pointer;
   border-radius: 2px 7px 7px 2px;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 .measurements button:hover {
-  background: #e8eeeb;
+  background: var(--surface-raised);
 }
 .measurements button[aria-pressed="true"] {
-  border-color: #cedadd;
+  border-color: var(--border-strong);
   border-left-color: var(--accent);
-  background: #fff;
+  background: var(--surface);
 }
+.measurements button.breached[aria-pressed="true"] { border-left-color: var(--status-critical); background: var(--danger-soft); }
 .measurements span,
 .measurements strong {
   display: block;
@@ -435,11 +440,11 @@ watch(
   font-size: 11px;
 }
 .measurements strong {
-  font:
-    650 clamp(18px, 2vw, 27px) ui-monospace,
-    monospace;
+  font: 700 clamp(19px, 2vw, 28px) "DIN Alternate", "SF Mono", ui-monospace, monospace;
+  white-space: nowrap;
   color: var(--ink);
 }
+.measurements .breached strong { color: var(--status-critical); }
 .measurements small {
   font-size: 12px;
   color: var(--muted);
@@ -449,63 +454,59 @@ watch(
   padding-top: 8px;
   color: var(--muted);
 }
+.limit strong { color: var(--status-critical); font-weight: 650; }
 .inspector-links {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .time-dock {
   grid-column: 1/-1;
-  background: #f5f7f4;
-  border-top: 1px solid #bbc8c8;
-  padding: 9px 14px;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--border);
+  padding: 10px 18px;
   font-size: 12px;
   min-width: 0;
 }
 .play-control {
   cursor: pointer;
-  border: 1px solid #a4b6bd;
-  border-radius: 5px;
-  padding: 3px 7px;
-  background: #fff;
-  color: #21465d;
-  font-size: 11px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 10px;
   white-space: nowrap;
 }
 .play-control[aria-pressed="true"] {
-  color: white;
-  background: #28506a;
+  color: #fff;
+  border-color: var(--accent);
+  background: var(--action);
 }
-.play-control span {
-  font-size: 9px;
-}
-.time-dock header {
-  justify-content: flex-start;
-}
-.time-dock time {
-  color: #294a65;
-}
-.time-dock small {
-  font-size: 9px;
-  color: var(--muted);
-}
+.play-control span { font-size: 9px; }
+.time-dock header { justify-content: flex-start; gap: 10px; }
+.time-dock time { color: var(--ink); font-weight: 550; }
+.time-label { color: var(--muted); font-size: 11px; }
 .time-dock select {
   margin-left: auto;
-  max-width: 34%;
-  border: 1px solid #bac8cd;
-  border-radius: 5px;
-  background: white;
-  color: var(--ink);
-  font-size: 11px;
-  padding: 4px;
+  max-width: 30%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 4px 8px;
 }
 .trace {
   position: relative;
-  height: 33px;
-  margin: 5px 0 2px;
-  background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1px), #d6dfda calc(12.5% - 1px) 12.5%);
-  color: #528197;
+  height: 30px;
+  margin: 6px 0 2px;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1px), var(--border) calc(12.5% - 1px) 12.5%);
+  color: var(--accent);
 }
 .trace svg,
 .trace input {
@@ -526,7 +527,7 @@ watch(
   width: 5px;
   border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 0 1px #fff;
+  box-shadow: 0 0 0 1px var(--surface);
 }
 .trace input::-moz-range-thumb {
   height: 30px;
@@ -559,7 +560,6 @@ watch(
     border-top: 1px solid var(--border);
   }
   .inspector header,
-  .inspector p,
   .limit {
     display: none;
   }
@@ -601,7 +601,7 @@ watch(
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 2px 7px;
   }
-  .time-dock header strong {
+  .time-label {
     grid-column: 1;
   }
   .time-dock header time {

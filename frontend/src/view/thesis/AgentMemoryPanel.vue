@@ -108,13 +108,13 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; reference: [id
   border: 1px solid var(--border);
   padding: 16px;
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--surface);
   box-shadow: 0 2px 6px #15213208;
 }
 .memory-summary header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .memory-summary h3, .memory-empty h3 { font-size: 14px; color: var(--ink); }
 .memory-summary small { font-size: 11px; color: var(--muted); }
-.memory-summary > p { white-space: pre-wrap; font-size: 13px; line-height: 1.8; margin-top: 12px; color: #364b61; }
+.memory-summary > p { white-space: pre-wrap; font-size: 13px; line-height: 1.8; margin-top: 12px; color: var(--el-text-color-regular); }
 .memory-summary time { display: block; color: var(--muted); font-size: 11px; margin-top: 14px; }
 
 .memory-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -131,7 +131,7 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; reference: [id
   color: var(--accent);
   cursor: pointer;
 }
-.memory-sources button:hover { background: #dbe6fb; }
+.memory-sources button:hover { background: var(--rail-raised); }
 
 .memory-empty {
   border: 1px dashed #c7d5e8;

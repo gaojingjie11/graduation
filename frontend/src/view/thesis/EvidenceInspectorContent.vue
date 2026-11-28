@@ -142,10 +142,10 @@ function knowledgeChunks(item: AgentEvidence) {
 
 .evidence-tabs { display: flex; gap: 4px; padding: 4px; margin: 14px 0; border-radius: 9px; background: var(--surface-raised); border: 1px solid var(--border); }
 .evidence-tabs button { flex: 1; cursor: pointer; border: 1px solid transparent; border-radius: 6px; padding: 7px 12px; color: var(--muted); background: transparent; font: inherit; font-size: 12.5px; transition: background 0.15s, color 0.15s; }
-.evidence-tabs button[aria-selected="true"] { color: var(--accent); background: #fff; border-color: #c8d7f5; font-weight: 650; box-shadow: 0 1px 3px #1521320d; }
+.evidence-tabs button[aria-selected="true"] { color: var(--accent); background: var(--surface); border-color: #c8d7f5; font-weight: 650; box-shadow: 0 1px 3px #1521320d; }
 
 .source-stack { display: grid; gap: 10px; }
-.source-card { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.16s, box-shadow 0.16s; }
+.source-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; transition: border-color 0.16s, box-shadow 0.16s; }
 .source-card:hover { border-color: #9bb8e8; }
 .source-card.focused { border-color: var(--accent); box-shadow: 0 0 0 3px #2254b81f; }
 .source-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; padding: 12px 14px; background: var(--surface-raised); }
@@ -153,18 +153,18 @@ function knowledgeChunks(item: AgentEvidence) {
 .source-card summary strong { flex: 1; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
 .source-card summary .el-icon { color: var(--muted); font-size: 13px; transition: transform 0.16s; }
 .source-card[open] > summary .el-icon { transform: rotate(180deg); }
-.expand-source-label { font-size: 10.5px; color: var(--accent); border: 1px solid #c8d7f5; border-radius: 4px; padding: 1px 6px; background: #fff; }
+.expand-source-label { font-size: 10.5px; color: var(--accent); border: 1px solid #c8d7f5; border-radius: 4px; padding: 1px 6px; background: var(--surface); }
 .source-card[open] .expand-source-label { display: none; }
 .source-number { background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
 
 .source-content { padding: 12px 14px 14px; border-top: 1px solid #edf2f7; }
-.source-content > p { font-size: 12.5px; line-height: 1.7; color: #364b61; }
+.source-content > p { font-size: 12.5px; line-height: 1.7; color: var(--el-text-color-regular); }
 .source-origin { display: block; font-size: 11px; color: var(--muted); margin-top: 6px; }
 .evidence-chart { height: 210px; margin-top: 14px; }
 .source-content .chart-caption { font-size: 11px; color: var(--muted); margin: 6px 0 10px; }
 
 .source-link { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 600; color: var(--accent); border: 1px solid #bfd1f1; background: var(--accent-soft); border-radius: 6px; padding: 5px 10px; margin-top: 10px; }
-.source-link:hover { background: #dbe6fb; }
+.source-link:hover { background: var(--rail-raised); }
 
 .source-raw { margin-top: 12px; border-top: 1px solid #edf2f7; padding-top: 10px; color: var(--muted); font-size: 11.5px; }
 .source-raw > summary { cursor: pointer; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; background: var(--surface-raised); color: var(--ink); }
@@ -172,7 +172,7 @@ function knowledgeChunks(item: AgentEvidence) {
 
 .knowledge-chunks section { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
 .knowledge-chunks strong { font-size: 12.5px; color: var(--ink); }
-.knowledge-chunks p { font-size: 12px; line-height: 1.75; margin: 5px 0; white-space: pre-wrap; color: #364b61; }
+.knowledge-chunks p { font-size: 12px; line-height: 1.75; margin: 5px 0; white-space: pre-wrap; color: var(--el-text-color-regular); }
 .knowledge-chunks small { font-size: 10.5px; color: var(--muted); }
 
 .agent-event-list { list-style: none; padding: 6px 0 0; margin: 0; }
@@ -185,6 +185,6 @@ function knowledgeChunks(item: AgentEvidence) {
 .agent-event-list header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .agent-event-list strong { font-size: 12.5px; color: var(--ink); }
 .agent-event-list header span, .agent-event-list time { font-size: 11px; color: var(--muted); }
-.agent-event-list p { font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; color: #364b61; margin: 4px 0; white-space: pre-wrap; }
+.agent-event-list p { font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; color: var(--el-text-color-regular); margin: 4px 0; white-space: pre-wrap; }
 .evidence-empty { font-size: 13px; line-height: 1.7; color: var(--muted); padding: 14px 0; }
 </style>

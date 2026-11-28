@@ -554,6 +554,18 @@ export function createSteelScene(host: HTMLElement, dark: boolean, pick: (code: 
   return {
     update,
     frame,
+    setNight(night: boolean) {
+      const skyColor = night ? (dark ? 0x465359 : 0x25374b) : 0xaeb8b5;
+      (scene.background as T.Color).setHex(skyColor);
+      (scene.fog as T.Fog).color.setHex(skyColor);
+      renderer.toneMappingExposure = dark ? 1.04 : night ? 1.01 : 1.12;
+      floor.mesh.material.color.setHex(night && !dark ? 0x7e8fa6 : 0xffffff);
+      if (!dark) {
+        hemi.intensity = night ? 0.75 : 0.91;
+        sun.intensity = night ? 2.5 : 3.1;
+      }
+      render();
+    },
     showHall(visible: boolean) {
       structureEnabled = visible;
       render();

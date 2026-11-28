@@ -27,14 +27,14 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
 
   return {
     animation: false,
-    color: ["#2254b8", "#d95f24"],
+    color: ["#3b6284", "#c57438"],
     grid: { left: 48, right: series.length > 1 ? 48 : 18, top: 38, bottom: 26 },
     tooltip: {
       trigger: "axis",
       renderMode: "richText",
-      backgroundColor: "#152132",
-      borderColor: "#2d4363",
-      textStyle: { color: "#f0f5fc", fontSize: 12 },
+      backgroundColor: "#192431",
+      borderColor: "#314458",
+      textStyle: { color: "#edf2f7", fontSize: 12 },
       formatter: (params) => {
         const items = Array.isArray(params) ? params : [params];
         const first = items[0]?.value;
@@ -51,11 +51,11 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
         return [header, ...lines].join("\n");
       },
     },
-    legend: { top: 0, textStyle: { fontSize: 11, color: "#5a6a82" } },
+    legend: { top: 0, textStyle: { fontSize: 11, color: "#6e7d8f" } },
     xAxis: {
       type: "time",
-      axisLabel: { fontSize: 10, color: "#5a6a82", formatter: formatTick, hideOverlap: true },
-      axisLine: { lineStyle: { color: "#ced9e8" } },
+      axisLabel: { fontSize: 10, color: "#6e7d8f", formatter: formatTick, hideOverlap: true },
+      axisLine: { lineStyle: { color: "#dfe5ec" } },
       splitLine: { show: false },
     },
     yAxis: series.map((value, index) => ({
@@ -63,9 +63,9 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
       scale: true,
       name: value.unit,
       position: index ? "right" : "left",
-      axisLabel: { fontSize: 10, color: index ? "#d95f24" : "#5a6a82" },
-      nameTextStyle: { fontSize: 10, color: index ? "#d95f24" : "#5a6a82" },
-      splitLine: { show: index === 0, lineStyle: { color: "#e8eef6", type: "dashed" } },
+      axisLabel: { fontSize: 10, color: index ? "#c57438" : "#6e7d8f" },
+      nameTextStyle: { fontSize: 10, color: index ? "#c57438" : "#6e7d8f" },
+      splitLine: { show: index === 0, lineStyle: { color: "#edf1f6", type: "dashed" } },
     })),
     series: series.map((value, index) => ({
       name: `${value.deviceCode} · ${value.unit}`,

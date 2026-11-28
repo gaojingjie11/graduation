@@ -2,7 +2,6 @@
   <article class="chat-turn" :data-turn="task.turn">
     <div class="user-message-row">
       <div class="user-message">
-        <span class="user-turn-tag mono">#{{ task.turn ?? 1 }}</span>
         <p>{{ task.prompt }}</p>
       </div>
     </div>
@@ -15,29 +14,16 @@
       <div class="assistant-body">
         <header class="assistant-label">
           <div class="assistant-title">
-            <strong>工业分析助手</strong>
-            <span v-if="task.turn" class="turn-pill">第 {{ task.turn }} 轮</span>
+            <strong>分析助手</strong>
             <span v-if="task.reasoningLevel" class="reasoning-badge">
-              {{ reasoningLabels[task.reasoningLevel] }}推理
+              {{ reasoningLabels[task.reasoningLevel] }}思考
             </span>
           </div>
-          <span v-if="task.status !== 'completed'" class="message-state" :class="task.status">
+          <span v-if="!active && task.status !== 'completed' && !task.events.length" class="message-state" :class="task.status">
             <i />{{ labels[task.status] }}
           </span>
         </header>
 
-        <!-- Multi-Agent Live Pipeline Strip -->
-        <div v-if="active || task.events.length" class="agent-flow-strip" :class="{ running: active }" aria-label="多智能体协同流程">
-          <template v-for="(stage, idx) in pipelineStages" :key="stage.id">
-            <div class="flow-pill" :class="stage.state">
-              <i />
-              <span>{{ stage.label }}</span>
-            </div>
-            <span v-if="idx < pipelineStages.length - 1" class="flow-connector" :class="{ lit: stage.state === 'done' || stage.state === 'active' }" />
-          </template>
-        </div>
-
-        <!-- Inline ThoughtChain execution timeline -->
         <div v-if="active || task.events.length" class="thought-chain" :class="{ expanded: chainOpen }">
           <button
             type="button"
@@ -46,7 +32,9 @@
             @click="chainToggle"
           >
             <span v-if="active" class="chain-spinner" />
-            <el-icon v-else class="chain-done-icon" :class="task.status"><CircleCheck /></el-icon>
+            <el-icon v-else class="chain-done-icon" :class="task.status">
+              <component :is="task.status === 'completed' ? CircleCheck : Warning" />
+            </el-icon>
             <span class="chain-headline">{{ chainHeadline }}</span>
             <span class="chain-meta mono">
               <template v-if="totalDurationLabel">{{ totalDurationLabel }} · </template>
@@ -87,9 +75,9 @@
         <!-- Inline Interactive Evidence Preview Card -->
         <div v-if="chartableEvidence.length" class="inline-evidence-wrap">
           <div class="inline-evidence-head">
-            <button type="button" class="inline-toggle" @click="inlineChartsOpen = !inlineChartsOpen">
+            <button type="button" class="inline-toggle" :aria-expanded="inlineChartsOpen" @click="inlineChartsOpen = !inlineChartsOpen">
               <el-icon><DataLine /></el-icon>
-              <span>内嵌采样趋势证据 · {{ chartableEvidence.length }} 项</span>
+              <span>采样曲线 · {{ chartableEvidence.length }} 项</span>
               <span v-if="featuredCorrelation !== null" class="corr-tag mono">
                 r = {{ featuredCorrelation > 0 ? `+${featuredCorrelation}` : featuredCorrelation }}
               </span>
@@ -122,10 +110,10 @@
             <el-icon><Refresh /></el-icon>重新提问
           </button>
           <button type="button" @click="emit('inspect', 'sources')">
-            <el-icon><Collection /></el-icon>同屏对照依据 <span class="mono">{{ evidenceCount }}</span>
+            <el-icon><Collection /></el-icon>证据 <span class="mono">{{ evidenceCount }}</span>
           </button>
           <button type="button" @click="emit('inspect', 'process')">
-            <el-icon><Connection /></el-icon>完整轨迹
+            <el-icon><Connection /></el-icon>轨迹
           </button>
           <button v-if="task.result" type="button" @click="copy">
             <el-icon><DocumentCopy /></el-icon>{{ copied ? '已复制' : '复制' }}
@@ -138,7 +126,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import MarkdownIt from 'markdown-it';
 import {
   ArrowDown,
@@ -188,36 +176,12 @@ const labels: Record<TaskStatus, string> = {
 const reasoningLabels = { low: '快速', medium: '均衡', high: '深度' };
 
 const active = computed(() => ['running', 'cancelling'].includes(props.task.status));
-const userToggled = ref<boolean | undefined>(undefined);
-const chainOpen = computed(() => userToggled.value ?? active.value);
-const inlineChartsOpen = ref(true);
-
-watch(active, (isActive, wasActive) => {
-  if (wasActive && !isActive && userToggled.value === undefined) {
-    userToggled.value = false;
-  }
-});
+const chainOpen = ref(false);
+const inlineChartsOpen = ref(false);
 
 function chainToggle() {
-  userToggled.value = !chainOpen.value;
+  chainOpen.value = !chainOpen.value;
 }
-
-const pipelineStages = computed(() => {
-  const events = props.task.events ?? [];
-  const hasTools = events.some((e) => e.tool || e.type.startsWith('tool'));
-  const hasMaint = events.some((e) => e.actor === 'maintenance' || e.type === 'delegate_start' || e.type === 'delegate_end');
-  const done = props.task.status === 'completed';
-
-  const stageState = (condDone: boolean, condActive: boolean) =>
-    done || condDone ? 'done' : condActive ? 'active' : 'idle';
-
-  return [
-    { id: 'coord', label: '主控调度', state: stageState(events.length > 0, active.value && !events.length) },
-    { id: 'mcp', label: 'MCP 采样取证', state: stageState(hasTools && (hasMaint || done || !!props.task.draft), active.value && hasTools && !hasMaint) },
-    { id: 'expert', label: '运维专家协审', state: stageState(done && hasMaint, active.value && hasMaint) },
-    { id: 'verify', label: '引用核验', state: done ? 'done' : active.value && (props.task.draft || props.task.thinkingActive) ? 'active' : 'idle' },
-  ];
-});
 
 const chartableEvidence = computed(() => extractChartableEvidence(props.task.evidence ?? []).slice(0, 2));
 const featuredCorrelation = computed(() => {
@@ -233,11 +197,10 @@ const evidenceCount = computed(() => {
 
 const chainHeadline = computed(() => {
   if (active.value) {
-    if (props.task.thinkingActive) return '正在进行深度推理与综合研判…';
-    return props.task.events[props.task.events.length - 1]?.title ?? '正在调度工具与查询授权数据…';
+    if (props.task.thinkingActive) return '正在分析…';
+    return props.task.events[props.task.events.length - 1]?.title ?? '正在准备…';
   }
-  if (props.task.status === 'completed') return '已完成数据取证与诊断推理';
-  return `${labels[props.task.status]} · 点击展开执行轨迹`;
+  return labels[props.task.status];
 });
 
 const totalDurationLabel = computed(() => {
@@ -295,59 +258,39 @@ onBeforeUnmount(() => {
   color: #f8fbff; font-size: 13.5px; line-height: 1.7; box-shadow: 0 4px 12px #2254b824;
 }
 .user-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.user-turn-tag { flex: none; margin-top: 2px; padding: 1px 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.16); color: #dce8ff; font-size: 10px; }
 
 .assistant-message-row { display: flex; align-items: flex-start; gap: 12px; }
 .assistant-mark {
   width: 32px; height: 32px; flex: none; display: grid; place-items: center;
-  border: 1px solid #cbd7eb; border-radius: 9px; background: #fff; color: var(--accent);
+  border: 1px solid #cbd7eb; border-radius: 9px; background: var(--surface); color: var(--accent);
 }
 .assistant-mark.active { border-color: #7ea3eb; background: var(--accent-soft); box-shadow: 0 0 0 3px #2254b81f; }
 
 .assistant-body {
   flex: 1; min-width: 0; padding: 15px 18px 11px;
-  background: #ffffff; border: 1px solid var(--border); border-radius: 4px 16px 16px 16px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 4px 16px 16px 16px;
   box-shadow: 0 4px 14px #15213206;
 }
 .assistant-label {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #edf2f8;
+  margin-bottom: 10px;
 }
 .assistant-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .assistant-title strong { font-size: 13.5px; font-weight: 700; color: var(--ink); }
-.turn-pill { padding: 1px 7px; border-radius: 4px; background: var(--surface-raised); color: var(--muted); font-size: 10.5px; }
 .reasoning-badge { padding: 2px 8px; border: 1px solid #ccd9f2; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; }
 .message-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--accent); }
 .message-state i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .message-state.failed, .message-state.interrupted { color: var(--status-critical); }
 .message-state.cancelled { color: var(--muted); }
 
-/* Live Multi-Agent Collaboration Flow Strip */
-.agent-flow-strip {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  margin-bottom: 10px; padding: 7px 10px; border: 1px solid #e3ebf5; border-radius: 9px; background: #f8fafd;
-}
-.flow-pill {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 8px; border-radius: 999px; border: 1px solid #d7e1ef; background: #fff;
-  color: #6b7b92; font-size: 11px; font-weight: 550; transition: all .2s;
-}
-.flow-pill i { width: 6px; height: 6px; border-radius: 50%; background: #bac7d9; }
-.flow-pill.done { border-color: #bfd6f8; background: var(--accent-soft); color: var(--accent); font-weight: 620; }
-.flow-pill.done i { background: var(--accent); }
-.flow-pill.active { border-color: #e69567; background: var(--heat-soft); color: #b94c19; font-weight: 650; }
-.flow-pill.active i { background: var(--heat); animation: node-pulse 1.2s ease-in-out infinite; }
-.flow-connector { width: 16px; height: 1.5px; background: #d4dfec; flex: none; }
-.flow-connector.lit { background: linear-gradient(90deg, var(--accent), var(--heat)); }
-
-/* Inline ThoughtChain */
-.thought-chain { margin-bottom: 14px; border: 1px solid #dfe7f2; border-radius: 9px; background: var(--surface-raised); overflow: hidden; }
+.thought-chain { margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); overflow: hidden; }
 .thought-summary {
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
   border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
   transition: background 0.15s;
 }
-.thought-summary:hover { background: #edf2fa; }
+.thought-summary:hover { background: var(--accent-soft); }
+.thought-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chain-spinner { width: 12px; height: 12px; flex: none; border: 1.8px solid #c3d5f3; border-top-color: var(--accent); border-radius: 50%; animation: agent-spin 0.85s linear infinite; }
 .chain-done-icon { font-size: 14px; color: var(--status-normal); flex: none; }
 .chain-done-icon.failed, .chain-done-icon.interrupted { color: var(--status-critical); }
@@ -389,7 +332,7 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(th), .chat-markdown :deep(td) { border: 1px solid var(--border); padding: 8px 12px; min-width: 72px; text-align: left; }
 .chat-markdown :deep(th) { background: var(--surface-raised); color: var(--ink); font-weight: 650; }
 .chat-markdown :deep(pre) { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.6; }
-.chat-markdown :deep(code) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: #eff3f9; }
+.chat-markdown :deep(code) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(--inset); }
 .chat-markdown :deep(pre code) { padding: 0; background: none; }
 .chat-markdown :deep(blockquote) { border-left: 3px solid var(--accent); margin: 12px 0; padding: 4px 0 4px 14px; color: var(--muted); background: var(--surface-raised); }
 .chat-markdown :deep(a) { color: var(--accent); }
@@ -399,7 +342,7 @@ onBeforeUnmount(() => {
   border: 1px solid #bfd1f1; background: var(--accent-soft); color: var(--accent); text-decoration: none;
   transition: background 0.15s, border-color 0.15s, transform 0.12s;
 }
-.chat-markdown :deep(.evidence-reference:hover) { background: #dbe6fb; border-color: var(--accent); transform: translateY(-1px); }
+.chat-markdown :deep(.evidence-reference:hover) { background: var(--rail-raised); border-color: var(--accent); transform: translateY(-1px); }
 
 /* Inline Evidence Charts */
 .inline-evidence-wrap { margin-top: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); overflow: hidden; }
@@ -408,12 +351,12 @@ onBeforeUnmount(() => {
   width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 12px;
   border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 620; cursor: pointer;
 }
-.inline-toggle:hover { background: #edf2fa; }
-.corr-tag { padding: 1px 7px; border-radius: 999px; background: var(--heat-soft); color: #b94c19; font-size: 11px; }
+.inline-toggle:hover { background: var(--inset); }
+.corr-tag { padding: 1px 7px; border-radius: 999px; background: var(--heat-soft); color: var(--heat); font-size: 11px; }
 .toggle-arrow { margin-left: auto; color: var(--muted); transition: transform .18s; }
 .toggle-arrow.open { transform: rotate(180deg); }
 .inline-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; padding: 0 10px 10px; }
-.inline-chart-card { border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 9px 10px; }
+.inline-chart-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 9px 10px; }
 .ic-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: 12px; }
 .ic-id { padding: 1px 6px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; cursor: pointer; }
 .ic-head strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
@@ -422,7 +365,7 @@ onBeforeUnmount(() => {
 
 .reply-skeleton { display: grid; gap: 10px; padding: 8px 0 14px; }
 .reply-skeleton span { display: block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, #edf2f7 25%, #e2eaf3 50%, #edf2f7 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite; }
-.message-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid #ebc9c5; border-radius: 8px; background: #fdf3f2; color: #a33f35; font-size: 12.5px; line-height: 1.6; }
+.message-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid #ebc9c5; border-radius: 8px; background: var(--danger-soft); color: var(--status-critical); font-size: 12.5px; line-height: 1.6; }
 .message-error.cancelled { color: var(--muted); background: var(--surface-raised); border-color: var(--border); }
 .message-error .el-icon { margin-top: 3px; }
 .message-note { color: var(--muted); font-size: 12.5px; }
@@ -430,7 +373,7 @@ onBeforeUnmount(() => {
 .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #edf2f7; }
 .message-actions button {
   display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: #3e526b;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--el-text-color-regular);
   font: inherit; font-size: 11.5px; font-weight: 550; cursor: pointer;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
@@ -439,7 +382,6 @@ onBeforeUnmount(() => {
 
 @keyframes message-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
-@keyframes node-pulse { 0%, 100% { opacity: 0.45; transform: scale(0.95); } 50% { opacity: 1; transform: scale(1.2); } }
 @keyframes cursor-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes skeleton-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 @media (max-width: 600px) {

@@ -1,84 +1,126 @@
 <template>
-  <main class="login" @mousemove="onParallaxMove" @mouseleave="parallax.x = 0; parallax.y = 0">
-    <div class="login-light" aria-hidden="true" />
+  <main class="login">
     <header class="login-masthead">
       <div class="login-brand">
         <ProductMark />
-        <div><strong>工业智能平台</strong><span>数据管理与 AI 分析</span></div>
+        <strong>热轧智维</strong>
       </div>
-      <span class="login-context">钢铁制造 <i aria-hidden="true" /> 热轧一线</span>
+      <div class="masthead-actions"><span>热轧一线</span><ThemeSwitch /></div>
     </header>
 
     <div class="login-main">
-      <section class="login-story" aria-label="平台能力">
+      <section class="login-story" aria-label="产线概览" @pointermove="moveFlow" @pointerleave="parallax.x = 0; parallax.y = 0">
         <div class="story-copy">
-          <h1>热轧产线<br />数据工作空间</h1>
-          <p>沿产线查看设备和历史读数，带着告警时段进入 AI 分析。</p>
+          <h1>热轧产线<br />智能运维空间</h1>
+          <p>三维产线、历史回放与可追溯分析。</p>
         </div>
-        <div class="flow-frame"><IndustrialFlow :active="activeStage" :parallax-x="parallax.x" :parallax-y="parallax.y" /></div>
-        <div class="capability-switch" role="group" aria-label="了解平台能力">
-          <button v-for="stage in stages" :key="stage.key" type="button" :aria-pressed="activeStage === stage.key"
-            aria-controls="capability-detail" @click="activeStage = stage.key">
-            <el-icon><component :is="stage.icon" /></el-icon>
-            <span>{{ stage.name }}</span>
-            <span class="stage-dot" aria-hidden="true" />
-          </button>
+        <div class="flow-preview">
+          <div class="flow-frame">
+            <IndustrialFlow
+              :active="activeStage"
+              :parallax-x="parallax.x"
+              :parallax-y="parallax.y"
+              @select="activeStage = $event"
+            />
+          </div>
+          <div class="capability-switch" role="group" aria-label="切换产线视图">
+            <button
+              v-for="stage in stages"
+              :key="stage.key"
+              type="button"
+              :aria-pressed="activeStage === stage.key"
+              aria-controls="capability-detail"
+              @click="activeStage = stage.key"
+            >
+              <el-icon><component :is="stage.icon" /></el-icon>
+              {{ stage.name }}
+            </button>
+          </div>
+          <div id="capability-detail" class="capability-detail" aria-live="polite">
+            <div :key="activeStage">
+              <strong>{{ activeCapability.title }}</strong>
+              <p>{{ activeCapability.description }}</p>
+            </div>
+          </div>
         </div>
-        <p id="capability-detail" class="capability-detail" aria-live="polite">{{ stages.find(stage => stage.key === activeStage)?.detail }}</p>
       </section>
 
       <section class="login-panel" aria-labelledby="login-heading">
-        <header class="login-heading">
-          <h2 id="login-heading">进入工作空间</h2>
-          <p>使用已分配的平台账号登录。</p>
-        </header>
+        <h2 id="login-heading">登录</h2>
         <el-form :model="loginFrom" label-position="top" @submit.prevent="loginHome">
           <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" class="login-message" role="alert" />
           <el-alert v-else-if="route.query.expired" title="会话已过期，请重新登录。" type="warning" show-icon :closable="false" class="login-message" />
           <el-form-item label="账号" for="login-account">
-            <el-input id="login-account" v-model="loginFrom.account" autocomplete="username" placeholder="请输入账号" size="large" clearable>
+            <el-input
+              id="login-account"
+              ref="accountField"
+              v-model="loginFrom.account"
+              aria-label="账号"
+              autocomplete="username"
+              placeholder="输入账号"
+              size="large"
+              clearable
+            >
               <template #prefix><el-icon><User /></el-icon></template>
             </el-input>
           </el-form-item>
           <el-form-item label="密码" for="login-password">
-            <el-input id="login-password" v-model="loginFrom.password" autocomplete="current-password" placeholder="请输入密码" type="password" size="large" show-password>
+            <el-input
+              id="login-password"
+              ref="passwordField"
+              v-model="loginFrom.password"
+              aria-label="密码"
+              autocomplete="current-password"
+              placeholder="输入密码"
+              type="password"
+              size="large"
+              show-password
+              :aria-describedby="capsLock ? 'login-caps-lock' : undefined"
+              @keydown="readCapsLock"
+              @keyup="readCapsLock"
+              @blur="capsLock = false"
+            >
               <template #prefix><el-icon><Lock /></el-icon></template>
             </el-input>
+            <span v-if="capsLock" id="login-caps-lock" class="caps-lock" role="status">
+              <el-icon aria-hidden="true"><Warning /></el-icon>大小写锁定已开启
+            </span>
           </el-form-item>
           <el-button class="login-submit" native-type="submit" type="primary" size="large" :loading="loginLoading">
-            <span>{{ loginLoading ? '正在登录' : '登录平台' }}</span><el-icon v-if="!loginLoading"><ArrowRight /></el-icon>
+            <span>{{ loginLoading ? '登录中' : '登录' }}</span>
+            <el-icon v-if="!loginLoading"><ArrowRight /></el-icon>
           </el-button>
         </el-form>
-        <div class="login-access"><el-icon><Lock /></el-icon><span>设备与会话按账号权限访问</span></div>
       </section>
     </div>
   </main>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from "vue";
-import { ArrowRight, Connection, DataLine, Lock, MagicStick, User } from "@element-plus/icons-vue";
+import { computed, reactive, ref } from "vue";
+import { ArrowRight, Connection, DataLine, Lock, MagicStick, User, Warning } from "@element-plus/icons-vue";
+import type { InputInstance } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage, login } from "../api/thesis";
-
 import IndustrialFlow from "../compoents/identity/IndustrialFlow.vue";
 import ProductMark from "../compoents/identity/ProductMark.vue";
+import ThemeSwitch from "../compoents/identity/ThemeSwitch.vue";
 
-const activeStage = ref<'devices' | 'data' | 'ai'>('data');
 const parallax = reactive({ x: 0, y: 0 });
-const stages = [
-  { key: 'devices', name: '设备连接', icon: Connection, detail: '从加热炉到层流冷却，查看授权设备与末次采样状态。' },
-  { key: 'data', name: '数据洞察', icon: DataLine, detail: '沿着 7 天时间线回放演化过程，量化指标越限与相关性。' },
-  { key: 'ai', name: '智能分析', icon: MagicStick, detail: '联动设备采样与排查规程，由多智能体输出可核验依据。' },
-] as const;
+const capabilities = {
+  devices: { key: "devices", name: "设备", icon: Connection, title: "三维设备定位", description: "沿热轧工序查看设备位置、运行状态和关键读数。" },
+  data: { key: "data", name: "采样", icon: DataLine, title: "历史采样回放", description: "定位告警发生时刻，对照越限前后的设备曲线。" },
+  ai: { key: "ai", name: "分析", icon: MagicStick, title: "AI 分析与证据", description: "结合设备采样、告警和运维知识，查看分析依据。" },
+} as const;
+const stages = Object.values(capabilities);
+const activeStage = ref<keyof typeof capabilities>("data");
+const activeCapability = computed(() => capabilities[activeStage.value]);
 
-function onParallaxMove(event: MouseEvent) {
-  if (window.matchMedia("(max-width: 959px)").matches || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const rx = (event.clientX - rect.left) / rect.width - 0.5;
-  const ry = (event.clientY - rect.top) / rect.height - 0.5;
-  parallax.x = Math.round(rx * -12);
-  parallax.y = Math.round(ry * -8);
+function moveFlow(event: PointerEvent) {
+  if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  parallax.x = Math.round(((event.clientX - bounds.left) / bounds.width - 0.5) * -10);
+  parallax.y = Math.round(((event.clientY - bounds.top) / bounds.height - 0.5) * -6);
 }
 
 const route = useRoute();
@@ -86,6 +128,13 @@ const router = useRouter();
 const loginFrom = reactive({ account: "", password: "" });
 const loginLoading = ref(false);
 const error = ref("");
+const accountField = ref<InputInstance>();
+const passwordField = ref<InputInstance>();
+const capsLock = ref(false);
+
+function readCapsLock(event: KeyboardEvent) {
+  capsLock.value = event.getModifierState("CapsLock");
+}
 
 async function loginHome() {
   if (loginLoading.value) return;
@@ -93,6 +142,7 @@ async function loginHome() {
   const account = loginFrom.account.trim();
   if (!account || !loginFrom.password) {
     error.value = "请输入账号和密码。";
+    (account ? passwordField.value : accountField.value)?.focus();
     return;
   }
 
@@ -100,7 +150,10 @@ async function loginHome() {
   try {
     await login(account, loginFrom.password);
     const next = route.query.next;
-    const safeNext = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") &&
+    const safeNext =
+      typeof next === "string" &&
+      next.startsWith("/") &&
+      !next.startsWith("//") &&
       router.resolve(next).path !== "/login";
     await router.replace(safeNext ? next : "/homePage");
   } catch (cause) {
@@ -112,68 +165,257 @@ async function loginHome() {
 </script>
 
 <style scoped>
-.login { min-height: 100dvh; position: relative; isolation: isolate; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; background: #edf2f8; color: var(--ink); }
-.login::before {content:"";position:absolute;inset:0;z-index:-2;background:radial-gradient(ellipse at 30% 48%,#fbfaf3,transparent 70%),linear-gradient(110deg,#ebece4,#dce4e2)}
-.login::after {content:"";pointer-events:none;position:absolute;inset:0;z-index:-1;background-image:linear-gradient(#687d8510 1px,transparent 1px),linear-gradient(90deg,#687d8510 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(90deg,black,transparent 82%)}
-.login-light { pointer-events: none; position: absolute; z-index: -1; width: 520px; height: 340px; left: -160px; bottom: -50px; background: #e28654; opacity: .16; filter: blur(95px); }
-.login-masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: none; padding: 30px clamp(28px, 5.5vw, 100px) 10px; }
-.login-brand { display: flex; align-items: center; gap: 12px; }
-.login-brand :deep(.product-mark) { width: 42px; height: 42px; box-shadow: 0 5px 14px #2254b822; border-radius: 12px; }
-.login-brand strong { display: block; font-size: 18px; font-weight: 650; letter-spacing: .02em; }
-.login-brand span { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
-.login-context { display: flex; align-items: center; gap: 12px; color: #617089; font-size: 12px; }
-.login-context i { width: 3px; height: 3px; border-radius: 50%; background: #b2bdd0; }
-.login-main { width: 100%; max-width: 1620px; margin: auto; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 390px); align-items: center; gap: clamp(40px, 7vw, 112px); padding: 28px clamp(28px, 7.5vw, 130px) 16px clamp(28px, 5.5vw, 100px); }
-.login-story { min-width: 0; align-self: center; }
-.story-copy { position: relative; z-index: 2; padding-left: 4px; }
-.story-copy h1 { font-size: clamp(40px, 3.8vw, 64px); line-height: 1.24; font-weight: 600; letter-spacing: -.035em; color: #243b40; }
-.story-copy p { color: var(--muted); margin-top: 18px; font-size: 14px; line-height: 1.7; }
-.flow-frame { margin: -22px -64px -28px -24px; }
-.capability-switch { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 560px; gap: 4px; border-bottom: 1px solid #c8d3e4; }
-.capability-switch button { position: relative; min-height: 46px; padding: 10px 8px; display: flex; align-items: center; gap: 9px; border: 0; background: transparent; color: #687892; cursor: pointer; font-size: 13px; border-radius: 7px 7px 0 0; transition: background 180ms ease, color 180ms ease; }
-.capability-switch button .el-icon { font-size: 17px; }
-.capability-switch button::after { content: ""; position: absolute; height: 2px; left: 0; bottom: -1px; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 240ms var(--ease-out); }
-.capability-switch button[aria-pressed="true"] { color: var(--accent); font-weight: 650; }
-.capability-switch button[aria-pressed="true"]::after { transform: scaleX(1); }
-.capability-switch button:hover { background: #ffffff66; color: var(--accent); }
-.stage-dot { height: 5px; width: 5px; margin-left: auto; border-radius: 50%; background: transparent; }
-[aria-pressed="true"] .stage-dot { background: var(--accent); }
-.capability-detail { color: #62718a; font-size: 12px; margin: 13px 0 0 8px; line-height: 1.7; min-height: 21px; }
-.login-panel {position:relative;padding:38px 32px 27px;background:linear-gradient(145deg,#2e444c,#192c34 75%);color:#edf4f2;border:1px solid #47616a;border-radius:6px 22px 6px 6px;box-shadow:0 18px 40px #24383c24;animation:panel-reveal 480ms var(--ease-out) both}
-.login-panel::before {content:"";position:absolute;left:32px;top:-1px;width:54px;height:3px;background:#e2a16c}
-.login-heading { margin-bottom: 27px; }
-.login-heading h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; line-height: 1.25; }
-.login-heading p { margin-top: 9px; color: #c0d0d0; font-size: 13px; }
-.login-message { margin-bottom: 15px; border-radius: 9px; }
-.login-panel :deep(.el-form-item) { margin-bottom: 20px; }
-.login-panel :deep(.el-form-item__label) { font-weight: 550; font-size: 13px; color: #d9e4e2; margin-bottom: 7px; line-height: 20px; }
-.login-panel :deep(.el-input__wrapper) { padding-inline: 14px; min-height: 49px; background: #f0f5f3; border-radius: 10px; box-shadow: 0 0 0 1px #d5ddeb inset, 0 1px 1px #fff; }
-.login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px #a5b4d3 inset; }
+.login {
+  --login-edge: clamp(25px, 5.8vw, 92px);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  overflow-x: clip;
+  background:
+    radial-gradient(ellipse at 26% 42%, #fbfdff, transparent 63%),
+    radial-gradient(ellipse at 83% 68%, #dbe6ef 1%, transparent 45%),
+    #ecf1f5;
+  color: var(--ink);
+}
+.login-masthead, .login-main {
+  width: 100%;
+  max-width: 1490px;
+  margin-inline: auto;
+  padding-inline: var(--login-edge);
+}
+.login-masthead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-block: clamp(20px, 3.4dvh, 37px) 0;
+}
+.login-brand { display: flex; align-items: center; gap: 11px; }
+.login-brand :deep(.product-mark) {
+  width: 35px;
+  height: 35px;
+  border-radius: 9px;
+  box-shadow: 0 4px 12px #29476124;
+}
+.login-brand strong { font-size: 16px; font-weight: 660; letter-spacing: -.01em; }
+.masthead-actions { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+
+.login-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 370px);
+  align-items: center;
+  gap: clamp(40px, 7vw, 102px);
+  padding-block: 24px 42px;
+}
+.login-story { min-width: 0; }
+.story-copy { position: relative; z-index: 1; }
+.story-copy h1 {
+  color: #203549;
+  font-size: clamp(38px, 3.75vw, 60px);
+  font-weight: 740;
+  line-height: 1.13;
+  letter-spacing: -.052em;
+}
+.story-copy p { margin-top: 15px; color: #5d7388; font-size: 14px; line-height: 1.6; }
+.flow-frame {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 650px);
+  height: clamp(182px, 36dvh, 310px);
+  margin: 3px 0 0 -9px;
+}
+.flow-frame::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 18px -8px -4px -8px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, #7290ae50 0.65px, transparent 0.9px) 0 0 / 17px 17px,
+    radial-gradient(ellipse, #cadae86b 0%, transparent 66%);
+  mask-image: radial-gradient(ellipse at center, #000 14%, transparent 74%);
+}
+.flow-frame :deep(.industrial-flow), .flow-frame :deep(svg) { height: 100%; }
+.flow-frame :deep(svg) { filter: saturate(.84); }
+.flow-frame :deep(.flow-trace) { stroke: #446d95; animation-duration: 900ms; }
+.flow-frame :deep(.ground) { animation-duration: 700ms; }
+
+.capability-switch {
+  position: relative;
+  display: inline-flex;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid #d3dfe9;
+  border-radius: 9px;
+  background: #e7eef5a6;
+}
+.capability-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #4f657a;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast);
+}
+.capability-switch button[aria-pressed="true"] {
+  background: #fdfefe;
+  border-color: #d4e0eb;
+  color: var(--accent-hover);
+  font-weight: 650;
+  box-shadow: 0 1px 4px #304e6818;
+}
+.capability-switch button:hover { color: var(--accent-hover); }
+.capability-detail {
+  width: min(100%, 450px);
+  min-height: 61px;
+  margin-top: 10px;
+  padding: 8px 12px 9px;
+  border: 1px solid #d4e0eb;
+  border-inline-start: 2px solid #6d8aa4;
+  border-radius: 0 8px 8px 0;
+  background: #fbfdffb0;
+  color: #304e67;
+  text-align: start;
+}
+.capability-detail > div { animation: detail-reveal 210ms var(--ease-out) both; }
+.capability-detail strong { display: block; font-size: 13px; font-weight: 680; }
+.capability-detail p { margin-top: 4px; color: #546d82; font-size: 12px; line-height: 1.55; }
+
+.login-panel {
+  position: relative;
+  padding: 32px 29px 29px;
+  border: 1px solid #fdfefe;
+  border-radius: 15px;
+  background: linear-gradient(155deg, #ffffffed, #f7fafde6);
+  box-shadow: 0 0 0 1px #c9d7e3ab, 0 18px 42px #3650661c, 0 3px 8px #3650660b;
+  animation: panel-reveal 350ms var(--ease-out) both;
+}
+.login-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 29px;
+  width: 34px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: #ba7849;
+}
+.login-panel h2 {
+  margin-bottom: 24px;
+  color: #203549;
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 730;
+  letter-spacing: -.04em;
+}
+.login-message { margin-bottom: 15px; border-radius: 7px; }
+.login-panel :deep(.el-form-item) { margin-bottom: 17px; }
+.login-panel :deep(.el-form-item__label) {
+  margin-bottom: 6px;
+  color: #334b60;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 620;
+}
+.login-panel :deep(.el-input__wrapper) {
+  min-height: 45px;
+  padding-inline: 13px;
+  border-radius: 8px;
+  background: #f2f6fa;
+  box-shadow: 0 0 0 1px #d8e2ec inset;
+}
+.login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px #b4c8d9 inset; }
 .login-panel :deep(.el-input__wrapper.is-focus) { background: #fff; }
-.login-panel :deep(.el-input__prefix) { color: #7788a6; margin-right: 4px; }
+.login-panel :deep(.el-input__prefix) { color: #607d97; margin-inline-end: 3px; }
 .login-panel :deep(.el-input__inner) { font-size: 14px; }
-.login-submit { width: 100%; height: 49px; padding-inline: 18px; border-radius: 10px; margin-top: 5px; font-size: 14px; }
-.login-submit :deep(>span) { width: 100%; display: flex; justify-content: space-between; }
-.login-submit .el-icon { transition: transform 180ms ease; }
+.caps-lock { display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; color: #8f5428; font-size: 12px; line-height: 1.5; }
+.login-submit {
+  --el-button-bg-color: #355a79;
+  --el-button-border-color: #355a79;
+  --el-button-hover-bg-color: #2d516e;
+  --el-button-hover-border-color: #2d516e;
+  width: 100%;
+  height: 45px;
+  margin-top: 4px;
+  padding-inline: 15px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.login-submit :deep(> span) { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+.login-submit .el-icon { transition: transform var(--motion-fast) var(--ease-out); }
 .login-submit:hover .el-icon { transform: translateX(3px); }
-.login-access { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11px; color: #bfd0d0; margin-top: 23px; padding-top: 18px; border-top: 1px solid #4b6269; }
-@keyframes panel-reveal { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
-@media (min-width: 960px) and (max-height: 740px) { .login { min-height: 600px; } .login-masthead { padding-top: 20px; } .login-main { padding-block: 10px; } .story-copy h1 { font-size: 42px; } .flow-frame { margin-top: -26px; margin-bottom: -38px; } .login-panel { padding-top: 24px; } }
-@media (max-width: 1050px) and (min-width: 960px) { .login-main { gap: 35px; padding-right: 40px; } .story-copy h1 { font-size: 38px; } .flow-frame { margin-inline: -50px; } .story-copy p { font-size: 12px; } }
-@media (max-width: 959px) { .login { min-height: 700px; } .login-masthead { padding: 24px 28px 10px; } .login-main { grid-template-columns: 1fr; padding: 22px 28px; gap: 24px; flex: none; margin-block: auto; } .login-story { text-align: center; } .story-copy h1 { font-size: 29px; line-height: 1.35; } .story-copy h1 br { display: none; } .story-copy p { margin-top: 10px; font-size: 12px; } .flow-frame, .capability-switch, .capability-detail { display: none; } .login-panel { width: 100%; max-width: 390px; margin-inline: auto; padding: 26px 28px 21px; } .login-heading { margin-bottom: 23px; } .login-heading h2 { font-size: 23px; } }
-@media (max-width: 480px) { .login { min-height: 680px; } .login-context { display: none; } .login-masthead { padding-inline: 24px; } .login-main { padding: 24px; gap: 28px; } .story-copy h1 { font-size: 26px; } .story-copy p { font-size: 12px; } .login-panel { padding: 26px 22px 20px; border-radius: 20px; } .login-brand strong { font-size: 17px; } }
-@media (max-width: 959px) and (min-height: 740px) {
-  .login-main { gap: 18px; }
-  .flow-frame { display: block; width: min(295px, 88%); margin: 2px auto -18px; }
+
+html.dark .login {
+  background: radial-gradient(ellipse at 24% 39%, #293c50, transparent 62%),
+    radial-gradient(ellipse at 84% 62%, #22384b, transparent 48%), var(--page);
 }
-@media (max-width: 959px) and (max-height: 700px) {
-  .login { height: auto; min-height: 100dvh; overflow: visible; }
-  .login-main { flex: 1; gap: 16px; }
-  .story-copy p { display: none; }
+html.dark .story-copy h1,
+html.dark .login-panel h2 { color: var(--ink); }
+html.dark .story-copy p,
+html.dark .capability-detail p { color: var(--muted); }
+html.dark .flow-frame::before {
+  background: radial-gradient(circle, #a4bdd94f .65px, transparent .9px) 0 0 / 17px 17px,
+    radial-gradient(ellipse, #5290c33b, transparent 66%);
 }
-@media (min-width:960px){
-  .flow-frame{margin:0 0 -4px -10px}
-  .flow-frame :deep(svg){height:clamp(190px,39dvh,370px);overflow:hidden}
+html.dark .flow-frame :deep(svg) { filter: saturate(.8) brightness(.91); }
+html.dark .flow-frame :deep(.flow-trace) { stroke: #86b5ea; }
+html.dark .capability-switch { border-color: var(--border); background: var(--inset); }
+html.dark .capability-switch button { color: var(--muted); }
+html.dark .capability-switch button[aria-pressed="true"] {
+  border-color: var(--border-strong); background: var(--accent-soft); color: var(--ink);
 }
-@media (prefers-reduced-motion: reduce) { .login-panel { animation: none; } .capability-switch button::after, .login-submit .el-icon { transition: none; } }
+html.dark .capability-detail { background: var(--surface); color: var(--ink); border-color: var(--border-strong); }
+html.dark .login-panel {
+  border-color: var(--border-strong);
+  background: linear-gradient(155deg, var(--surface-raised), var(--surface));
+  box-shadow: var(--floating-shadow);
+}
+html.dark .login-panel :deep(.el-form-item__label) { color: var(--el-text-color-regular); }
+html.dark .login-panel :deep(.el-input__wrapper) {
+  background: var(--inset); box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+html.dark .login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px var(--accent) inset; }
+html.dark .login-panel :deep(.el-input__wrapper.is-focus) {
+  background: var(--page); box-shadow: 0 0 0 1px var(--accent) inset;
+}
+html.dark .login-panel :deep(.el-input__prefix) { color: var(--muted); }
+html.dark .caps-lock { color: var(--heat); }
+
+@keyframes panel-reveal { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+@keyframes detail-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 870px) {
+  .login-main {
+    grid-template-columns: 1fr;
+    align-content: center;
+    justify-items: center;
+    gap: 23px;
+    padding-block: 26px 32px;
+  }
+  .login-story { display: contents; }
+  .story-copy { grid-row: 1; text-align: center; }
+  .story-copy h1 { font-size: clamp(25px, 5vw, 35px); }
+  .story-copy p { margin-top: 9px; font-size: 13px; }
+  .flow-frame { display: none; }
+  .flow-preview { grid-row: 3; width: min(100%, 370px); }
+  .login-panel { grid-row: 2; width: min(100%, 370px); padding: 24px 22px; }
+  .login-panel::before { left: 22px; }
+  .login-panel h2 { margin-bottom: 20px; font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-panel, .capability-detail > div { animation: none; }
+  .flow-frame :deep(.flow-trace), .flow-frame :deep(.ground) { animation: none; }
+  .login-submit .el-icon { transition: none; }
+}
 </style>

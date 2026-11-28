@@ -1,7 +1,7 @@
 <template>
   <header class="page-heading incidents-heading">
-    <div><h1>告警中心</h1><p>从越限事件追踪采样，带着证据进入分析。</p></div>
-    <div v-if="!listBusy && !listError" class="incident-counts" aria-label="授权范围内的告警数量">
+    <div><h1>告警</h1></div>
+    <div v-if="!listBusy && !listError" class="incident-counts" aria-label="告警数量">
       <span><i class="critical-dot" />严重 <strong>{{ alerts.filter(item => item.severity === 'critical').length }}</strong></span>
       <span><i class="warning-dot" />预警 <strong>{{ alerts.filter(item => item.severity === 'warning').length }}</strong></span>
     </div>
@@ -47,11 +47,26 @@
             <h3>{{ detail.title }}</h3>
             <p class="muted">{{ detail.deviceName }} · {{ formatDate(detail.occurredAt) }}（UTC+8）</p>
           </div>
-          <div class="evidence" :class="detail.severity">
-            <div><span>触发读数</span><strong class="mono">{{ formatValue(detail.value) }} <small>{{ detail.unit }}</small></strong></div>
-            <div><span>{{ detail.direction === "above" ? "上限阈值" : "下限阈值" }}</span><strong class="mono">{{ formatValue(detail.threshold) }} <small>{{ detail.unit }}</small></strong></div>
+          <section class="trigger-panel" :class="detail.severity" aria-label="触发读数与阈值">
+            <dl class="evidence" :class="{ 'has-deviation': triggerScale }">
+              <div><dt>触发读数</dt><dd class="mono">{{ formatValue(detail.value) }} <small>{{ detail.unit }}</small></dd></div>
+              <div><dt>{{ detail.direction === "above" ? "上限阈值" : "下限阈值" }}</dt><dd class="mono">{{ formatValue(detail.threshold) }} <small>{{ detail.unit }}</small></dd></div>
+              <div v-if="triggerScale"><dt>{{ detail.direction === "above" ? "超出上限" : "低于下限" }}</dt><dd class="mono">{{ formatValue(triggerScale.delta) }} <small>{{ detail.unit }}</small></dd></div>
+            </dl>
+            <div v-if="triggerScale" :key="detail.id" class="trigger-visual" :class="'limit-' + detail.direction" aria-hidden="true">
+              <div class="trigger-track">
+                <span class="unsafe-zone"></span>
+                <span class="threshold-mark"></span>
+                <span class="trigger-extent" :style="{ left: Math.min(50, triggerScale.position) + '%', width: Math.abs(triggerScale.position - 50) + '%' }"></span>
+                <span class="trigger-point" :style="{ left: triggerScale.position + '%' }"></span>
+              </div>
+              <div class="track-legend"><span>低于阈值</span><span>高于阈值</span></div>
+            </div>
+          </section>
+          <div class="action-note">
+            <el-icon aria-hidden="true"><Tools /></el-icon>
+            <p class="action">{{ detail.action }}</p>
           </div>
-          <p class="muted action">{{ detail.action }}</p>
           <div v-if="timeline.length > 1" class="timeline">
             <h3>同车间事件时间线</h3>
             <ol>
@@ -65,10 +80,10 @@
       </div>
       <div v-if="detail" class="detail-actions">
         <RouterLink class="el-button el-button--primary" :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">
-          <el-icon><DataLine /></el-icon><span>查看事发趋势</span>
+          <el-icon><DataLine /></el-icon><span>趋势</span>
         </RouterLink>
         <RouterLink class="el-button" :to="{ path: '/replay', query: { alert: detail.id } }">
-          <el-icon><VideoPlay /></el-icon><span>回放事发时刻</span>
+          <el-icon><VideoPlay /></el-icon><span>回放</span>
         </RouterLink>
         <RouterLink class="el-button" :to="{
           path: '/agent',
@@ -77,14 +92,14 @@
             draft: '1',
             prompt: `针对告警「${detail.title}」（${detail.deviceName} ${detail.deviceCode}，触发时刻 ${formatDate(detail.occurredAt)}，读数 ${formatValue(detail.value)} ${detail.unit}，阈值 ${formatValue(detail.threshold)} ${detail.unit}），分析异常变化过程、关联设备影响及逐项排查步骤。`,
           },
-        }"><el-icon><ChatDotRound /></el-icon><span>AI 协同排查</span></RouterLink>
+        }"><el-icon><ChatDotRound /></el-icon><span>AI 分析</span></RouterLink>
       </div>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, ChatDotRound, DataLine, VideoPlay } from "@element-plus/icons-vue";
+import { ArrowRight, ChatDotRound, DataLine, Tools, VideoPlay } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { errorMessage, getAlert, getAlerts } from "../../api/thesis";
@@ -127,6 +142,16 @@ watch(alertView, (view) => {
 const filtered = computed(() => alerts.value.filter((item) => !severity.value || item.severity === severity.value));
 const effectiveID = computed(() => selectedID.value || filtered.value[0]?.id || "");
 const timeline = computed(() => [...alerts.value].sort((first, second) => Date.parse(first.occurredAt) - Date.parse(second.occurredAt)));
+
+const triggerScale = computed(() => {
+  const event = detail.value;
+  if (!event) return;
+  const offset = event.value - event.threshold;
+  const delta = event.direction === "above" ? offset : -offset;
+  if (!Number.isFinite(delta) || delta <= 0) return;
+  const halfRange = Math.max(Math.abs(event.threshold) * .08, delta * 1.25);
+  return { delta, position: 50 + offset / halfRange * 50 };
+});
 
 async function loadAlerts(force = false) {
   listBusy.value = true;
@@ -190,15 +215,36 @@ onMounted(loadAlerts);
 .incident-detail-scroll { flex: 1; min-height: 0; padding: 20px 22px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .detail-head h3 { margin: 12px 0 8px; font-size: clamp(21px, 2.2vw, 28px); font-weight: 700; letter-spacing: -.025em; line-height: 1.3; }
 .detail-head p { font-size: 12px; line-height: 1.6; }
-.evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 20px 0 16px; border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
-.evidence div { min-width: 0; padding: 14px 16px; background: var(--surface-raised); }
+.trigger-panel {
+  --trigger-color: var(--heat);
+  margin: 17px 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-raised);
+}
+.trigger-panel.critical { --trigger-color: var(--status-critical); }
+.evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.evidence.has-deviation { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.evidence div { min-width: 0; padding: 12px 14px; }
 .evidence div + div { border-left: 1px solid var(--border); }
-.evidence span { display: block; color: var(--muted); font-size: 12px; }
-.evidence strong { display: block; font-size: clamp(22px, 2.4vw, 32px); margin-top: 7px; font-weight: 650; }
-.evidence.critical div:first-child strong { color: var(--el-color-danger); }
-.evidence.warning div:first-child strong { color: var(--el-color-warning); }
-.evidence small { font-size: 12px; font-weight: 500; }
-.action { margin: 0; max-width: 55ch; font-size: 13px; line-height: 1.7; }
+.evidence dt { color: var(--muted); font-size: 12px; }
+.evidence dd { margin: 5px 0 0; font-size: clamp(18px, 2.2vw, 28px); font-weight: 650; }
+.evidence div:first-child dd, .evidence div:nth-child(3) dd { color: var(--trigger-color); }
+.evidence small { font-size: 11px; font-weight: 500; }
+.trigger-visual { border-top: 1px solid var(--border); padding: 13px 16px 8px; }
+.trigger-track { position: relative; height: 7px; border-radius: 6px; background: var(--inset); }
+.unsafe-zone { position: absolute; inset: 0 0 0 50%; border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--trigger-color) 11%, var(--inset)); }
+.limit-below .unsafe-zone { inset: 0 50% 0 0; border-radius: 6px 0 0 6px; }
+.threshold-mark { position: absolute; z-index: 1; top: -3px; bottom: -3px; left: 50%; border-left: 1px solid var(--muted); }
+.trigger-extent { position: absolute; inset-block: 2px; background: var(--trigger-color); transform-origin: left; animation: mark-deviation .4s var(--ease-out); }
+.limit-below .trigger-extent { transform-origin: right; }
+.trigger-point { position: absolute; z-index: 1; top: 50%; width: 10px; height: 10px; border: 2px solid var(--surface); border-radius: 50%; background: var(--trigger-color); transform: translate(-50%, -50%); }
+.track-legend { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; color: var(--muted); font-size: 10px; }
+@keyframes mark-deviation { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.action-note { display: flex; align-items: flex-start; gap: 9px; padding: 9px 12px; border-inline-start: 2px solid var(--border-strong); background: var(--surface-raised); color: var(--muted); }
+.action-note .el-icon { flex: none; margin-top: 4px; color: var(--accent); }
+.action { margin: 0; font-size: 12px; line-height: 1.65; }
 .detail-actions { display: flex; flex: none; flex-wrap: wrap; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--border); background: var(--surface); }
 .detail-actions .el-button { margin: 0; min-height: 36px; }
 .detail-actions .el-icon { margin-right: 5px; }
@@ -227,6 +273,8 @@ onMounted(loadAlerts);
   .incident-detail-scroll { padding: 15px; }
   .detail-actions { padding: 12px 15px; gap: 8px; }
   .detail-actions .el-button { flex: 1 1 auto; padding-inline: 10px; }
-  .evidence div { padding: 12px; }
+  .evidence div { padding: 9px 8px; }
+  .evidence dd { font-size: 17px; }
+  .trigger-visual { padding-inline: 12px; }
 }
 </style>

@@ -134,7 +134,7 @@
               <p v-if="trendLoading" class="empty" role="status">正在读取采样点…</p>
               <p v-else-if="trendError" class="empty" role="alert">{{ trendError }} <button class="inline-action" type="button" @click="trendRetry++">重试</button></p>
               <p v-else-if="!trendData.length" class="empty">所选时段没有采样。</p>
-              <ChartCanvas v-else class="trend-chart" :option="chartOption" :label="`${selectedDevice.name} ${selectedMetric?.name}趋势`" />
+              <ChartCanvas v-else class="trend-chart" :option="chartOption" :label="`${selectedDevice.name} ${selectedMetric?.name}趋势`" fixed-palette />
             </div>
             <dl v-if="trendStats" class="trend-stats">
               <div><dt>最低</dt><dd>{{ formatValue(trendStats.min) }}</dd></div>

@@ -11,24 +11,23 @@
     <template v-else-if="device">
       <header class="twin-header">
         <div>
-          <RouterLink class="back-link" to="/device"><el-icon><ArrowLeft /></el-icon>返回设备档案</RouterLink>
+          <RouterLink class="back-link" to="/device"><el-icon><ArrowLeft /></el-icon>设备</RouterLink>
           <div class="title-row">
             <h1 id="twin-title">{{ device.name }}</h1>
             <code class="mono code-pill">{{ device.code }}</code>
-            <el-tag :type="statusType[device.status]">{{ statusText[device.status] }}</el-tag>
+            <el-tag :type="statusType[device.status]" size="small">{{ statusText[device.status] }}</el-tag>
           </div>
-          <p class="muted">{{ device.area }} · {{ device.type }} · {{ formatValue(points.length) }} 个设备采样点（UTC+8）</p>
         </div>
 
         <div class="header-actions">
           <RouterLink class="action-btn" :to="{ path: '/replay', query: { device: device.code } }">
-            <el-icon><VideoPlay /></el-icon>时空回放定位
+            <el-icon><VideoPlay /></el-icon>回放
           </RouterLink>
           <RouterLink class="action-btn" :to="{ path: '/dataCenter', query: { code: device.code } }">
-            <el-icon><DataLine /></el-icon>数据中心明细
+            <el-icon><DataLine /></el-icon>趋势
           </RouterLink>
           <RouterLink class="action-btn primary" :to="aiTarget">
-            <el-icon><MagicStick /></el-icon>AI 单机体检
+            <el-icon><MagicStick /></el-icon>AI 分析
           </RouterLink>
         </div>
       </header>
@@ -228,7 +227,7 @@ const heatmapOption = computed<EChartsOption | undefined>(() => {
       itemHeight: 110,
       text: [formatValue(maxVal), formatValue(minVal)],
       textStyle: { color: "#5a6a82", fontSize: 10 },
-      inRange: { color: ["#eaf2fb", "#9ebfe1", "#527fac", "#234777"] },
+      inRange: { color: ["#edf3f8", "#adc5db", "#668db0", "#2f5373"] },
     },
     series: [{
       type: "heatmap",
@@ -283,12 +282,12 @@ const scatterOption = computed<EChartsOption | undefined>(() => {
         name: "正常采样",
         type: "scatter",
         symbolSize: 5,
-        itemStyle: { color: "#2254b899" },
+        itemStyle: { color: "rgba(59, 98, 132, 0.58)" },
         data: normalPts,
         markLine: m0.threshold !== undefined ? {
           silent: true, symbol: "none",
-          lineStyle: { color: "#d95f24", type: "dashed", width: 1.3 },
-          label: { formatter: `${m0.name}阈值 ${formatValue(m0.threshold)}`, color: "#b94c19", position: "insideEndTop" },
+          lineStyle: { color: "#c57438", type: "dashed", width: 1.2 },
+          label: { formatter: `${formatValue(m0.threshold)}`, color: "#a85f2a", position: "insideEndTop" },
           data: [{ xAxis: m0.threshold }],
         } : undefined,
       },
@@ -374,8 +373,8 @@ onUnmounted(() => controller?.abort());
   transition: border-color .16s, background-color .16s, transform .16s;
 }
 .action-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); transform: translateY(-1px); }
-.action-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.action-btn.primary:hover { background: var(--accent-hover); color: #fff; }
+.action-btn.primary { background: var(--action); border-color: var(--action); color: #fff; }
+.action-btn.primary:hover { background: var(--action-hover); color: #fff; }
 
 .twin-header .muted { margin: 3px 0 0; font-size: 12px; }
 .device-sheet { min-width: 0; border: 1px solid var(--border); border-radius: var(--panel-radius); background: var(--surface); overflow: hidden; }

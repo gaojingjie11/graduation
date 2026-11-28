@@ -1,28 +1,33 @@
 <template>
   <div class="theater" v-loading="loading">
-    <header class="theater-head">
-      <div class="theater-title">
-        <span class="theater-badge"><i />时空演进回放</span>
-        <div>
-          <h1>热轧产线故障演进剧场</h1>
-          <p>历史设备采样联动回放 · UTC+8</p>
+    <header class="theater-head" :class="{ 'has-focus': ready && focusReading, 'is-breached': leftBreached }">
+      <div class="theater-top">
+        <h1>产线回放</h1>
+        <div v-if="ready && currentTime" class="theater-clock">
+          <time class="mono" :datetime="currentTime">{{ formatDate(currentTime) }}</time>
+          <span class="clock-zone">UTC+8</span>
+          <span v-if="currentAnomalyCount" class="clock-status">{{ currentAnomalyCount }} 台设备越限</span>
+          <RouterLink v-if="aiTarget" class="theater-ai-btn" :to="aiTarget">
+            <el-icon><MagicStick /></el-icon>
+            AI 分析
+          </RouterLink>
         </div>
       </div>
 
-      <div class="theater-clock" v-if="currentTime">
-        <div class="clock-cell">
-          <span>当前回放时刻</span>
-          <strong class="mono">{{ formatDate(currentTime) }}</strong>
+      <div v-if="ready && focusReading" class="focus-body">
+        <div class="focus-copy">
+          <p>{{ focusReading.device.name }} <span>{{ focusReading.device.code }}</span></p>
+          <h2>{{ focusReading.headline }}</h2>
         </div>
-        <div class="clock-cell" :class="currentAnomalyCount ? 'is-hot' : 'is-ok'">
-          <span>此刻异常设备</span>
-          <strong class="mono">{{ currentAnomalyCount }} / {{ devices.length }} 台</strong>
+        <div class="focus-result">
+          <div class="focus-value">
+            {{ focusReading.value }}<small v-if="focusReading.hasValue">{{ focusReading.unit }}</small>
+          </div>
+          <div v-if="focusReading.limit" class="focus-compare">
+            <span>{{ focusReading.limit }}</span>
+            <strong v-if="focusReading.deviation">{{ focusReading.deviation }}</strong>
+          </div>
         </div>
-        <RouterLink v-if="aiTarget" class="theater-ai-btn" :to="aiTarget">
-          <el-icon><MagicStick /></el-icon>
-          <span>带此时段问 AI</span>
-          <el-icon><ArrowRight /></el-icon>
-        </RouterLink>
       </div>
     </header>
 
@@ -35,183 +40,110 @@
       <button v-for="p in panes" :key="p.key" :aria-pressed="pane === p.key" @click="pane = p.key">{{ p.label }}</button>
     </div>
     <div v-if="ready" class="theater-grid" :class="'show-'+pane">
-      <!-- Left: Physics-driven Animated Rolling Line Twin -->
-      <section class="theater-stage" aria-label="动态产线孪生舞台">
+      <section class="theater-stage" aria-label="产线状态">
         <div class="stage-bar">
+          <h2>设备工况</h2>
           <div class="stage-legend">
-            <span><i class="dot ok" />正常工况</span>
-            <span><i class="dot warn" />预警越限</span>
-            <span><i class="dot crit" />严重越限</span>
+            <span><i class="dot ok" />正常</span>
+            <span><i class="dot warn" />预警</span>
+            <span><i class="dot crit" />严重</span>
           </div>
-          <span class="stage-progress mono">帧 {{ frameIndex + 1 }} / {{ timeline.length }}</span>
         </div>
 
-        <svg class="twin-svg" viewBox="0 0 980 390" role="img" aria-label="回放产线动态视图">
-          <defs>
-            <pattern id="replay-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#18273e" stroke-width="0.7" />
-            </pattern>
-            <radialGradient id="heat-glow" cx="50%" cy="50%" r="55%">
-              <stop offset="0%" stop-color="#f97316" stop-opacity="0.55" />
-              <stop offset="100%" stop-color="#dc2626" stop-opacity="0" />
-            </radialGradient>
-            <linearGradient id="slab-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#fb923c" />
-              <stop offset="60%" stop-color="#f59e0b" />
-              <stop offset="100%" stop-color="#38bdf8" />
-            </linearGradient>
-          </defs>
+        <div class="twin-map" :class="{ 'is-playing': playing }">
+          <svg class="twin-svg" viewBox="0 0 980 390" role="group" aria-label="回放产线动态视图">
+            <!-- Zones -->
+            <rect x="114" y="14" width="176" height="362" rx="10" class="zone-panel" />
+            <text x="202" y="34" text-anchor="middle" class="zone-lbl">板坯加热</text>
+            <rect x="306" y="14" width="186" height="362" rx="10" class="zone-panel" />
+            <text x="399" y="34" text-anchor="middle" class="zone-lbl">排烟与出炉</text>
+            <rect x="506" y="114" width="456" height="172" rx="10" class="zone-panel" />
+            <text x="734" y="136" text-anchor="middle" class="zone-lbl">热轧与层流冷却</text>
 
-          <rect width="980" height="390" rx="12" fill="#0d1728" />
-          <rect width="980" height="390" rx="12" fill="url(#replay-grid)" />
-
-          <!-- Zones -->
-          <rect x="114" y="14" width="176" height="362" rx="10" class="zone-panel" />
-          <text x="202" y="34" text-anchor="middle" class="zone-lbl">板坯加热</text>
-          <rect x="306" y="14" width="186" height="362" rx="10" class="zone-panel" />
-          <text x="399" y="34" text-anchor="middle" class="zone-lbl">排烟与出炉</text>
-          <rect x="506" y="114" width="456" height="172" rx="10" class="zone-panel" />
-          <text x="734" y="136" text-anchor="middle" class="zone-lbl">热轧与层流冷却</text>
-
-          <!-- Pipes -->
-          <g class="pipes" fill="none">
-            <template v-if="hasDev('RHF-01')">
-              <path d="M 86 176 H 104 V 134 H 124" class="t-pipe" />
-              <path d="M 86 176 H 104 V 134 H 124" class="t-flow hot" />
-              <path d="M 280 134 H 298 V 200 H 328" class="t-pipe" />
-              <path d="M 280 134 H 298 V 200 H 328" class="t-flow hot" />
-            </template>
-            <template v-if="hasDev('RHF-02')">
-              <path d="M 86 224 H 104 V 268 H 124" class="t-pipe" />
-              <path d="M 86 224 H 104 V 268 H 124" class="t-flow hot" />
-              <path d="M 280 268 H 298 V 200 H 328" class="t-pipe" />
-              <path d="M 280 268 H 298 V 200 H 328" class="t-flow hot" />
-            </template>
-            <template v-if="hasDev('RHF-01') && hasDev('IDF-01')">
-              <path d="M 202 96 V 76 H 318" class="t-pipe" />
-              <path d="M 202 96 V 76 H 318" class="t-flow flue" :style="{ animationDuration: fanFlowDuration('IDF-01') }" />
-            </template>
-            <template v-if="hasDev('RHF-02') && hasDev('IDF-02')">
-              <path d="M 202 306 V 326 H 318" class="t-pipe" />
-              <path d="M 202 306 V 326 H 318" class="t-flow flue" :style="{ animationDuration: fanFlowDuration('IDF-02') }" />
-            </template>
-            <template v-if="hasDev('RLT-01') && hasDev('RM-01')">
-              <path d="M 466 200 H 518" class="t-pipe" />
-              <path d="M 466 200 H 518" class="t-flow hot" />
-            </template>
-            <template v-if="hasDev('RM-01') && hasDev('FM-01')">
-              <path d="M 648 200 H 670" class="t-pipe" />
-              <path d="M 648 200 H 670" class="t-flow hot" />
-            </template>
-            <template v-if="hasDev('FM-01') && hasDev('CLP-01')">
-              <path d="M 800 200 H 822" class="t-pipe" />
-              <path d="M 800 200 H 822" class="t-flow cool" :style="{ animationDuration: coolDuration }" />
-            </template>
-          </g>
-
-          <!-- Moving Slab -->
-          <g v-if="hasDev('RLT-01')" class="slab-sprite" aria-hidden="true">
-            <rect x="-14" y="-4.5" width="28" height="9" rx="3.5" fill="url(#slab-grad)" />
-          </g>
-
-          <!-- Intake -->
-          <rect x="20" y="152" width="66" height="96" rx="10" fill="#14233b" stroke="#2b4263" stroke-width="1.4" />
-          <text x="53" y="196" text-anchor="middle" fill="#eef4fc" font-size="12" font-weight="700">板坯</text>
-          <text x="53" y="214" text-anchor="middle" fill="#eef4fc" font-size="12" font-weight="700">上料</text>
-
-          <!-- Dynamic Live Nodes -->
-          <g
-            v-for="slot in visibleSlots"
-            :key="slot.code"
-            class="twin-node"
-            :class="[frameStatus(slot.code), { selected: selectedCode === slot.code }]"
-            tabindex="0"
-            role="button"
-            @click="selectedCode = slot.code"
-            @keydown.enter.prevent="selectedCode = slot.code"
-          >
-            <!-- Thermal glow scaled to furnace temperature -->
-            <rect
-              v-if="slot.kind === 'furnace'"
-              :x="slot.x - 10"
-              :y="slot.y - 10"
-              :width="slot.w + 20"
-              :height="slot.h + 20"
-              rx="15"
-              fill="url(#heat-glow)"
-              :opacity="furnaceGlowOpacity(slot.code)"
-            />
-
-            <rect
-              v-if="frameStatus(slot.code) !== 'normal'"
-              :x="slot.x - 4"
-              :y="slot.y - 4"
-              :width="slot.w + 8"
-              :height="slot.h + 8"
-              rx="12"
-              class="breach-ring"
-            />
-
-            <rect :x="slot.x" :y="slot.y" :width="slot.w" :height="slot.h" rx="9" class="twin-card" />
-            <rect :x="slot.x" :y="slot.y + 4" width="4" :height="slot.h - 8" rx="2" class="twin-bar" />
-
-            <!-- Fan spinner driven by REAL RPM value at current frame -->
-            <g v-if="slot.kind === 'fan'" :transform="`translate(${slot.x + slot.w - 22}, ${slot.y + 20})`">
-              <circle r="10.5" fill="none" stroke="#314b70" stroke-width="1.3" />
-              <g class="rotor" :style="{ animationDuration: fanSpinDuration(slot.code) }">
-                <path d="M 0 -7 C 3 -7 4 -2 0 0 C -4 -2 -3 -7 0 -7 Z" class="rotor-blade" />
-                <path d="M 7 0 C 7 3 2 4 0 0 C 2 -4 7 -3 7 0 Z" class="rotor-blade" />
-                <path d="M 0 7 C -3 7 -4 2 0 0 C 4 2 3 7 0 7 Z" class="rotor-blade" />
-                <path d="M -7 0 C -7 -3 -2 -4 0 0 C -2 4 -7 3 -7 0 Z" class="rotor-blade" />
-              </g>
+            <!-- Pipes -->
+            <g class="pipes" fill="none">
+              <template v-if="hasDev('RHF-01')">
+                <path d="M 86 176 H 104 V 134 H 124" class="t-pipe" />
+                <path d="M 86 176 H 104 V 134 H 124" class="t-flow hot" />
+                <path d="M 280 134 H 298 V 200 H 328" class="t-pipe" />
+                <path d="M 280 134 H 298 V 200 H 328" class="t-flow hot" />
+              </template>
+              <template v-if="hasDev('RHF-02')">
+                <path d="M 86 224 H 104 V 268 H 124" class="t-pipe" />
+                <path d="M 86 224 H 104 V 268 H 124" class="t-flow hot" />
+                <path d="M 280 268 H 298 V 200 H 328" class="t-pipe" />
+                <path d="M 280 268 H 298 V 200 H 328" class="t-flow hot" />
+              </template>
+              <template v-if="hasDev('RHF-01') && hasDev('IDF-01')">
+                <path d="M 202 96 V 76 H 318" class="t-pipe" />
+                <path d="M 202 96 V 76 H 318" class="t-flow flue" :style="{ animationDuration: fanFlowDuration('IDF-01') }" />
+              </template>
+              <template v-if="hasDev('RHF-02') && hasDev('IDF-02')">
+                <path d="M 202 306 V 326 H 318" class="t-pipe" />
+                <path d="M 202 306 V 326 H 318" class="t-flow flue" :style="{ animationDuration: fanFlowDuration('IDF-02') }" />
+              </template>
+              <template v-if="hasDev('RLT-01') && hasDev('RM-01')">
+                <path d="M 466 200 H 518" class="t-pipe" />
+                <path d="M 466 200 H 518" class="t-flow hot" />
+              </template>
+              <template v-if="hasDev('RM-01') && hasDev('FM-01')">
+                <path d="M 648 200 H 670" class="t-pipe" />
+                <path d="M 648 200 H 670" class="t-flow hot" />
+              </template>
+              <template v-if="hasDev('FM-01') && hasDev('CLP-01')">
+                <path d="M 800 200 H 822" class="t-pipe" />
+                <path d="M 800 200 H 822" class="t-flow cool" :style="{ animationDuration: coolDuration }" />
+              </template>
             </g>
 
-            <!-- Cooling Water Mist Jets driven by REAL Flow value -->
-            <g v-else-if="slot.kind === 'pump'" :transform="`translate(${slot.x + slot.w - 22}, ${slot.y + 20})`">
-              <circle r="10" fill="none" stroke="#314b70" stroke-width="1.3" />
-              <path d="M 0 -5 C 4 -1 4 3 0 6 C -4 3 -4 -1 0 -5 Z" fill="#38bdf8" :opacity="flowOpacity" />
+            <rect x="20" y="152" width="66" height="96" rx="9" class="twin-card" />
+            <text x="53" y="205" text-anchor="middle" class="t-name">上料</text>
+
+            <!-- Dynamic Live Nodes -->
+            <g
+              v-for="slot in visibleSlots"
+              :key="slot.code"
+              class="twin-node"
+              :class="[frameStatus(slot.code), { selected: selectedCode === slot.code }]"
+              tabindex="0"
+              role="button"
+              :aria-label="`${deviceMap[slot.code]?.name}，${statusText[frameStatus(slot.code)]}`"
+              :aria-pressed="selectedCode === slot.code"
+              @click="selectedCode = slot.code"
+              @keydown.enter.prevent="selectedCode = slot.code"
+              @keydown.space.prevent="selectedCode = slot.code"
+            >
+              <title>{{ slot.code }} · {{ statusText[frameStatus(slot.code)] }}</title>
+              <rect :x="slot.x" :y="slot.y" :width="slot.w" :height="slot.h" rx="9" class="twin-card" />
+              <text :x="slot.x + 10" :y="slot.y + slot.h / 2 - 5" class="t-name">{{ deviceMap[slot.code]?.name }}</text>
+              <text :x="slot.x + 10" :y="slot.y + slot.h / 2 + 17" class="t-val">{{ framePrimaryText(slot.code) }}</text>
+              <circle :cx="slot.x + slot.w - 14" :cy="slot.y + slot.h / 2 + 12" r="4.5" class="t-status" />
             </g>
+          </svg>
+        </div>
 
-            <text :x="slot.x + 12" :y="slot.y + 19" class="t-code">{{ slot.code }}</text>
-            <text :x="slot.x + 12" :y="slot.y + 37" class="t-name">{{ deviceMap[slot.code]?.name }}</text>
-            <text :x="slot.x + 12" :y="slot.y + slot.h - 11" class="t-val">{{ framePrimaryText(slot.code) }}</text>
-            <text :x="slot.x + slot.w - 10" :y="slot.y + slot.h - 11" text-anchor="end" class="t-stat">
-              {{ statusText[frameStatus(slot.code)] }}
-            </text>
-          </g>
-        </svg>
-
-        <!-- Synchronized Per-Device Telemetry Cards at Current Frame -->
-        <div class="frame-strip">
-          <button
-            v-for="device in devices"
-            :key="device.code"
-            type="button"
-            class="frame-chip"
-            :class="[frameStatus(device.code), { selected: selectedCode === device.code }]"
-            @click="selectedCode = device.code"
-          >
-            <div class="chip-top">
-              <strong>{{ device.name }}</strong>
-              <span class="mono">{{ device.code }}</span>
+        <div v-if="selectedDevice" class="device-strip">
+          <select v-if="visibleSlots.length < devices.length" v-model="selectedCode" aria-label="查看设备读数">
+            <option v-for="device in devices" :key="device.code" :value="device.code">{{ device.name }}</option>
+          </select>
+          <strong v-else class="device-name" :title="selectedDevice.code">{{ selectedDevice.name }}</strong>
+          <dl class="device-readings">
+            <div v-for="metric in selectedDevice.metrics" :key="metric.key">
+              <dt>{{ metric.name }}</dt>
+              <dd class="mono" :class="{ breached: isMetricBreached(metric, frameValue(selectedDevice.code, metric.key)) }">
+                {{ formatMetricVal(frameValue(selectedDevice.code, metric.key)) }} {{ metric.unit }}
+              </dd>
             </div>
-            <div class="chip-metrics">
-              <span v-for="m in device.metrics" :key="m.key" :class="{ breached: isMetricBreached(m, frameValue(device.code, m.key)) }">
-                {{ m.name }}
-                <b class="mono">{{ formatMetricVal(frameValue(device.code, m.key)) }} {{ m.unit }}</b>
-              </span>
-            </div>
-          </button>
+          </dl>
+          <RouterLink class="scope-link" :to="`/device/${encodeURIComponent(selectedDevice.code)}`">
+            设备档案 <el-icon><ArrowRight /></el-icon>
+          </RouterLink>
         </div>
       </section>
 
-      <!-- Right: Dual-Channel Synchronized Oscilloscope + Correlation Lab -->
-      <aside class="theater-scope" aria-label="双通道同步波形与关联探测">
+      <aside class="theater-scope" aria-label="趋势对照">
         <div class="scope-head">
-          <div>
-            <h2>同步趋势与相关性</h2>
-            <p>观察主光标前后 {{ windowHours }} 小时对齐曲线与相关系数</p>
-          </div>
+          <h2>趋势对照</h2>
           <div class="win-pills" role="group" aria-label="观察窗宽">
             <button v-for="h in [12, 24, 48]" :key="h" type="button" :aria-pressed="windowHours === h" @click="windowHours = h">
               {{ h }}h
@@ -220,116 +152,93 @@
         </div>
 
         <div class="channel-pickers">
-          <label>
-            <span>主通道（左轴）</span>
-            <select v-model="leftChannelId" aria-label="选择主通道指标">
-              <option v-for="opt in channelOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+          <div class="channel">
+            <select v-model="leftChannelId" aria-label="主通道（左轴）">
+              <optgroup v-for="group in channelGroups" :key="group.code" :label="group.name">
+                <option v-for="opt in group.options" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              </optgroup>
             </select>
-          </label>
-          <label>
-            <span>对照通道（右轴）</span>
-            <select v-model="rightChannelId" aria-label="选择对照通道指标">
+          </div>
+          <div class="channel compare">
+            <select v-model="rightChannelId" aria-label="对照通道（右轴）">
               <option value="">不叠加对照</option>
-              <option v-for="opt in channelOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              <optgroup v-for="group in channelGroups" :key="group.code" :label="group.name">
+                <option v-for="opt in group.options" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              </optgroup>
             </select>
-          </label>
+            <span v-if="rightChannel" class="channel-value mono" :class="{ breached: rightBreached }" aria-label="对照通道当前读数">
+              {{ formatMetricVal(rightNow) }} {{ rightChannel.metric.unit }}
+            </span>
+          </div>
         </div>
-
-        <dl class="scope-readouts">
-          <div>
-            <dt>{{ leftChannel?.shortLabel ?? "主通道" }}</dt>
-            <dd class="mono" :class="{ breached: leftBreached }">
-              {{ formatMetricVal(leftNow) }} <small>{{ leftChannel?.metric.unit }}</small>
-            </dd>
-          </div>
-          <div v-if="rightChannel">
-            <dt>{{ rightChannel.shortLabel }}</dt>
-            <dd class="mono" :class="{ breached: rightBreached }">
-              {{ formatMetricVal(rightNow) }} <small>{{ rightChannel.metric.unit }}</small>
-            </dd>
-          </div>
-          <div v-if="windowCorrelation !== null">
-            <dt>窗口相关性 (r)</dt>
-            <dd class="mono corr" :class="{ strong: Math.abs(windowCorrelation) >= 0.7 }">
-              {{ windowCorrelation > 0 ? `+${windowCorrelation}` : windowCorrelation }}
-            </dd>
-          </div>
-        </dl>
 
         <div class="scope-chart-box">
           <ChartCanvas v-if="scopeOption" :option="scopeOption" label="回放同步波形" />
         </div>
 
-        <div v-if="selectedDevice" class="scope-actions">
-          <RouterLink class="scope-link" :to="`/device/${encodeURIComponent(selectedDevice.code)}`">
-            查看 {{ selectedDevice.name }} 孪生档案 <el-icon><ArrowRight /></el-icon>
-          </RouterLink>
-          <RouterLink v-if="leftChannel" class="scope-link" :to="{ path: '/dataCenter', query: { code:leftChannel.device.code, metric:leftChannel.metric.key, compare:rightChannelId || undefined, from:timeline[windowBounds.start], to:timeline[windowBounds.end], at:currentTime } }">
-            前往数据中心 <el-icon><ArrowRight /></el-icon>
+        <div v-if="leftChannel" class="scope-actions">
+          <span v-if="windowCorrelation !== null" class="correlation">
+            相关系数 <strong class="mono">{{ windowCorrelation > 0 ? `+${windowCorrelation}` : windowCorrelation }}</strong>
+          </span>
+          <RouterLink class="scope-link" :to="{ path: '/dataCenter', query: { code:leftChannel.device.code, metric:leftChannel.metric.key, compare:rightChannelId || undefined, from:timeline[windowBounds.start], to:timeline[windowBounds.end], at:currentTime } }">
+            数据中心 <el-icon><ArrowRight /></el-icon>
           </RouterLink>
         </div>
       </aside>
     </div>
 
-    <!-- Bottom Playback Scrubber + Alert Chapter Bookmarks -->
     <footer v-if="ready" class="playback-deck" aria-label="回放时间轴控制器">
       <div class="deck-controls">
-        <button type="button" class="deck-btn" aria-label="后退一帧" @click="step(-1)">
-          <el-icon><DArrowLeft /></el-icon>
-        </button>
-        <button type="button" class="deck-btn play" :aria-label="playing ? '暂停回放' : '开始回放'" @click="togglePlay">
-          <el-icon><component :is="playing ? VideoPause : VideoPlay" /></el-icon>
-          <span>{{ playing ? "暂停" : "播放" }}</span>
-        </button>
-        <button type="button" class="deck-btn" aria-label="前进一帧" @click="step(1)">
-          <el-icon><DArrowRight /></el-icon>
-        </button>
-
-        <div class="speed-group" role="group" aria-label="回放倍速">
-          <button v-for="s in speeds" :key="s" type="button" :aria-pressed="speed === s" @click="speed = s">{{ s }}x</button>
-        </div>
-
-        <div class="chapter-strip" aria-label="告警事件快速定位">
-          <span class="chapter-caption">事件定位</span>
-          <button
-            v-for="alert in alerts"
-            :key="alert.id"
-            type="button"
-            class="chapter-pill"
-            :class="[alert.severity, { active: Math.abs(alertFrameIndex(alert) - frameIndex) <= 12 }]"
-            :title="`${alert.title} (${formatDate(alert.occurredAt)})`"
-            @click="jumpToAlert(alert)"
-          >
-            <i />{{ alert.deviceCode }} · {{ formatTick(Date.parse(alert.occurredAt)) }}
+        <div class="deck-buttons">
+          <button type="button" class="deck-btn" aria-label="后退一帧" @click="step(-1)">
+            <el-icon><DArrowLeft /></el-icon>
           </button>
+          <button type="button" class="deck-btn play" :aria-label="playing ? '暂停回放' : '开始回放'" @click="togglePlay">
+            <el-icon><component :is="playing ? VideoPause : VideoPlay" /></el-icon>
+            <span>{{ playing ? "暂停" : "播放" }}</span>
+          </button>
+          <button type="button" class="deck-btn" aria-label="前进一帧" @click="step(1)">
+            <el-icon><DArrowRight /></el-icon>
+          </button>
+          <div class="speed-group" role="group" aria-label="回放倍速">
+            <button v-for="s in speeds" :key="s" type="button" :aria-pressed="speed === s" @click="speed = s">{{ s }}x</button>
+          </div>
         </div>
-      </div>
 
-      <div class="scrubber-wrap">
-        <span class="mono">{{ formatDate(timeline[0]) }}</span>
-        <div class="slider-track-box">
-          <input
-            v-model.number="frameIndex"
-            type="range"
-            class="time-slider"
-            :min="0"
-            :max="Math.max(0, timeline.length - 1)"
-            aria-label="回放时间滑块"
-            @input="pause"
-          />
-          <button
-            v-for="alert in alerts"
-            :key="alert.id"
-            type="button"
-            class="track-marker"
-            :class="alert.severity"
-            :style="{ left: `${alertPositionPct(alert)}%` }"
-            :title="`${alert.title} · ${formatDate(alert.occurredAt)}`"
-            :aria-label="`定位到告警 ${alert.title}`"
-            @click="jumpToAlert(alert)"
-          />
+        <div class="scrubber-wrap">
+          <span class="mono" :title="formatDate(timeline[0])">{{ formatTick(Date.parse(timeline[0])) }}</span>
+          <div class="slider-track-box">
+            <input
+              v-model.number="frameIndex"
+              type="range"
+              class="time-slider"
+              :min="0"
+              :max="Math.max(0, timeline.length - 1)"
+              aria-label="回放时间滑块"
+              :aria-valuetext="formatDate(currentTime)"
+              @input="pause"
+            />
+            <button
+              v-for="alert in alerts"
+              :key="alert.id"
+              type="button"
+              class="track-marker"
+              :class="alert.severity"
+              :style="{ left: `${alertPositionPct(alert)}%` }"
+              :title="`${alert.title} · ${formatDate(alert.occurredAt)}`"
+              :aria-label="`定位到告警 ${alert.title}`"
+              @click="jumpToAlert(alert)"
+            />
+          </div>
+          <span class="mono" :title="formatDate(timeline[timeline.length - 1])">{{ formatTick(Date.parse(timeline[timeline.length - 1])) }}</span>
         </div>
-        <span class="mono">{{ formatDate(timeline[timeline.length - 1]) }}</span>
+
+        <select v-if="alerts.length" class="alert-picker" aria-label="定位告警" @change="chooseAlert">
+          <option value="">定位告警</option>
+          <option v-for="alert in alerts" :key="alert.id" :value="alert.id">
+            {{ formatTick(Date.parse(alert.occurredAt)) }} · {{ alert.title }}
+          </option>
+        </select>
       </div>
     </footer>
   </div>
@@ -344,14 +253,13 @@ import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { errorMessage, getHistory, getOverview } from "../../api/thesis";
 import type { Alert, Device, DeviceStatus, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText } from "./format";
-import { evaluatePointStatus, isMetricBreached, pearsonCorrelation } from "./metrics";
+import { evaluatePointStatus, isMetricBreached, isUpperBoundMetric, pearsonCorrelation } from "./metrics";
 
 interface ChannelOption {
   id: string;
   device: Device;
   metric: Metric;
   label: string;
-  shortLabel: string;
 }
 
 const route = useRoute();
@@ -374,14 +282,14 @@ let playTimer: ReturnType<typeof setInterval> | undefined;
 let loadController: AbortController | undefined;
 
 const slots = [
-  { code: "RHF-01", x: 124, y: 96, w: 156, h: 74, kind: "furnace" },
-  { code: "RHF-02", x: 124, y: 232, w: 156, h: 74, kind: "furnace" },
-  { code: "IDF-01", x: 318, y: 46, w: 160, h: 62, kind: "fan" },
-  { code: "IDF-02", x: 318, y: 294, w: 160, h: 62, kind: "fan" },
-  { code: "RLT-01", x: 328, y: 164, w: 138, h: 72, kind: "mill" },
-  { code: "RM-01", x: 518, y: 164, w: 130, h: 72, kind: "mill" },
-  { code: "FM-01", x: 670, y: 164, w: 130, h: 72, kind: "mill" },
-  { code: "CLP-01", x: 822, y: 164, w: 132, h: 72, kind: "pump" },
+  { code: "RHF-01", x: 124, y: 96, w: 156, h: 74 },
+  { code: "RHF-02", x: 124, y: 232, w: 156, h: 74 },
+  { code: "IDF-01", x: 318, y: 46, w: 160, h: 62 },
+  { code: "IDF-02", x: 318, y: 294, w: 160, h: 62 },
+  { code: "RLT-01", x: 328, y: 164, w: 138, h: 72 },
+  { code: "RM-01", x: 518, y: 164, w: 130, h: 72 },
+  { code: "FM-01", x: 670, y: 164, w: 130, h: 72 },
+  { code: "CLP-01", x: 822, y: 164, w: 132, h: 72 },
 ] as const;
 
 const devices = computed(() => overview.value?.devices ?? []);
@@ -431,17 +339,6 @@ function framePrimaryText(code: string): string {
   return `${formatMetricVal(frameValue(code, metric.key))} ${metric.unit}`;
 }
 
-function furnaceGlowOpacity(code: string): number {
-  const temp = frameValue(code, "temperature");
-  if (temp === undefined) return 0.25;
-  return Math.max(0.15, Math.min(1, (temp - 1150) / 140));
-}
-
-function fanSpinDuration(code: string): string {
-  const rpm = frameValue(code, "rpm") ?? 1400;
-  return `${Math.max(0.45, Math.min(5.2, 1600 / Math.max(rpm, 280))).toFixed(2)}s`;
-}
-
 function fanFlowDuration(code: string): string {
   const rpm = frameValue(code, "rpm") ?? 1400;
   return `${Math.max(0.8, Math.min(4.2, 2100 / Math.max(rpm, 350))).toFixed(2)}s`;
@@ -452,22 +349,19 @@ const coolDuration = computed(() => {
   return `${Math.max(0.7, Math.min(2.6, 820 / Math.max(flow, 300))).toFixed(2)}s`;
 });
 
-const flowOpacity = computed(() => {
-  const flow = frameValue("CLP-01", "flow") ?? 780;
-  return Math.max(0.35, Math.min(1, flow / 850));
-});
-
-const channelOptions = computed<ChannelOption[]>(() =>
-  devices.value.flatMap((device) =>
-    device.metrics.map((metric) => ({
+const channelGroups = computed(() =>
+  devices.value.map((device) => ({
+    code: device.code,
+    name: device.name,
+    options: device.metrics.map((metric): ChannelOption => ({
       id: `${device.code}:${metric.key}`,
       device,
       metric,
-      label: `${device.name} (${device.code}) · ${metric.name} (${metric.unit})`,
-      shortLabel: `${device.code} · ${metric.name}`,
+      label: `${device.code} · ${metric.name}`,
     })),
-  ),
+  })),
 );
+const channelOptions = computed(() => channelGroups.value.flatMap((group) => group.options));
 
 const leftChannel = computed(() => channelOptions.value.find((opt) => opt.id === leftChannelId.value) ?? channelOptions.value[0]);
 const rightChannel = computed(() => channelOptions.value.find((opt) => opt.id === rightChannelId.value));
@@ -475,6 +369,33 @@ const leftNow = computed(() => leftChannel.value ? frameValue(leftChannel.value.
 const rightNow = computed(() => rightChannel.value ? frameValue(rightChannel.value.device.code, rightChannel.value.metric.key) : undefined);
 const leftBreached = computed(() => leftChannel.value ? isMetricBreached(leftChannel.value.metric, leftNow.value) : false);
 const rightBreached = computed(() => rightChannel.value ? isMetricBreached(rightChannel.value.metric, rightNow.value) : false);
+
+const focusReading = computed(() => {
+  const channel = leftChannel.value;
+  if (!channel) return;
+  const { device, metric } = channel;
+  const value = leftNow.value;
+  const threshold = metric.threshold;
+  const hasValue = value !== undefined && Number.isFinite(value);
+  const hasThreshold = threshold !== undefined && Number.isFinite(threshold);
+  const upper = isUpperBoundMetric(metric.key);
+  let headline = metric.name;
+  if (!hasValue) headline += "暂无读数";
+  else if (hasThreshold) headline += leftBreached.value ? (upper ? "超上限" : "低于下限") : "在阈值内";
+  const valueWithUnit = (reading: number) => `${formatValue(reading)} ${metric.unit}`.trim();
+  const deviation = leftBreached.value && hasValue && hasThreshold
+    ? `${upper ? "超出" : "低于下限"} ${valueWithUnit(Math.abs(value - threshold))}`
+    : "";
+  return {
+    device,
+    headline,
+    value: hasValue ? formatValue(value) : "—",
+    hasValue,
+    unit: metric.unit,
+    limit: hasThreshold ? `${upper ? "上限" : "下限"} ${valueWithUnit(threshold)}` : "",
+    deviation,
+  };
+});
 
 const windowBounds = computed(() => {
   const total = timeline.value.length;
@@ -506,18 +427,21 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
   const leftSlice = (historyByCode.value[left.device.code] ?? []).slice(start, end + 1);
   const leftData = leftSlice.map((p) => [Date.parse(p.time), p.values[left.metric.key]]);
   const cursorTime = Date.parse(currentTime.value);
+  const mainColor = "#3b6284";
+  const compareColor = "#c57438";
+  const axisColor = "#6e7d8f";
 
   const series: LineSeriesOption[] = [
     {
       name: `${left.device.code} ${left.metric.name}`,
       type: "line",
       showSymbol: false,
-      lineStyle: { width: 2.3, color: "#7aa7ff" },
-      itemStyle: { color: "#7aa7ff" },
+      lineStyle: { width: 2.3, color: mainColor },
+      itemStyle: { color: mainColor },
       areaStyle: {
         color: {
           type: "linear", x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [{ offset: 0, color: "#7aa7ff33" }, { offset: 1, color: "#7aa7ff00" }],
+          colorStops: [{ offset: 0, color: "#3b62841c" }, { offset: 1, color: "#3b628400" }],
         },
       },
       markLine: {
@@ -526,17 +450,27 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
         data: [
           {
             xAxis: cursorTime,
-            lineStyle: { color: "#ffffff", type: "solid", width: 1.5 },
+            lineStyle: { color: "#7b8898", type: "solid", width: 1.25 },
             label: { show: false },
           },
           ...(left.metric.threshold !== undefined
             ? [{
                 yAxis: left.metric.threshold,
-                lineStyle: { color: "#f59e0b", type: "dashed" as const, width: 1.2 },
-                label: { formatter: `阈值 ${formatValue(left.metric.threshold)}`, color: "#fbbf24", position: "insideEndTop" as const, fontSize: 10 },
+                lineStyle: { color: compareColor, type: "dashed" as const, width: 1.2 },
+                label: { formatter: `阈值 ${formatValue(left.metric.threshold)}`, color: "#985628", position: "insideEndTop" as const, fontSize: 12 },
               }]
             : []),
         ],
+      },
+      markPoint: {
+        silent: true,
+        symbol: "circle",
+        symbolSize: 10,
+        label: { show: false },
+        itemStyle: { color: leftBreached.value ? "#c44949" : mainColor, borderColor: "#ffffff", borderWidth: 2 },
+        data: leftNow.value !== undefined && Number.isFinite(leftNow.value)
+          ? [{ name: "当前读数", coord: [cursorTime, leftNow.value] }]
+          : [],
       },
       data: leftData,
     },
@@ -548,9 +482,9 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
       name: left.metric.unit,
       scale: true,
       nameGap: 12,
-      nameTextStyle: { color: "#9eb2cc", fontSize: 10 },
-      axisLabel: { color: "#9eb2cc", fontSize: 10, formatter: formatValue },
-      splitLine: { lineStyle: { color: "#1f304a", type: "dashed" } },
+      nameTextStyle: { color: axisColor, fontSize: 12 },
+      axisLabel: { color: axisColor, fontSize: 12, formatter: formatValue },
+      splitLine: { lineStyle: { color: "#e7edf3", type: "dashed" } },
     },
   ];
 
@@ -562,8 +496,8 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
       scale: true,
       position: "right",
       nameGap: 12,
-      nameTextStyle: { color: "#f59e0b", fontSize: 10 },
-      axisLabel: { color: "#f59e0b", fontSize: 10, formatter: formatValue },
+      nameTextStyle: { color: "#985628", fontSize: 12 },
+      axisLabel: { color: "#985628", fontSize: 12, formatter: formatValue },
       splitLine: { show: false },
     });
     series.push({
@@ -571,22 +505,21 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
       type: "line",
       yAxisIndex: 1,
       showSymbol: false,
-      lineStyle: { width: 2, color: "#f59e0b" },
-      itemStyle: { color: "#f59e0b" },
+      lineStyle: { width: 2, color: compareColor },
+      itemStyle: { color: compareColor },
       data: rightSlice.map((p) => [Date.parse(p.time), p.values[right.metric.key]]),
     });
   }
 
   return {
     animation: false,
-    grid: { top: 34, right: right ? 48 : 16, bottom: 26, left: 48 },
-    legend: { top: 0, textStyle: { color: "#b6c7de", fontSize: 11 } },
+    grid: { top: 29, right: right ? 54 : 14, bottom: 28, left: 54 },
     tooltip: {
       trigger: "axis",
       renderMode: "richText",
-      backgroundColor: "#0e192cf5",
-      borderColor: "#355078",
-      textStyle: { color: "#f0f5fc", fontSize: 12 },
+      backgroundColor: "#ffffff",
+      borderColor: "#cdd7e2",
+      textStyle: { color: "#1b2530", fontSize: 12 },
       formatter: (params) => {
         const list = Array.isArray(params) ? params : [params];
         const first = list[0]?.value;
@@ -602,8 +535,8 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
     },
     xAxis: {
       type: "time",
-      axisLabel: { color: "#9eb2cc", fontSize: 10, formatter: formatTick, hideOverlap: true },
-      axisLine: { lineStyle: { color: "#2d4363" } },
+      axisLabel: { color: axisColor, fontSize: 12, formatter: formatTick, hideOverlap: true },
+      axisLine: { lineStyle: { color: "#cdd7e2" } },
     },
     yAxis: yAxes,
     series,
@@ -691,6 +624,13 @@ function jumpToAlert(alert: Alert) {
   startPlay();
 }
 
+function chooseAlert(event: Event) {
+  const select = event.currentTarget as HTMLSelectElement;
+  const alert = alerts.value.find((item) => item.id === select.value);
+  if (alert) jumpToAlert(alert);
+  select.value = "";
+}
+
 watch(speed, () => {
   if (playing.value) startPlay();
 });
@@ -766,286 +706,325 @@ onUnmounted(() => {
 <style scoped>
 .theater {
   display: flex;
-  flex-direction: column;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
-  height: 100%;
-  gap: 12px;
-  padding: clamp(12px, 1.6vw, 20px);
-  background: radial-gradient(circle at 50% 0%, #15243c 0%, var(--board-bg) 58%);
-  color: var(--board-text);
-  overflow: auto;
+  gap: 14px;
+  padding: clamp(12px, 1.6vw, 22px);
+  background: var(--page);
+  color: var(--ink);
+  overflow: hidden;
+  container: replay / inline-size;
 }
 .theater-head {
+  flex: none;
+}
+.theater-head.has-focus {
+  --focus-figure: #edf5ff;
+  padding: 13px 19px 16px;
+  border: 1px solid #39536c;
+  border-radius: var(--panel-radius);
+  background:
+    repeating-linear-gradient(120deg, transparent 0 19px, #c3d9ed0d 19px 20px) right / 35% 100% no-repeat,
+    linear-gradient(115deg, #23384c 28%, #2f4860);
+  color: #f6f9fc;
+  box-shadow: 0 3px 12px #243a4f18;
+}
+.theater-head.is-breached { --focus-figure: #ffd1aa; }
+.theater-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex: none;
+  gap: 5px 16px;
 }
-.theater-title { display: flex; align-items: center; gap: 14px; }
-.theater-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
-  border: 1px solid #2b456d;
-  border-radius: 999px;
-  background: #162742;
-  color: var(--board-accent);
-  font-size: 11px;
-  font-weight: 650;
+.theater-head h1 { font-size: 23px; font-weight: 680; letter-spacing: -.02em; }
+.has-focus h1 { font-size: 13px; font-weight: 650; color: #c4d5e5; }
+.theater-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; }
+.theater-clock time { font-weight: 600; }
+.clock-zone { color: #c4d5e5; font-size: 11px; white-space: nowrap; }
+.clock-status {
+  margin-inline: 3px;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid #8097ad69;
+  color: #ffd1aa;
   white-space: nowrap;
 }
-.theater-badge i { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
-.theater-title h1 { font-size: clamp(19px, 2vw, 24px); font-weight: 720; letter-spacing: -.025em; }
-.theater-title p { margin-top: 2px; font-size: 12px; color: var(--board-muted); }
-
-.theater-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.clock-cell {
-  padding: 7px 12px;
-  border: 1px solid var(--board-line);
-  border-radius: 9px;
-  background: var(--board-surface);
-}
-.clock-cell span { display: block; font-size: 10px; color: var(--board-muted); }
-.clock-cell strong { display: block; margin-top: 2px; font-size: 14px; color: var(--board-text); }
-.clock-cell.is-hot { border-color: #824426; background: #261816; }
-.clock-cell.is-hot strong { color: #fbbf24; }
-.clock-cell.is-ok strong { color: #34d399; }
 .theater-ai-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 9px;
-  background: #2254b8;
-  border: 1px solid #4d7fe0;
-  color: #fff;
-  font-size: 12.5px;
-  font-weight: 650;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid #95aec477;
+  border-radius: 6px;
+  background: #d3e7fa12;
+  color: #f6f9fc;
+  font-weight: 600;
   white-space: nowrap;
-  transition: background-color .16s, transform .16s;
+  transition: background-color var(--motion-fast);
 }
-.theater-ai-btn:hover { background: #2b63cf; transform: translateY(-1px); }
-
+.theater-ai-btn:hover { background: #d3e7fa29; }
+.theater-ai-btn:focus-visible { outline-color: #d4e5f6; }
+.focus-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 24px;
+  margin-top: 8px;
+}
+.focus-copy p { color: #d1dfec; font-size: 13px; font-weight: 560; }
+.focus-copy p span { margin-inline-start: 5px; color: #becfe0; font-size: 11px; }
+.focus-copy h2 {
+  margin-top: 6px;
+  font-size: clamp(23px, 2.9cqw, 34px);
+  line-height: 1.18;
+  font-weight: 750;
+  letter-spacing: -.035em;
+}
+.focus-result { text-align: right; }
+.focus-value {
+  color: var(--focus-figure);
+  font-family: "DIN Alternate", "SF Mono", ui-monospace, monospace;
+  font-size: clamp(31px, 4cqw, 48px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: .98;
+  letter-spacing: -.025em;
+  white-space: nowrap;
+}
+.focus-value small { margin-inline-start: 7px; font: 550 16px system-ui, sans-serif; letter-spacing: 0; }
+.focus-compare {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: #d1dfec;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.focus-compare strong { color: var(--focus-figure); font-weight: 650; }
 .theater-error { display: flex; gap: 12px; align-items: center; }
 
 .theater-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.48fr) minmax(320px, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-auto-rows: minmax(min-content, 1fr);
+  gap: 14px;
   flex: 1;
   min-height: 0;
+  overflow: auto;
 }
 .theater-stage, .theater-scope {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
-  padding: 13px;
-  border: 1px solid var(--board-line);
-  border-radius: 13px;
-  background: var(--board-surface);
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
 }
-.stage-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex: none; }
-.stage-legend { display: flex; gap: 14px; font-size: 11px; color: var(--board-muted); }
+.stage-bar, .scope-head {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin-bottom: 10px;
+}
+.stage-bar h2, .scope-head h2 { font-size: 16px; font-weight: 700; }
+.stage-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
 .stage-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .stage-legend .dot { width: 7px; height: 7px; border-radius: 50%; }
-.dot.ok { background: #34d399; }
-.dot.warn { background: #f59e0b; }
-.dot.crit { background: #f87171; }
-.stage-progress { font-size: 11px; color: var(--board-muted); }
+.dot.ok { background: var(--status-normal); }
+.dot.warn { background: var(--status-warning); }
+.dot.crit { background: var(--status-critical); }
 
-.twin-svg { width: 100%; height: auto; flex: 1; min-height: 220px; border-radius: 10px; border: 1px solid #223452; }
-.zone-panel { fill: #122036; stroke: #233754; stroke-width: 1; opacity: 0.72; }
-.zone-lbl { fill: #7b96bc; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; }
-.t-pipe { stroke: #253b5a; stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
-.t-flow { stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 8 10; animation: t-pipe-flow 1.3s linear infinite; }
-.t-flow.hot { stroke: #f97316; }
-.t-flow.flue { stroke: #f59e0b; }
-.t-flow.cool { stroke: #38bdf8; }
-.slab-sprite { animation: slab-move 5.6s linear infinite; pointer-events: none; }
+.twin-map {
+  position: relative;
+  flex: 1 0 246px;
+  min-height: 246px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background:
+    radial-gradient(circle, var(--border-strong) 0.8px, transparent 0.9px) 0 0 / 18px 18px,
+    var(--surface-raised);
+}
+.twin-svg { position: absolute; inset: 0; display: block; width: 100%; min-width: 580px; height: 100%; }
+.zone-panel { fill: var(--inset); fill-opacity: .75; stroke: var(--border); stroke-width: 1; }
+.zone-lbl { fill: var(--muted); font-size: 15px; font-weight: 650; }
+.t-pipe, .t-flow { stroke-linecap: round; stroke-linejoin: round; }
+.t-pipe { stroke: var(--border-strong); stroke-width: 3.5; }
+.t-flow { stroke-width: 2.5; stroke-dasharray: 6 12; opacity: 0; }
+.t-flow.hot, .t-flow.flue { stroke: var(--heat); }
+.t-flow.cool { stroke: var(--accent); }
+.is-playing .t-flow { opacity: .8; animation: t-pipe-flow 1.3s linear infinite; }
+@keyframes t-pipe-flow { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
 
 .twin-node { cursor: pointer; outline: none; }
-.twin-node > text, .twin-node > g, .twin-node > rect:not(.twin-card) { pointer-events: none; }
-.twin-card { fill: #15253e; stroke: #2f486d; stroke-width: 1.4; transition: stroke .16s; }
-.twin-node:hover .twin-card, .twin-node.selected .twin-card { stroke: #7aa7ff; stroke-width: 2.2; }
-.twin-bar { fill: #34d399; }
-.twin-node.warning .twin-bar { fill: #f59e0b; }
-.twin-node.critical .twin-bar { fill: #f87171; }
-.breach-ring { fill: none; stroke: #f87171; stroke-width: 1.6; opacity: 0.7; animation: t-pulse 1.8s ease-out infinite; }
-.twin-node.warning .breach-ring { stroke: #f59e0b; }
-.rotor { transform-box: fill-box; transform-origin: center; animation: t-spin 1.4s linear infinite; }
-.rotor-blade { fill: #8da5c8; }
-.twin-node.warning .rotor-blade { fill: #fbbf24; }
-.t-code { fill: #8ba3c6; font: 600 10px ui-monospace, monospace; }
-.t-name { fill: #eef4fc; font-size: 11.5px; font-weight: 700; }
-.t-val { fill: #7aa7ff; font: 700 11px ui-monospace, monospace; }
-.t-stat { fill: #6ee7b7; font-size: 10px; font-weight: 700; }
-.twin-node.warning .t-stat { fill: #fcd34d; }
-.twin-node.critical .t-stat { fill: #fca5a5; }
+.twin-node > text, .twin-node > circle { pointer-events: none; }
+.twin-card { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.5; transition: fill var(--motion-fast), stroke var(--motion-fast); }
+.twin-node:hover .twin-card { stroke: #7f9bb6; }
+.twin-node.warning .twin-card { fill: var(--heat-soft); stroke: color-mix(in srgb, var(--heat) 43%, var(--border)); }
+.twin-node.critical .twin-card { fill: var(--danger-soft); stroke: color-mix(in srgb, var(--status-critical) 43%, var(--border)); }
+.twin-node.selected .twin-card { stroke: var(--accent); stroke-width: 2.5; }
+.twin-node:focus-visible .twin-card { stroke: var(--accent-hover); stroke-width: 3; }
+.t-name { fill: var(--ink); font-size: 15.5px; font-weight: 650; }
+.t-val { fill: var(--accent); font: 650 16px ui-monospace, monospace; }
+.t-status { fill: var(--status-normal); }
+.twin-node.warning .t-status { fill: var(--status-warning); }
+.twin-node.critical .t-status { fill: var(--status-critical); }
+.twin-node.warning .t-val { fill: var(--heat); }
+.twin-node.critical .t-val { fill: var(--status-critical); }
 
-.frame-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 7px;
-  margin-top: 10px;
+.device-strip {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding-top: 10px;
+  min-height: 46px;
 }
-.frame-chip {
-  padding: 7px 9px;
-  border: 1px solid #263954;
-  border-radius: 8px;
-  background: #101b2c;
-  color: var(--board-text);
-  text-align: left;
+.device-name { font-size: 13px; }
+.device-readings { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin: 0; }
+.device-readings > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.device-readings dt { font-size: 12px; color: var(--muted); }
+.device-readings dd { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.device-strip .scope-link { margin-left: auto; }
+
+.win-pills, .speed-group { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--inset); }
+.win-pills button, .speed-group button {
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
   cursor: pointer;
-  transition: border-color .15s, background-color .15s;
 }
-.frame-chip:hover, .frame-chip.selected { border-color: #7aa7ff; background: #192b47; }
-.frame-chip.warning { border-left: 3px solid #f59e0b; }
-.frame-chip.critical { border-left: 3px solid #f87171; }
-.chip-top { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; }
-.chip-top span { color: var(--board-muted); font-size: 10px; }
-.chip-metrics { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 10.5px; color: var(--board-muted); }
-.chip-metrics b { color: var(--board-text); margin-left: 3px; font-weight: 600; }
-.chip-metrics span.breached b { color: #fbbf24; }
+.win-pills button[aria-pressed="true"], .speed-group button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: 0 1px 3px #1b25301a;
+}
 
-.scope-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; flex: none; }
-.scope-head h2 { font-size: 15px; font-weight: 700; }
-.scope-head p { margin-top: 2px; font-size: 11.5px; color: var(--board-muted); }
-.win-pills { display: inline-flex; padding: 2px; border: 1px solid var(--board-line); border-radius: 7px; background: var(--board-inset); }
-.win-pills button { padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--board-muted); font-size: 11px; cursor: pointer; }
-.win-pills button[aria-pressed="true"] { background: #223859; color: #fff; font-weight: 650; }
-
-.channel-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; flex: none; }
-.channel-pickers label span { display: block; font-size: 10.5px; color: var(--board-muted); margin-bottom: 4px; }
-.channel-pickers select {
+.channel-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 7px; flex: none; }
+.channel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 8px 6px 10px;
+  border-inline-start: 2px solid var(--accent);
+  border-radius: 0 7px 7px 0;
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+.channel.compare { border-inline-start-color: var(--heat); color: var(--heat); }
+.channel select {
+  display: block;
   width: 100%;
   min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid #2e4568;
-  border-radius: 7px;
-  background: #0f1929;
-  color: var(--board-text);
-  font-size: 12px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
 }
+.channel-value { display: block; font-size: 13px; font-weight: 650; }
+.channel .breached, .device-readings .breached { color: var(--status-critical); }
 
-.scope-readouts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
-  gap: 8px;
-  margin: 0 0 10px;
-  padding: 9px 10px;
-  border: 1px solid #243753;
-  border-radius: 9px;
-  background: var(--board-inset);
-  flex: none;
-}
-.scope-readouts dt { font-size: 10.5px; color: var(--board-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.scope-readouts dd { margin: 3px 0 0; font-size: 16px; font-weight: 700; color: var(--board-accent); }
-.scope-readouts dd small { font-size: 10.5px; color: var(--board-muted); font-weight: 500; }
-.scope-readouts dd.breached { color: #f87171; }
-.scope-readouts dd.corr { color: var(--board-text); }
-.scope-readouts dd.corr.strong { color: #f59e0b; }
-
-.scope-chart-box { flex: 1; min-height: 210px; }
-.scope-actions { display: flex; justify-content: space-between; gap: 10px; padding-top: 8px; margin-top: 6px; border-top: 1px solid #223550; flex: none; }
-.scope-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--board-accent); }
-.scope-link:hover { text-decoration: underline; }
+.scope-chart-box { position: relative; flex: 1 0 224px; min-height: 224px; }
+.scope-chart-box > .chart-canvas { position: absolute; inset: 0; }
+.scope-actions { display: flex; align-items: center; gap: 8px; min-height: 35px; padding-top: 8px; border-top: 1px solid var(--border); flex: none; }
+.correlation { font-size: 12px; color: var(--muted); }
+.correlation strong { margin-left: 3px; color: var(--ink); }
+.scope-actions .scope-link { margin-left: auto; }
+.scope-link { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.scope-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .playback-deck {
   flex: none;
-  padding: 11px 14px;
-  border: 1px solid var(--board-line);
-  border-radius: 13px;
-  background: var(--board-surface);
-  display: grid;
-  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
 }
-.deck-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.deck-controls { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.deck-buttons { display: flex; flex: none; align-items: center; gap: 4px; }
 .deck-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid #304769;
-  border-radius: 7px;
-  background: #192944;
-  color: var(--board-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-.deck-btn.play { background: #2254b8; border-color: #4d7fe0; font-weight: 650; }
-.speed-group { display: inline-flex; padding: 2px; border: 1px solid var(--board-line); border-radius: 7px; background: var(--board-inset); }
-.speed-group button { padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--board-muted); font-size: 11px; cursor: pointer; }
-.speed-group button[aria-pressed="true"] { background: #233b60; color: #fff; font-weight: 650; }
-
-.chapter-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
-.chapter-caption { font-size: 11px; color: var(--board-muted); }
-.chapter-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  min-height: 34px;
   padding: 4px 8px;
-  border: 1px solid #2d4363;
-  border-radius: 999px;
-  background: #101b2c;
-  color: #bfd0e7;
-  font-size: 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
   cursor: pointer;
-  transition: border-color .15s, background-color .15s;
 }
-.chapter-pill i { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; }
-.chapter-pill.critical i { background: #f87171; }
-.chapter-pill:hover, .chapter-pill.active { border-color: #7aa7ff; background: #21375a; color: #fff; }
-
-.scrubber-wrap { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--board-muted); }
-.slider-track-box { position: relative; flex: 1; display: flex; align-items: center; height: 20px; }
-.time-slider { width: 100%; accent-color: #7aa7ff; cursor: pointer; margin: 0; }
+.deck-btn:hover { background: var(--accent-soft); }
+.deck-btn.play { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; }
+.deck-btn.play:hover { background: var(--action-hover); }
+.alert-picker, .device-strip select {
+  min-height: 34px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.alert-picker { width: 100px; flex: none; }
+.scrubber-wrap { display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.slider-track-box { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; height: 24px; }
+.time-slider { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
 .track-marker {
   position: absolute;
-  top: 2px;
+  top: 3px;
   transform: translateX(-50%);
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   padding: 0;
-  border: 1px solid #0c1422;
+  border: 1px solid var(--surface);
   border-radius: 50%;
-  background: #f59e0b;
+  background: var(--status-warning);
   cursor: pointer;
 }
-.track-marker.critical { background: #f87171; }
+.track-marker.critical { background: var(--status-critical); }
 
-@keyframes t-pipe-flow { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
-@keyframes t-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-@keyframes t-pulse { 0%, 100% { opacity: 0.72; } 50% { opacity: 0.2; } }
-@keyframes slab-move {
-  0% { transform: translate(310px, 200px); opacity: 0; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translate(948px, 200px); opacity: 0; }
-}
-
-.mobile-panes{display:none}
-@media (max-width: 1080px) {
-  .mobile-panes{display:flex;gap:4px}.mobile-panes button{background:var(--board-surface);color:var(--board-muted);border:1px solid var(--board-line);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:12px}.mobile-panes button[aria-pressed=true]{color:white;border-color:#789dc7}
-  .show-line .theater-scope,.show-chart .theater-stage{display:none}
-  .theater-scope,.theater-stage{overflow:auto}
-  .chapter-strip{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.chapter-pill{flex:none}
-
+.mobile-panes { display: none; }
+@container replay (max-width: 980px) {
+  .mobile-panes { display: flex; flex: none; gap: 6px; }
+  .mobile-panes button { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 13px; cursor: pointer; }
+  .mobile-panes button[aria-pressed="true"] { color: var(--accent); border-color: var(--border-strong); background: var(--accent-soft); }
+  .show-line .theater-scope, .show-chart .theater-stage { display: none; }
   .theater-grid { grid-template-columns: 1fr; }
-  .chapter-strip { margin-left: 0; }
 }
-@media (max-width: 640px) {
-  .channel-pickers { grid-template-columns: 1fr; }
-  .scrubber-wrap > span { display: none; }
+@container replay (max-width: 720px) {
+  .deck-controls { flex-wrap: wrap; gap: 4px 8px; }
+  .scrubber-wrap { flex: 0 0 100%; order: 1; }
+  .alert-picker { margin-left: auto; }
+}
+@container replay (max-width: 520px) {
+  .theater-head.has-focus { padding: 11px 13px; }
+  .focus-body { grid-template-columns: minmax(0, 1fr); }
+  .focus-result { text-align: left; }
+  .focus-compare { justify-content: flex-start; }
+  .device-readings { flex: 0 0 100%; order: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .t-flow, .rotor, .breach-ring, .slab-sprite { animation: none; }
+  .is-playing .t-flow { animation: none; }
 }
 </style>

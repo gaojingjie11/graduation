@@ -1,209 +1,307 @@
 <template>
-  <header class="page-heading asset-heading">
-    <div>
-      <h1>设备管理</h1>
-      <p>进入单机数字孪生档案，或调阅历史采样趋势。</p>
-    </div>
-    <div class="heading-right">
-      <div class="view-toggle" role="group" aria-label="切换设备展示方式">
-        <button type="button" :aria-pressed="displayMode === 'cards'" @click="displayMode = 'cards'">
-          <el-icon><Grid /></el-icon>孪生卡片
-        </button>
-        <button type="button" :aria-pressed="displayMode === 'table'" @click="displayMode = 'table'">
-          <el-icon><Tickets /></el-icon>资产列表
-        </button>
+  <section class="device-page" v-loading="busy">
+    <header class="device-bar">
+      <div class="bar-left">
+        <h1>设备</h1>
+        <span v-if="!busy && !error" class="count mono">{{ filtered.length }}</span>
       </div>
-      <span v-if="!error && !busy" class="asset-count"><el-icon><Tickets /></el-icon>{{ devices.length }} 台授权设备</span>
-    </div>
-  </header>
 
-  <section class="panel device-workspace" v-loading="busy">
-    <header class="panel-head">
-      <el-form class="device-filter" :model="draft" inline label-position="top" @submit.prevent="search">
-        <el-form-item label="设备名称" for="device-keyword">
-          <el-input id="device-keyword" v-model="draft.keyword" clearable placeholder="名称或设备 ID" :prefix-icon="Search" @input="search" @clear="search" />
-        </el-form-item>
-        <el-form-item label="所属工段">
-          <el-select v-model="draft.area" aria-label="所属工段" placeholder="全部工段" clearable @change="search">
-            <el-option v-for="area in deviceAreas" :key="area" :label="area" :value="area" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="设备类型">
-          <el-select v-model="draft.type" aria-label="设备类型" placeholder="全部类型" clearable @change="search">
-            <el-option v-for="type in deviceTypes" :key="type" :label="type" :value="type" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="运行状态">
-          <el-select v-model="draft.status" aria-label="运行状态" placeholder="全部状态" clearable @change="search">
-            <el-option v-for="(label, key) in statusText" :key="key" :label="label" :value="key" />
-          </el-select>
-        </el-form-item>
-        <div class="filter-actions">
-          <el-button type="primary" native-type="submit" :icon="Search">查询</el-button>
-          <el-button @click="reset">重置</el-button>
+      <div class="bar-controls">
+        <div class="stage-switch" role="group" aria-label="按工段筛选">
+          <button
+            v-for="tab in areaTabs"
+            :key="tab.value"
+            type="button"
+            :aria-pressed="selectedArea === tab.value"
+            @click="selectedArea = tab.value"
+          >
+            {{ tab.label }}
+          </button>
         </div>
-      </el-form>
+
+        <el-input
+          v-model="keyword"
+          clearable
+          size="small"
+          class="search-input"
+          placeholder="搜索设备"
+          aria-label="搜索设备名称或编号"
+          :prefix-icon="Search"
+        />
+
+        <div class="view-toggle" role="group" aria-label="切换视图">
+          <button type="button" :aria-pressed="displayMode === 'cards'" aria-label="卡片视图" @click="displayMode = 'cards'">
+            <el-icon><Grid /></el-icon>
+          </button>
+          <button type="button" :aria-pressed="displayMode === 'table'" aria-label="列表视图" @click="displayMode = 'table'">
+            <el-icon><Tickets /></el-icon>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="error-box" />
-    <el-button v-if="error" @click="load(true)">重新加载</el-button>
-    <template v-else>
-      <div class="table-caption"><span>设备档案</span><span class="muted" aria-live="polite">{{ filtered.length }} 条记录</span></div>
+    <div v-if="error" class="device-error">
+      <el-alert :title="error" type="error" :closable="false" show-icon />
+      <el-button @click="load(true)">重试</el-button>
+    </div>
 
-      <!-- Twin Card Grid View -->
-      <div v-if="displayMode === 'cards'" class="asset-card-scroll">
-        <el-empty v-if="!filtered.length" description="没有符合条件的设备" :image-size="76" />
-        <div v-else class="asset-cards">
-          <article
-            v-for="(row, idx) in filtered"
-            :key="row.code"
-            class="asset-card stagger-in"
-            :class="row.status"
-            :style="{ '--stagger': idx }"
+    <template v-else>
+      <div v-if="displayMode === 'cards'" class="cards-scroll">
+        <el-empty v-if="!filtered.length" description="暂无匹配设备" :image-size="68" />
+        <div v-else class="device-grid">
+          <RouterLink
+            v-for="(card, idx) in cards"
+            :key="card.device.code"
+            :to="{ path: '/device/' + encodeURIComponent(card.device.code) }"
+            class="device-card"
+            :data-status="card.status"
+            :style="{ '--card-delay': Math.min(idx, 7) * 27 + 'ms' }"
           >
-            <div class="card-top">
-              <RouterLink :to="`/device/${encodeURIComponent(row.code)}`" class="card-identity">
-                <span class="asset-symbol"><el-icon><Monitor /></el-icon></span>
-                <div>
-                  <strong>{{ row.name }}</strong>
-                  <small class="mono">{{ row.code }} · {{ row.area }}</small>
+            <div class="card-head">
+              <strong>{{ card.device.name }}</strong>
+              <span class="status-marker">
+                <span class="status-dot" :class="card.status" aria-hidden="true" />
+                {{ card.statusLabel }}
+              </span>
+            </div>
+
+            <div class="card-reading">
+              <div>
+                <span v-if="card.metric" class="hero-label">{{ card.metric.name }}</span>
+                <div class="hero-value mono" :class="{ breached: card.breached }">
+                  <AnimatedNumber v-if="card.reading !== undefined" :value="card.reading" :decimals="1" />
+                  <span v-else>—</span>
+                  <small v-if="card.metric">{{ card.metric.unit }}</small>
                 </div>
-              </RouterLink>
-              <div class="card-tags">
-                <el-tag v-if="row.status === 'normal' && alertCodes.has(row.code)" type="warning" size="small" effect="plain">曾越限</el-tag>
-                <el-tag :type="statusType[row.status]" size="small">{{ statusText[row.status] }}</el-tag>
+              </div>
+              <div v-if="card.image" class="equipment-art" :class="'equipment-art--' + card.image" aria-hidden="true">
+                <div class="equipment-image" />
               </div>
             </div>
 
-            <div class="card-metrics">
-              <div v-for="metric in row.metrics" :key="metric.key" class="card-metric-row">
-                <div class="cm-head">
-                  <span>{{ metric.name }}</span>
-                  <strong class="mono" :class="{ 'breach-reading': isMetricBreached(metric, row.latest[metric.key]) }">
-                    {{ formatValue(row.latest[metric.key]) }} <small>{{ metric.unit }}</small>
-                  </strong>
-                </div>
-                <div v-if="metric.threshold !== undefined" class="cm-bar-track">
-                  <div
-                    class="cm-bar-fill"
-                    :class="{ breached: isMetricBreached(metric, row.latest[metric.key]) }"
-                    :style="{ width: `${barPct(row.latest[metric.key], metric.threshold)}%` }"
-                  />
-                </div>
+            <div v-if="card.metric" class="card-trend">
+              <div class="trend-caption">
+                <span title="截至末次采样的 12 小时">12 小时趋势</span>
+                <span v-if="card.metric.threshold !== undefined && card.trend" class="threshold-key">阈值 {{ formatValue(card.metric.threshold) }}</span>
+              </div>
+              <div class="trend-plot">
+                <ChartCanvas
+                  v-if="card.trend"
+                  :option="card.trend"
+                  :label="card.metric.name + '的历史趋势'"
+                />
+                <span v-else class="trend-placeholder">{{ card.trend === null ? '暂无采样' : '读取中…' }}</span>
               </div>
             </div>
 
             <footer class="card-foot">
-              <span class="mono muted">{{ formatDate(row.updatedAt) }}</span>
-              <div class="card-links">
-                <RouterLink class="section-link" :to="`/device/${encodeURIComponent(row.code)}`">孪生档案</RouterLink>
-                <RouterLink class="section-link" :to="{ path: '/dataCenter', query: { code: row.code } }">历史数据</RouterLink>
+              <div v-if="card.secondary" class="sub-metric">
+                <span>{{ card.secondary.name }}</span>
+                <b class="mono">{{ readingText(card.device.latest[card.secondary.key]) }} {{ card.secondary.unit }}</b>
+              </div>
+              <div class="card-link">
+                <span class="mono">{{ card.device.code }}</span>
+                <el-icon class="card-arrow" aria-hidden="true"><ArrowRight /></el-icon>
               </div>
             </footer>
-          </article>
+          </RouterLink>
         </div>
       </div>
 
-      <!-- Data Table View -->
-      <template v-else>
-        <el-table class="device-table" height="100%" :data="visibleRows" row-key="code" empty-text="没有符合条件的设备">
-          <el-table-column label="设备名称 / ID" min-width="200">
+      <div v-else class="panel table-shell">
+        <el-table class="device-table" height="100%" :data="filtered" row-key="code" empty-text="暂无匹配设备">
+          <el-table-column label="设备" min-width="200">
             <template #default="{ row }: { row: Device }">
-              <RouterLink class="asset-identity" :to="`/device/${encodeURIComponent(row.code)}`">
-                <span class="asset-symbol"><el-icon><Monitor /></el-icon></span>
-                <span><strong>{{ row.name }}</strong><small class="mono">{{ row.code }}</small></span>
+              <RouterLink class="table-name" :to="`/device/${encodeURIComponent(row.code)}`">
+                <span class="status-dot" :class="dotClass(row)" />
+                <strong>{{ row.name }}</strong>
+                <span class="mono muted">{{ row.code }}</span>
               </RouterLink>
             </template>
           </el-table-column>
-          <el-table-column prop="type" label="设备类型" min-width="96" />
-          <el-table-column prop="area" label="所属工段" min-width="96" />
-          <el-table-column label="运行状态" width="132">
+          <el-table-column prop="area" label="工段" width="120" />
+          <el-table-column label="读数" min-width="220">
             <template #default="{ row }: { row: Device }">
-              <div class="status-cell">
-                <el-tag :type="statusType[row.status]">{{ statusText[row.status] }}</el-tag>
-                <el-tag v-if="row.status === 'normal' && alertCodes.has(row.code)" type="warning" size="small" effect="plain">曾越限</el-tag>
+              <div class="table-readings mono">
+                <span
+                  v-for="m in row.metrics"
+                  :key="m.key"
+                  :class="{ breached: isMetricBreached(m, row.latest[m.key]) }"
+                >
+                  {{ formatValue(row.latest[m.key]) }} {{ m.unit }}
+                </span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="最新读数" min-width="184">
+          <el-table-column label="" width="110" align="right">
             <template #default="{ row }: { row: Device }">
-              <div v-for="metric in row.metrics" :key="metric.key" class="reading">
-                <span>{{ metric.name }}</span>
-                <strong class="mono" :class="{ 'breach-reading': isMetricBreached(metric, row.latest[metric.key]) }">
-                  {{ formatValue(row.latest[metric.key]) }} {{ metric.unit }}
-                </strong>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="采样时间（UTC+8）" min-width="155">
-            <template #default="{ row }: { row: Device }"><span class="mono">{{ formatDate(row.updatedAt) }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" width="160" fixed="right">
-            <template #default="{ row }: { row: Device }">
-              <div class="table-actions">
-                <RouterLink class="section-link asset-action" :to="`/device/${encodeURIComponent(row.code)}`">孪生档案</RouterLink>
-                <RouterLink class="section-link asset-action" :to="{ path: '/dataCenter', query: { code: row.code } }">
-                  历史数据<el-icon><ArrowRight /></el-icon>
-                </RouterLink>
-              </div>
+              <RouterLink class="section-link" :to="{ path: '/dataCenter', query: { code: row.code } }">趋势</RouterLink>
             </template>
           </el-table-column>
         </el-table>
-        <el-pagination v-if="filtered.length > pageSize" v-model:current-page="currentPage" :page-size="pageSize"
-          :total="filtered.length" layout="prev, pager, next" class="device-pages" />
-      </template>
+      </div>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, Grid, Monitor, Search, Tickets } from "@element-plus/icons-vue";
-import { computed, onMounted, reactive, ref } from "vue";
-import { errorMessage, getAlerts, getDevices } from "../../api/thesis";
-import type { Alert, Device, DeviceStatus } from "../../api/thesis";
-import { formatDate, formatValue, statusText, statusType } from "../thesis/format";
-import { isMetricBreached } from "../thesis/metrics";
+import { ArrowRight, Grid, Search, Tickets } from "@element-plus/icons-vue";
+import { computed, onMounted, onUnmounted, ref, shallowReactive, watch } from "vue";
+import type { EChartsOption } from "echarts";
+import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
+import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
+import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
+import { errorMessage, getAlerts, getDevices, getHistory } from "../../api/thesis";
+import type { Alert, Device, Metric, Point } from "../../api/thesis";
+import { formatValue, statusText } from "../thesis/format";
+import { isMetricBreached, isUpperBoundMetric } from "../thesis/metrics";
 
-const initialFilter = { keyword: "", area: "", type: "", status: "" as DeviceStatus | "" };
-const draft = reactive({ ...initialFilter });
-const active = ref({ ...initialFilter });
+const areaTabs = [
+  { value: "", label: "全部" },
+  { value: "板坯加热", label: "加热" },
+  { value: "烟气系统", label: "烟气" },
+  { value: "轧制输送", label: "轧制" },
+  { value: "层流冷却", label: "冷却" },
+] as const;
+
+const selectedArea = ref("");
+const keyword = ref("");
 const displayMode = ref<"cards" | "table">("cards");
 const devices = ref<Device[]>([]);
 const alerts = ref<Alert[]>([]);
-const currentPage = ref(1);
-const pageSize = 10;
 const busy = ref(false);
 const error = ref("");
 
 const alertCodes = computed(() => new Set(alerts.value.map((a) => a.deviceCode)));
-const deviceAreas = computed(() => [...new Set(devices.value.map((device) => device.area))]);
-const deviceTypes = computed(() => [...new Set(devices.value.map((device) => device.type))]);
 const filtered = computed(() => {
-  const { keyword, area, type, status } = active.value;
-  return devices.value.filter((device) =>
-    (!area || device.area === area) && (!type || device.type === type) && (!status || device.status === status) &&
-    (device.name.toLowerCase().includes(keyword) || device.code.toLowerCase().includes(keyword)));
+  const kw = keyword.value.trim().toLowerCase();
+  return devices.value.filter(
+    (d) =>
+      (!selectedArea.value || d.area === selectedArea.value) &&
+      (!kw || d.name.toLowerCase().includes(kw) || d.code.toLowerCase().includes(kw)),
+  );
 });
-const visibleRows = computed(() => filtered.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize));
 
-function barPct(value: number | undefined, threshold: number): number {
-  if (value === undefined || threshold <= 0) return 0;
-  return Math.max(8, Math.min(100, Math.round((value / (threshold * 1.15)) * 100)));
+const equipmentImages: Record<string, string> = {
+  "步进梁加热炉": "furnace",
+  "烟气引风机": "fan",
+  "辊道": "rollers",
+  "粗轧机": "roughing",
+  "精轧机": "finishing",
+  "供水泵": "pump",
+};
+
+const trends = shallowReactive<Partial<Record<string, EChartsOption | null>>>({});
+
+const cards = computed(() => filtered.value.map((device) => {
+  const [metric, secondary] = device.metrics;
+  const value = metric ? device.latest[metric.key] : undefined;
+  const status = dotClass(device);
+  return {
+    device, metric, secondary, status,
+    trend: trends[device.code],
+    image: equipmentImages[device.type],
+    reading: Number.isFinite(value) ? value : undefined,
+    breached: !!metric && isMetricBreached(metric, value),
+    statusLabel: status === "past-breach" ? "曾越限" : statusText[device.status],
+  };
+}));
+
+let trendRequests: AbortController | undefined;
+const twelveHours = 12 * 60 * 60 * 1000;
+
+function dotClass(device: Device): string {
+  if (device.status !== "normal") return device.status;
+  return alertCodes.value.has(device.code) ? "past-breach" : "normal";
 }
 
-function search() {
-  active.value = { ...draft, keyword: draft.keyword.trim().toLowerCase() };
-  currentPage.value = 1;
+function readingText(value: number | undefined): string {
+  return value !== undefined && Number.isFinite(value) ? formatValue(value) : "—";
 }
 
-function reset() {
-  Object.assign(draft, initialFilter);
-  search();
+function trendOption(points: Point[], metric: Metric, end: number, reduceMotion: boolean): EChartsOption | undefined {
+  const samples: [number, number | "-"][] = points
+    .map(({ time, values }): [number, number | "-"] => [
+      Date.parse(time), Number.isFinite(values[metric.key]) ? values[metric.key] : "-",
+    ])
+    .filter(([time]) => Number.isFinite(time));
+  const readings = samples.filter((sample): sample is [number, number] => sample[1] !== "-");
+  if (readings.length < 2) return;
+  const last = readings[readings.length - 1];
+  const colors = { normal: "#47769a", breached: "#b84948" };
+  const lastColor = isMetricBreached(metric, last[1]) ? colors.breached : colors.normal;
+  const values = readings.map(([, value]) => value);
+  if (metric.threshold !== undefined) values.push(metric.threshold);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const pad = Math.max((max - min) * .18, Math.abs(max) * .0005, .01);
+  const visualMap = metric.threshold === undefined ? undefined :
+    thresholdVisualMap(metric.threshold, { min, max }, isUpperBoundMetric(metric.key), colors);
+
+  return {
+    color: [colors.normal],
+    visualMap,
+    animation: !reduceMotion,
+    animationDuration: 525,
+    animationEasing: "cubicInOut",
+    grid: { left: 3, right: 5, bottom: 5, top: 5 },
+    xAxis: { type: "time", show: false, min: end - twelveHours, max: end },
+    yAxis: { type: "value", show: false, min: min - pad, max: max + pad },
+    series: [{
+      type: "line",
+      data: samples,
+      showSymbol: false,
+      silent: true,
+      lineStyle: { width: 1.6 },
+      areaStyle: { opacity: .085 },
+      markPoint: {
+        symbol: "circle", symbolSize: 5,
+        data: [{ name: "末次采样", coord: last }],
+        itemStyle: { color: lastColor },
+        label: { show: false },
+      },
+      markLine: metric.threshold === undefined ? undefined : {
+        silent: true,
+        symbol: "none",
+        label: { show: false },
+        lineStyle: { color: "#b58242", type: "dashed", opacity: .7 },
+        data: [{ yAxis: metric.threshold }],
+      },
+    }],
+  };
+}
+
+async function loadTrends(list: Device[]) {
+  trendRequests?.abort();
+  const request = new AbortController();
+  trendRequests = request;
+  const { signal } = request;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  await Promise.all(list.map(async (device) => {
+    const metric = device.metrics[0];
+    const end = Date.parse(device.updatedAt);
+    if (!metric || !Number.isFinite(end)) {
+      trends[device.code] = null;
+      return;
+    }
+    try {
+      const points = await getHistory(device.code, {
+        from: new Date(end - twelveHours).toISOString(),
+        to: new Date(end).toISOString(),
+      }, signal);
+      if (!signal.aborted) trends[device.code] = trendOption(points, metric, end, reduceMotion) ?? null;
+    } catch {
+      if (!signal.aborted) trends[device.code] = null;
+    }
+  }));
 }
 
 async function load(force = false) {
   busy.value = true;
   error.value = "";
+  trendRequests?.abort();
+  trendRequests = undefined;
+  for (const code of Object.keys(trends)) delete trends[code];
   try {
     const [devList, alertList] = await Promise.all([
       getDevices(force),
@@ -217,85 +315,172 @@ async function load(force = false) {
     busy.value = false;
   }
 }
+watch([devices, displayMode], ([list, mode]) => {
+  if (mode === "cards" && list.length && !trendRequests) void loadTrends(list);
+});
 onMounted(() => load());
+onUnmounted(() => trendRequests?.abort());
 </script>
 
 <style scoped>
-.page-heading { flex: none; margin-bottom: 16px; }
-.asset-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.asset-heading h1 { margin: 0; font-size: clamp(23px, 2.2vw, 29px); line-height: 1.2; font-weight: 700; letter-spacing: -.035em; }
-.asset-heading p { margin-top: 4px; font-size: 12px; }
-.heading-right { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.view-toggle { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.device-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 20px;
+}
+.device-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.bar-left { display: flex; align-items: baseline; gap: 10px; }
+.bar-left h1 { font-size: clamp(22px, 2vw, 26px); font-weight: 650; letter-spacing: -0.028em; color: var(--ink); }
+.count { font-size: 13px; color: var(--muted); }
+
+.bar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.stage-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.stage-switch button {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.stage-switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 620; }
+.search-input { width: 150px; }
+.view-toggle { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .view-toggle button {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 10px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
 }
 .view-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
-.asset-count { display: inline-flex; flex: none; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: 12px; }
-.asset-count .el-icon { color: var(--accent); }
 
-.device-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 18px 14px; overflow: hidden; }
-.device-workspace > .panel-head { flex: none; margin: 0 -18px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--surface-raised); }
-.table-caption { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0 10px; font-size: 13px; font-weight: 650; }
-.table-caption .muted { font-size: 12px; font-weight: 500; }
+.device-error { display: grid; gap: 10px; justify-items: start; }
+.cards-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 5px 4px 12px; container-type: inline-size; }
+.device-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; }
 
-.asset-card-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 2px; }
-.asset-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
-.asset-card {
-  display: flex; flex-direction: column; gap: 12px; padding: 14px 15px;
-  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
-  transition: border-color .16s, box-shadow .16s, transform .16s;
+.device-card {
+  --card-status: var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 14px 15px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--elevation);
+  animation: equipment-arrive .45s var(--ease-out) var(--card-delay) backwards;
+  transition: border-color .17s, box-shadow .17s, transform .17s var(--ease-out);
 }
-.asset-card:hover { border-color: #9eb9e8; box-shadow: 0 8px 20px #1521320d; transform: translateY(-2px); }
-.asset-card.critical { border-top: 3px solid var(--status-critical); }
-.asset-card.warning { border-top: 3px solid var(--status-warning); }
-.card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-.card-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.card-identity strong { display: block; font-size: 13.5px; color: var(--ink); }
-.card-identity small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
-.card-identity:hover strong { color: var(--accent); }
-.card-tags { display: flex; gap: 4px; flex: none; }
-.card-metrics { display: grid; gap: 9px; padding: 10px 11px; border-radius: 9px; background: var(--surface-raised); }
-.cm-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; }
-.cm-head span { color: var(--muted); }
-.cm-head strong { color: var(--ink); font-size: 13.5px; }
-.cm-head small { font-size: 10.5px; color: var(--muted); font-weight: 500; }
-.cm-bar-track { height: 5px; margin-top: 5px; border-radius: 999px; background: #e0e8f3; overflow: hidden; }
-.cm-bar-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2254b8, #5c8be6); }
-.cm-bar-fill.breached { background: linear-gradient(90deg, #d95f24, #c83636); }
-.card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); font-size: 11.5px; }
-.card-links { display: flex; gap: 12px; }
-
-.device-table { flex: 1; min-height: 0; }
-.device-table :deep(.el-table__cell) { padding-block: 11px; }
-.device-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 9px 14px; width: 100%; }
-.device-filter .el-form-item { margin: 0; }
-.device-filter :deep(.el-form-item__label) { margin-bottom: 5px; color: var(--muted); font-size: 12px; line-height: 18px; }
-.device-filter .el-input { width: 170px; }
-.device-filter .el-select { width: 120px; }
-.filter-actions { display: flex; }
-.asset-identity { display: flex; align-items: center; gap: 10px; min-height: 42px; }
-.asset-symbol { display: grid; place-items: center; flex: 0 0 33px; height: 34px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-raised); color: var(--accent); font-size: 17px; }
-.asset-identity strong { display: block; color: var(--ink); font-size: 13px; font-weight: 650; }
-.asset-identity small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
-.asset-identity:hover strong { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.status-cell, .table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.asset-action { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
-.reading { display: flex; justify-content: space-between; gap: 6px; }
-.reading + .reading { margin-top: 3px; }
-.reading span { color: var(--muted); }
-.breach-reading { color: var(--el-color-danger); }
-.device-pages { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-@media (max-width: 700px) {
-  .asset-heading { align-items: flex-start; }
-  .asset-count { font-size: 11px; padding: 7px 8px; }
-  .asset-count .el-icon { display: none; }
-  .device-workspace { padding-inline: 10px; }
-  .device-workspace > .panel-head { margin-inline: -10px; padding: 10px; }
-  .device-filter { gap: 8px; }
-  .device-filter .el-form-item { flex: 1 1 calc(50% - 8px); min-width: 0; }
-  .device-filter .el-input, .device-filter .el-select { width: 100%; }
-  .filter-actions { margin-left: auto; }
+.device-card[data-status="warning"] { --card-status: var(--status-warning); }
+.device-card[data-status="critical"] { --card-status: var(--status-critical); }
+.device-card:hover, .device-card:focus-visible {
+  z-index: 1;
+  border-color: var(--border-strong);
+  box-shadow: 0 11px 24px #253c5614;
+  transform: translateY(-3px);
 }
+.device-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 7px; min-width: 0; }
+.card-head strong { font-size: 14px; font-weight: 660; color: var(--ink); letter-spacing: -.01em; }
+.status-marker {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.device-card[data-status="warning"] .status-marker,
+.device-card[data-status="critical"] .status-marker {
+  background: color-mix(in srgb, var(--card-status) 9%, white);
+  color: color-mix(in srgb, var(--card-status) 80%, black);
+}
+.status-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--status-normal); }
+.status-dot.past-breach { background: var(--surface); border: 1.5px solid var(--status-warning); }
+.status-dot.warning { background: var(--status-warning); }
+.status-dot.critical { background: var(--status-critical); }
+
+.card-reading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  min-height: 77px;
+  margin: 0 -1px;
+  padding: 0 9px 0 10px;
+  border-radius: 8px;
+  background: linear-gradient(104deg, var(--surface-raised) 5%, var(--inset));
+  overflow: hidden;
+}
+.hero-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; }
+.hero-value { color: var(--ink); font-size: clamp(19px, 1.95vw, 28px); font-weight: 650; line-height: 1.15; letter-spacing: -.04em; white-space: nowrap; }
+.hero-value.breached { color: var(--status-critical); }
+.hero-value small { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0; }
+.equipment-art { position: relative; width: clamp(64px, 39%, 124px); aspect-ratio: 1.3; flex: none; transition: transform .28s var(--ease-out); }
+.equipment-image { position: absolute; inset: 0; background: url("/equipment-sheet.webp") no-repeat; background-size: 300% 260%; mask-image: linear-gradient(90deg, transparent, #000 9%, #000 94%, transparent); }
+.equipment-art--furnace .equipment-image { background-position: 0 8%; }
+.equipment-art--fan .equipment-image { background-position: 50% 8%; }
+.equipment-art--rollers .equipment-image { background-position: 100% 8%; }
+.equipment-art--roughing .equipment-image { background-position: 0 91%; }
+.equipment-art--finishing .equipment-image { background-position: 50% 91%; }
+.equipment-art--pump .equipment-image { background-position: 100% 91%; }
+.device-card:hover .equipment-art, .device-card:focus-visible .equipment-art { transform: translateY(-2px) scale(1.06); }
+.trend-caption { display: flex; justify-content: space-between; padding-inline: 1px; color: var(--muted); font-size: 10px; }
+.threshold-key { display: inline-flex; align-items: center; gap: 4px; }
+.threshold-key::before { content: ""; width: 10px; border-top: 1px dashed #b58242; }
+.trend-plot { height: 36px; }
+.trend-placeholder { display: grid; height: 100%; place-items: center; color: var(--muted); font-size: 11px; }
+.card-foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: 6px; }
+.sub-metric, .card-link { display: flex; justify-content: space-between; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; }
+.sub-metric b { font-weight: 560; color: var(--ink); }
+.card-link { margin-top: 5px; font-size: 10.5px; }
+.card-arrow { font-size: 13px; color: var(--accent); transition: transform .14s var(--ease-out); }
+.device-card:hover .card-arrow, .device-card:focus-visible .card-arrow { transform: translateX(3px); }
+
+@keyframes equipment-arrive {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@container (max-width: 990px) { .device-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 730px) { .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 490px) { .device-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.table-shell { flex: 1; min-height: 0; padding: 0; overflow: hidden; }
+.device-table { height: 100%; }
+.table-name { display: inline-flex; align-items: center; gap: 10px; }
+.table-name strong { font-weight: 600; color: var(--ink); }
+.table-name:hover strong { color: var(--accent); }
+.table-readings { display: flex; gap: 18px; font-size: 13px; color: var(--ink); }
+.table-readings .breached { color: var(--status-critical); font-weight: 600; }
 </style>

@@ -217,7 +217,7 @@ function onKeydown(event: KeyboardEvent) {
   width: min(620px, 100%);
   border: 1px solid #cbd7e8;
   border-radius: 16px;
-  background: #ffffff;
+  background: var(--surface);
   box-shadow: 0 28px 70px rgba(12, 20, 34, 0.28);
   overflow: hidden;
   animation: cmdk-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -229,14 +229,14 @@ function onKeydown(event: KeyboardEvent) {
   padding: 13px 16px;
   border-bottom: 1px solid #e4ebf4;
 }
-.cmdk-search-icon { font-size: 18px; color: #2254b8; }
+.cmdk-search-icon { font-size: 18px; color: var(--accent); }
 .cmdk-input {
   flex: 1;
   min-width: 0;
   border: 0;
   outline: none;
   background: transparent;
-  color: #152132;
+  color: var(--ink);
   font-size: 14px;
 }
 .cmdk-input::placeholder { color: #7b8ba1; }
@@ -244,8 +244,8 @@ function onKeydown(event: KeyboardEvent) {
   padding: 2px 6px;
   border: 1px solid #d6e0ec;
   border-radius: 5px;
-  background: #f5f8fc;
-  color: #5a6a82;
+  background: var(--surface-raised);
+  color: var(--muted);
   font-size: 10px;
   font-family: ui-monospace, monospace;
 }
@@ -274,8 +274,8 @@ function onKeydown(event: KeyboardEvent) {
   transition: background-color 120ms, border-color 120ms;
 }
 .cmdk-item.active {
-  background: #eaf0fc;
-  border-color: #c6d7f7;
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
 }
 .cmdk-item-icon {
   width: 32px;
@@ -284,8 +284,8 @@ function onKeydown(event: KeyboardEvent) {
   place-items: center;
   flex: none;
   border-radius: 8px;
-  background: #f2f5fb;
-  color: #2254b8;
+  background: var(--surface-raised);
+  color: var(--accent);
   font-size: 16px;
 }
 .cmdk-item-icon.warning { background: #fef4e6; color: #c26d14; }
@@ -297,7 +297,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 .cmdk-item-copy strong {
   display: block;
-  color: #152132;
+  color: var(--ink);
   font-size: 13px;
   font-weight: 620;
   white-space: nowrap;
@@ -307,7 +307,7 @@ function onKeydown(event: KeyboardEvent) {
 .cmdk-item-copy small {
   display: block;
   margin-top: 2px;
-  color: #5a6a82;
+  color: var(--muted);
   font-size: 11.5px;
   white-space: nowrap;
   overflow: hidden;
@@ -317,8 +317,8 @@ function onKeydown(event: KeyboardEvent) {
   flex: none;
   padding: 2px 7px;
   border-radius: 5px;
-  background: #f2f6fb;
-  color: #4b617f;
+  background: var(--inset);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 600;
 }
@@ -328,7 +328,7 @@ function onKeydown(event: KeyboardEvent) {
   gap: 14px;
   padding: 8px 16px;
   border-top: 1px solid #e4ebf4;
-  background: #f7f9fc;
+  background: var(--surface-raised);
   color: #6b7b92;
   font-size: 11px;
 }
@@ -336,7 +336,7 @@ function onKeydown(event: KeyboardEvent) {
   padding: 1px 5px;
   border: 1px solid #d4dfec;
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   font-size: 10px;
   font-family: ui-monospace, monospace;
 }

@@ -3,7 +3,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { init, use } from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, ScatterChart } from "echarts/charts";
 import {
@@ -20,6 +20,8 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsType } from "echarts/core";
 import type { EChartsOption } from "echarts";
+import { workbenchTheme } from "../../utils/workbenchTheme";
+import { nightChartOptions } from "./nightChartOptions";
 
 use([
   LineChart,
@@ -38,7 +40,9 @@ use([
   CanvasRenderer,
 ]);
 
-const props = defineProps<{ option: EChartsOption; label?: string }>();
+const props = defineProps<{ option: EChartsOption; label?: string; fixedPalette?: boolean }>();
+const dark = computed(() => !props.fixedPalette && workbenchTheme.value === "dark");
+const options = computed(() => dark.value ? nightChartOptions(props.option) : props.option);
 const element = ref<HTMLDivElement>();
 let chart: EChartsType | undefined;
 let observer: ResizeObserver | undefined;
@@ -47,7 +51,7 @@ let frameId = 0;
 onMounted(() => {
   if (!element.value) return;
   chart = init(element.value);
-  chart.setOption(props.option);
+  chart.setOption(options.value);
   observer = new ResizeObserver(() => {
     if (frameId) cancelAnimationFrame(frameId);
     frameId = requestAnimationFrame(() => {
@@ -57,7 +61,14 @@ onMounted(() => {
   });
   observer.observe(element.value);
 });
-watch(() => props.option, (option) => chart?.setOption(option, { notMerge: true }));
+watch([options, dark], ([option, currentDark], [, previousDark]) => {
+  if (!chart) return;
+  const zoom = currentDark !== previousDark ? chart.getOption().dataZoom as { start?: number; end?: number }[] | undefined : undefined;
+  chart.setOption(option, { notMerge: true });
+  zoom?.forEach(({ start, end }, dataZoomIndex) => {
+    if (start !== undefined && end !== undefined) chart?.dispatchAction({ type: "dataZoom", dataZoomIndex, start, end });
+  });
+});
 onUnmounted(() => {
   if (frameId) cancelAnimationFrame(frameId);
   observer?.disconnect();

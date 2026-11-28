@@ -13,7 +13,7 @@ const props = withDefaults(
     decimals?: number;
     format?: (n: number) => string;
   }>(),
-  { duration: 480, decimals: 0 },
+  { duration: 700, decimals: 0 },
 );
 
 const display = ref(props.value);
@@ -26,6 +26,7 @@ const formatted = computed(() => {
 
 function animateTo(target: number) {
   if (frame) cancelAnimationFrame(frame);
+  frame = 0;
   if (!Number.isFinite(target)) {
     display.value = target;
     return;
@@ -41,11 +42,12 @@ function animateTo(target: number) {
     display.value = target;
     return;
   }
+  const duration = props.duration;
   const startTime = performance.now();
   const factor = 10 ** props.decimals;
   const tick = (now: number) => {
-    const elapsed = Math.min((now - startTime) / props.duration, 1);
-    const eased = 1 - (1 - elapsed) ** 3;
+    const elapsed = Math.min((now - startTime) / duration, 1);
+    const eased = elapsed * elapsed * (3 - 2 * elapsed);
     const raw = startValue + delta * eased;
     display.value = elapsed >= 1 ? target : Math.round(raw * factor) / factor;
     if (elapsed < 1) frame = requestAnimationFrame(tick);

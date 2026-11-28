@@ -1,5 +1,5 @@
 <template>
-  <div class="scada-wrap" :class="{ 'is-dark': screen, 'has-focus': Boolean(activeCode) }">
+  <div class="scada-wrap" :class="{ 'is-dark': screen || workbenchTheme === 'dark', 'has-focus': Boolean(activeCode) }">
     <svg
       class="scada-svg"
       viewBox="0 0 1020 420"
@@ -221,6 +221,7 @@
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import type { Alert, Device } from "../../api/thesis";
+import { workbenchTheme } from "../../utils/workbenchTheme";
 import { formatValue, statusText } from "./format";
 
 const props = defineProps<{ devices: Device[]; alerts?: Alert[]; interactive?: boolean; screen?: boolean; selectedCode?: string }>();

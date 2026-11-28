@@ -2,18 +2,17 @@
   <section class="data-workspace" aria-labelledby="data-title">
     <header class="data-header">
       <div>
-        <h1 id="data-title">数据中心</h1>
-        <p>设备采样、跨设备关联双轴对照与趋势分析</p>
+        <h1 id="data-title">数据</h1>
       </div>
       <div v-if="device" class="data-actions">
         <RouterLink class="twin-link" :to="`/device/${encodeURIComponent(device.code)}`">
-          <el-icon><Monitor /></el-icon>孪生档案
+          <el-icon><Monitor /></el-icon>详情
         </RouterLink>
         <el-button :icon="Download" :disabled="!csvSourcePoints.length" @click="exportCsv">
-          {{ onlyBreached && activeView === 'records' ? '导出越限 CSV' : '导出 CSV' }}
+          导出
         </el-button>
         <RouterLink v-if="analysisTarget" :to="analysisTarget" class="analysis-link">
-          <el-icon><MagicStick /></el-icon>用 AI 分析<el-icon class="analysis-arrow"><ArrowRight /></el-icon>
+          <el-icon><MagicStick /></el-icon>AI 分析
         </RouterLink>
       </div>
     </header>
@@ -66,12 +65,18 @@
           <el-tag size="small" :type="statusType[device.status]">{{ statusText[device.status] }}</el-tag>
           <code class="mono">{{ device.code }}</code>
         </div>
-        <span class="scope-window mono">
-          <time :datetime="range.from">{{ formatDate(range.from) }}</time>
-          <span aria-hidden="true">—</span>
-          <time :datetime="range.to">{{ formatDate(range.to) }}</time>
-          <span class="scope-zone">UTC+8</span>
-        </span>
+        <div class="scope-period">
+          <span class="scope-window mono">
+            <time :datetime="range.from">{{ formatDate(range.from) }}</time>
+            <span aria-hidden="true">—</span>
+            <time :datetime="range.to">{{ formatDate(range.to) }}</time>
+            <span class="scope-zone">UTC+8</span>
+          </span>
+          <div v-if="windowTrack" class="window-track" title="所选时段在全部记录中的位置" aria-hidden="true">
+            <span class="selected-window" :style="{ left: windowTrack.from + '%', right: (100 - windowTrack.to) + '%' }"></span>
+            <span v-if="windowTrack.event !== undefined" class="window-trigger" :style="{ left: windowTrack.event + '%' }"></span>
+          </div>
+        </div>
         <span v-if="activeCompare && correlationStat.correlation !== null" class="corr-badge mono">
           对齐 {{ formatValue(correlationStat.alignedSamples) }} 点 · r =
           <strong>{{ correlationStat.correlation > 0 ? `+${correlationStat.correlation}` : correlationStat.correlation }}</strong>
@@ -97,7 +102,7 @@
         <el-tab-pane label="历史趋势" name="trend">
           <dl v-if="sampleStats.length" class="sample-summary" aria-label="窗口指标摘要">
             <div v-for="item in sampleStats" :key="item.label" class="sample-stat">
-              <dt>{{ item.label }}</dt>
+              <dt><el-icon aria-hidden="true"><component :is="item.icon" /></el-icon>{{ item.label }}</dt>
               <dd class="mono">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></dd>
               <dd v-if="item.compare !== undefined" class="compare-value mono">对照 {{ formatValue(item.compare) }} {{ item.compareUnit }}</dd>
             </div>
@@ -141,7 +146,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { ArrowRight, Download, MagicStick, Monitor, Refresh, Warning } from "@element-plus/icons-vue";
+import { Aim, ArrowRight, Bottom, DataLine, Download, MagicStick, Monitor, Refresh, Top, Warning } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
 import type { EChartsOption, LineSeriesOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
@@ -281,6 +286,22 @@ const range = computed(() => {
   return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
 });
 
+const windowTrack = computed(() => {
+  const full = overview.value;
+  const selected = range.value;
+  if (!full || !selected) return;
+  const start = Date.parse(full.start);
+  const span = Date.parse(full.end) - start;
+  if (!Number.isFinite(span) || span <= 0) return;
+  const percent = (time: string) => Math.max(0, Math.min(100, (Date.parse(time) - start) / span * 100));
+  const event = focusedAlert.value?.occurredAt;
+  return {
+    from: percent(selected.from),
+    to: percent(selected.to),
+    event: event && Number.isFinite(Date.parse(event)) ? percent(event) : undefined,
+  };
+});
+
 const correlationStat = computed(() => {
   const cmp = activeCompare.value;
   const primary = metric.value;
@@ -366,10 +387,10 @@ const sampleStats = computed(() => {
   const compared = comparisonSummary.value;
   const unit = metric.value?.unit ?? "";
   return [
-    { label: "窗口末值", value: current.latest, unit, compare: compared?.latest, compareUnit: compared?.unit ?? "" },
-    { label: "最低", value: current.min, unit, compare: compared?.min, compareUnit: compared?.unit ?? "" },
-    { label: "最高", value: current.max, unit, compare: compared?.max, compareUnit: compared?.unit ?? "" },
-    { label: "样本量", value: current.count, unit: "点", compare: compared?.count, compareUnit: "点" },
+    { label: "窗口末值", icon: Aim, value: current.latest, unit, compare: compared?.latest, compareUnit: compared?.unit ?? "" },
+    { label: "最低", icon: Bottom, value: current.min, unit, compare: compared?.min, compareUnit: compared?.unit ?? "" },
+    { label: "最高", icon: Top, value: current.max, unit, compare: compared?.max, compareUnit: compared?.unit ?? "" },
+    { label: "样本量", icon: DataLine, value: current.count, unit: "点", compare: compared?.count, compareUnit: "点" },
   ];
 });
 
@@ -404,7 +425,7 @@ const option = computed<EChartsOption | undefined>(() => {
     areaStyle: hasComparison ? undefined : {
       color: {
         type: "linear", x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: "#2254b828" }, { offset: 1, color: "#2254b803" }],
+        colorStops: [{ offset: 0, color: "rgba(59, 98, 132, 0.16)" }, { offset: 1, color: "rgba(59, 98, 132, 0.01)" }],
       },
     },
     markLine: {
@@ -460,11 +481,11 @@ const option = computed<EChartsOption | undefined>(() => {
   }
 
   return {
-    color: ["#2254b8", "#d95f24"],
+    color: ["#3b6284", "#c57438"],
     animationDuration: 420,
     animationEasing: "cubicOut",
     visualMap: !hasComparison && threshold !== undefined
-      ? thresholdVisualMap(threshold, { min: low, max: high }, upperBound, { normal: "#2254b8", breached: "#c83636" })
+      ? thresholdVisualMap(threshold, { min: low, max: high }, upperBound, { normal: "#3b6284", breached: "#c44949" })
       : undefined,
     grid: { top: 46, left: 12, right: dualUnit ? 54 : 24, bottom: 47, containLabel: true },
     legend: { top: 10, right: 18, textStyle: { color: "#5a6a82" } },
@@ -502,8 +523,8 @@ const option = computed<EChartsOption | undefined>(() => {
     yAxis: yAxes,
     dataZoom: [
       { type: "inside" },
-      { type: "slider", height: 17, bottom: 10, showDetail: false, borderColor: "#d5e1ee",
-        backgroundColor: "#f3f7fc", fillerColor: "#2254b826", handleStyle: { color: "#2254b8" } },
+      { type: "slider", height: 17, bottom: 10, showDetail: false, borderColor: "#dfe5ec",
+        backgroundColor: "#f7f9fb", fillerColor: "rgba(59, 98, 132, 0.14)", handleStyle: { color: "#3b6284" } },
     ],
     series,
   };
@@ -627,6 +648,32 @@ onMounted(loadCatalog);
 .scope-line code { font-weight: 700; }
 .scope-window, .event-details { display: flex; flex-wrap: wrap; gap: 3px 8px; }
 .scope-window time, .event-details span { white-space: nowrap; }
+.scope-period { display: grid; gap: 5px; min-width: 0; }
+.window-track {
+  position: relative;
+  height: 4px;
+  margin-inline: 1px;
+  border-radius: 5px;
+  background: var(--inset);
+}
+.selected-window {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: left .23s var(--ease-out), right .23s var(--ease-out);
+}
+.window-trigger {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+  background: var(--status-warning);
+  transform: translate(-50%, -50%);
+}
 .scope-zone { color: var(--muted); }
 .corr-badge {
   margin-inline-start: auto;
@@ -643,9 +690,9 @@ onMounted(loadCatalog);
   align-items: center;
   gap: 5px 14px;
   padding: 8px 14px;
-  border-bottom: 1px solid #efdeca;
-  background: #fff5e6;
-  color: #76501e;
+  border-bottom: 1px solid var(--border);
+  background: var(--heat-soft);
+  color: var(--heat);
   font-size: 12px;
 }
 .event-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
@@ -669,11 +716,12 @@ onMounted(loadCatalog);
 }
 .sample-stat { min-width: 0; padding: 10px 14px; }
 .sample-stat + .sample-stat { border-inline-start: 1px solid var(--border); }
-.sample-stat dt { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.sample-stat dt { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.sample-stat dt .el-icon { color: var(--accent); font-size: 13px; }
 .sample-stat dd { margin: 2px 0 0; color: var(--ink); font-size: clamp(16px, 1.65vw, 23px); font-weight: 700; line-height: 1.2; }
 .sample-stat:first-child dd { color: var(--accent); }
 .sample-stat dd small { color: var(--muted); font-size: 11px; font-weight: 500; }
-.sample-stat .compare-value { color: #d95f24; font-size: 11px; font-weight: 600; line-height: 1.3; margin-top: 3px; }
+.sample-stat .compare-value { color: var(--heat); font-size: 11px; font-weight: 600; line-height: 1.3; margin-top: 3px; }
 .plot { flex: 1 1 auto; min-height: 0; min-width: 0; }
 .records-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: 8px; }
 .records-table { flex: 1 1 auto; min-height: 0; overflow: hidden; }
@@ -698,6 +746,8 @@ onMounted(loadCatalog);
   .data-actions { gap: 6px; }
   .sample-stat { padding-inline: 5px; }
   .sample-stat dd { font-size: 14px; }
+  .sample-stat dt .el-icon { display: none; }
+  .scope-period { width: 100%; }
   .scope-window { font-size: 10.5px; }
   .record-pages :deep(.el-pagination__sizes) { margin-inline: 0; }
 }
