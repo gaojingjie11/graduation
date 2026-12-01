@@ -1,10 +1,16 @@
 <template>
   <el-container class="layout" :class="{ 'is-collapsed': collapsed }">
-    <button v-if="narrow && !collapsed" class="sidebar-backdrop" type="button" aria-label="关闭导航菜单" @click="collapsed = true" />
+    <button
+      v-if="narrow && !collapsed"
+      class="sidebar-backdrop"
+      type="button"
+      aria-label="关闭导航菜单"
+      @click="collapsed = true"
+    />
     <el-aside class="sidebar-pane">
-      <SideBar :devices="devices" :collapsed="collapsed && !narrow" />
+      <SideBar :devices="devices" :alerts="alerts" :collapsed="collapsed && !narrow" />
     </el-aside>
-    <el-container direction="vertical" class="main-pane">
+    <el-container direction="vertical" class="main-column">
       <NavBar
         :collapsed="collapsed"
         :devices="devices"
@@ -26,7 +32,7 @@ import { useRoute } from "vue-router";
 import SideBar from "./side/index.vue";
 import NavBar from "./nav/index.vue";
 import CommandPalette from "../../compoents/CommandPalette.vue";
-import { errorMessage, getAlerts, getDevices } from "../../api/thesis";
+import { activeSession, errorMessage, getAlerts, getDevices, hasPermission, permission } from "../../api/thesis";
 import type { Alert, Device } from "../../api/thesis";
 
 const route = useRoute();
@@ -54,24 +60,31 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
+let loadVersion = 0;
 async function loadDevices(force = false) {
+  const version = ++loadVersion;
   devicesLoading.value = true;
   devicesError.value = "";
   try {
     const [deviceList, alertList] = await Promise.all([
-      getDevices(force),
-      getAlerts(force).catch(() => [] as Alert[]),
+      hasPermission(permission.assets) ? getDevices(force) : [],
+      hasPermission(permission.alarms) ? getAlerts(force).catch(() => [] as Alert[]) : [],
     ]);
+    if (version !== loadVersion) return;
     devices.value = deviceList;
     alerts.value = alertList;
   } catch (cause) {
+    if (version !== loadVersion) return;
+    devices.value = [];
+    alerts.value = [];
     devicesError.value = errorMessage(cause);
   } finally {
-    devicesLoading.value = false;
+    if (version === loadVersion) devicesLoading.value = false;
   }
 }
 
 watch(() => route.fullPath, () => { if (narrow.value) collapsed.value = true; });
+watch(() => activeSession.value?.accessRevision, () => { void loadDevices(true); });
 onMounted(() => {
   viewport.addEventListener("change", syncViewport);
   window.addEventListener("keydown", handleGlobalKeydown);
@@ -84,18 +97,93 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.layout { --sidebar-width: 220px; height: 100dvh; min-height: 0; overflow: hidden; background: var(--page); }
-.layout.is-collapsed { --sidebar-width: 72px; }
-.sidebar-pane { width: var(--sidebar-width); position: sticky; top: 0; flex: none; height: 100dvh; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--border); background: var(--rail); color: var(--ink); transition: width .22s cubic-bezier(.2,.8,.2,1); scrollbar-width: thin; scrollbar-color: #c7cfde transparent; }
-.main-pane { min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
-.sidebar-backdrop { position: fixed; z-index: 30; inset: 56px 0 0; padding: 0; border: 0; background: #15213238; cursor: default; animation: backdrop-reveal .18s ease-out; }
-@keyframes backdrop-reveal { from { opacity: 0; } to { opacity: 1; } }
-@media (max-width: 760px) {
-  .sidebar-pane { position: fixed; z-index: 35; top: 56px; bottom: 0; height: auto; box-shadow: 8px 0 28px #15213218; }
-  .layout.is-collapsed .sidebar-pane { display: none; }
+.layout {
+  --shell-pad: 10px;
+  --shell-gap: 10px;
+  --sidebar-width: 200px;
+  height: 100dvh;
+  min-height: 0;
+  padding: var(--shell-pad);
+  gap: var(--shell-gap);
+  overflow: hidden;
+  background: var(--shell-bg);
 }
+.layout.is-collapsed {
+  --sidebar-width: 68px;
+}
+
+.sidebar-pane {
+  width: var(--sidebar-width);
+  flex: none;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--shell-border);
+  border-radius: var(--island-radius);
+  background: var(--rail);
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  box-shadow: var(--specular-top), var(--island-shadow);
+  color: var(--ink);
+  transition: width 280ms var(--ease-spring);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.main-column {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  height: 100%;
+  gap: var(--shell-gap);
+  overflow: hidden;
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(14, 22, 34, 0.32);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  cursor: default;
+  animation: backdrop-reveal 180ms ease-out;
+}
+@keyframes backdrop-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 760px) {
+  .layout {
+    --shell-pad: 0px;
+    --shell-gap: 0px;
+  }
+  .sidebar-pane {
+    position: fixed;
+    z-index: 35;
+    top: 8px;
+    left: 8px;
+    bottom: 8px;
+    width: 216px;
+    height: auto;
+    box-shadow: var(--specular-top), var(--floating-shadow);
+    animation: sheet-slide 220ms var(--ease-spring);
+  }
+  .layout.is-collapsed .sidebar-pane {
+    display: none;
+  }
+}
+@keyframes sheet-slide {
+  from { opacity: 0; transform: translate3d(-14px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-pane { transition: none; }
+  .sidebar-pane { transition: none; animation: none; }
   .sidebar-backdrop { animation: none; }
 }
 </style>

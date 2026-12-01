@@ -11,7 +11,9 @@ export function reasoningPayload(payload: unknown, model: ModelConfig, level: Re
   if (!payload || typeof payload !== 'object') return payload;
   const result = { ...payload } as Record<string, unknown>;
   const profile = reasoningProfiles[level];
-  delete result.reasoning_effort; delete result.thinking_budget;
+  delete result.reasoning_effort;
+  delete result.thinking_budget;
+  delete result.enable_thinking;
   result.max_tokens = worker ? Math.min(profile.maxTokens, 3072) : profile.maxTokens;
   if (supportsThinking(model)) {
     result.enable_thinking = !forcedTool;

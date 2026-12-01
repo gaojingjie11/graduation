@@ -12,10 +12,10 @@
           <stop stop-color="#EDF2F8" /><stop offset=".3" stop-color="#6F82A6" /><stop offset=".6" stop-color="#E6EEF8" /><stop offset="1" stop-color="#96A5C2" />
         </linearGradient>
         <linearGradient id="flow-core" x1="-70" y1="-50" x2="70" y2="60" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#4B7AE0" /><stop offset="1" stop-color="#1E469C" />
+          <stop stop-color="#4F799E" /><stop offset="1" stop-color="#2D506E" />
         </linearGradient>
         <linearGradient id="flow-copper" x1="-30" y1="-50" x2="30" y2="50" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#FCE0C9" /><stop offset=".5" stop-color="#DF7C46" /><stop offset="1" stop-color="#BA4F1F" />
+          <stop stop-color="#FCE0C9" /><stop offset=".5" stop-color="#D47840" /><stop offset="1" stop-color="#A85526" />
         </linearGradient>
         <filter id="flow-shadow" x="-60%" y="-80%" width="240%" height="280%">
           <feGaussianBlur stdDeviation="12" />
@@ -33,9 +33,9 @@
         </g>
       </g>
 
-      <path id="flow-signal-path" class="flow-track" d="m146 260 135 78 164-95 125 72 158-91" stroke="#B7C4DB" stroke-width="15" stroke-linejoin="round" />
-      <path class="flow-trace" d="m146 255 135 78 164-95 125 72 158-91" stroke="#366AE0" stroke-width="3" stroke-linejoin="round" />
-      <path class="flow-stream" d="m146 255 135 78 164-95 125 72 158-91" stroke="#EA7A3E" stroke-width="2.5" stroke-dasharray="10 26" stroke-linecap="round" stroke-linejoin="round" filter="url(#pulse-glow)" />
+      <path id="flow-signal-path" class="flow-track" d="m146 260 135 78 164-95 125 72 158-91" stroke="#BAC7D8" stroke-width="15" stroke-linejoin="round" />
+      <path class="flow-trace" d="m146 255 135 78 164-95 125 72 158-91" stroke="#3B6284" stroke-width="3" stroke-linejoin="round" />
+      <path class="flow-stream" d="m146 255 135 78 164-95 125 72 158-91" stroke="#CF7638" stroke-width="2.5" stroke-dasharray="10 26" stroke-linecap="round" stroke-linejoin="round" filter="url(#pulse-glow)" />
       <path d="m146 271 135 78 164-95 125 72 158-91" stroke="#F9FBFF" stroke-width="2" />
       <g fill="#F9FBFF" stroke="#7A94C8" stroke-width="2">
         <ellipse cx="281" cy="332" rx="7" ry="4" />
@@ -74,8 +74,8 @@
         </g>
         <g transform="matrix(.866 .5 -.866 .5 -15 -41)">
           <path d="M8 62h78M8 47h78M8 32h78" stroke="#B7C4DC" stroke-width="1.2" />
-          <path class="chart-pulse" d="m8 54 17-5 11 9 13-39 12 13 11-10 14 6" stroke="#2254B8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="49" cy="19" r="4.2" fill="#D95F24" stroke="#FFF" stroke-width="2" />
+          <path class="chart-pulse" d="m8 54 17-5 11 9 13-39 12 13 11-10 14 6" stroke="#3B6284" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="49" cy="19" r="4.2" fill="#C47235" stroke="#FFF" stroke-width="2" />
         </g>
         <path d="m-60 65 26 15m8 4 12 7" stroke="#F9FCFF" stroke-width="2" />
       </g>
@@ -88,9 +88,9 @@
         <g stroke="#9EAFD3" stroke-width="1.5">
           <path d="m-89 13 26-15m-4 28 27-16m-5 29 27-15m38 28 27-16m-5-67 27 15m-50-1 27 15m-72-1 27 15" />
         </g>
-        <path d="m-62-23 62-36 62 36v31L0 44-62 8v-31Z" fill="#2254B8" />
-        <path d="M0 13 62-23V8L0 44V13Z" fill="#183D8C" />
-        <path d="m-62-23 62-36 62 36L0 13-62-23Z" fill="url(#flow-core)" stroke="#9AB8FA" stroke-width="1.5" />
+        <path d="m-62-23 62-36 62 36v31L0 44-62 8v-31Z" fill="#3B6284" />
+        <path d="M0 13 62-23V8L0 44V13Z" fill="#294864" />
+        <path d="m-62-23 62-36 62 36L0 13-62-23Z" fill="url(#flow-core)" stroke="#9CC2E3" stroke-width="1.5" />
         <g transform="translate(0 -23)" class="ai-core-ring" stroke="#DCE6FF" stroke-width="2" stroke-linecap="round">
           <path d="M0-16v32M-28 0h56m-47-11 38 22m-38 0 38-22" />
           <path d="m0-16 28 16L0 16-28 0 28-16Z" />

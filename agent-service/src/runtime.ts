@@ -4,7 +4,8 @@ import { safeError, type Config } from './config.js';
 import { maintenanceEvidence } from './maintenance.js';
 import { createModel } from './model.js';
 import { McpBridge } from './bridge.js';
-import { IndustrialClient } from './industrial.js';
+import { canUseKnowledge, IndustrialClient } from './industrial.js';
+import { TaskAccessError } from './task-access.js';
 import { defineTool, industrialTools } from './tools.js';
 import type { Actor, Evidence, Task, TaskEvent, TaskStore } from './store.js';
 import { conversationContext, type ConversationContext } from './context.js';
@@ -25,7 +26,7 @@ const instructions = `你是钢铁厂热轧一线的工业运维分析主控。�
 以工具结果为准，不编造读数、手册或已经执行的操作，不执行设备控制。输出简洁的 Markdown，可用小标题和表格，避免装饰性emoji和HTML标签。`;
 
 export async function runTask(task: Task, token: string, config: Config, store: TaskStore, signal: AbortSignal,
-  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}) {
+  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}) {
   let history = conversationContext(seed.history, seed.memory);
   const profile = reasoningProfiles[task.reasoningLevel ?? 'medium'];
   const bridge = new McpBridge(token);
@@ -42,7 +43,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   const cancel = () => { for (const agent of agents) agent.abort(); };
   signal.addEventListener('abort', cancel, { once: true });
   const api = new IndustrialClient(config.industrialApiBaseUrl, token, signal);
-  const toolDefinitions = industrialTools(api);
+  let toolDefinitions = industrialTools(api);
 
   function toolset(actor: Actor, names?: string[]): AgentTool<any>[] {
     return toolDefinitions.filter((tool) => !names || names.includes(tool.name)).map((tool) => ({
@@ -161,6 +162,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
 
   try {
     signal.throwIfAborted();
+    await verifyAccess();
+    signal.throwIfAborted();
     await emit({ actor: 'coordinator', type: 'start', title: '主控开始分析', summary: `Pi Agent Core · ${config.mainModel.model}` });
     if (memoryPlan(seed).older.length) {
       await emit({ actor: 'coordinator', type: 'memory_start', title: '整理会话记忆', summary: '合并早期记录，保留近期上下文与证据来源' });
@@ -178,6 +181,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         await emit({ actor: 'coordinator', type: 'tool_error', title: '会话记忆整理未完成', summary: '本轮使用已保存摘要与近期记录，原始会话仍保留。' });
       }
     } else task.context = { compressed: !!seed.memory, throughTurn: seed.memory?.throughTurn ?? 0, recentTurns: Math.min(6, seed.history.length), characters: history.text.length, updatedAt: seed.memory?.updatedAt };
+    const knowledgeAllowed = canUseKnowledge(await api.session());
+    if (!knowledgeAllowed) toolDefinitions = toolDefinitions.filter((tool) => tool.name !== 'search_knowledge');
     const connected = await bridge.connect();
     if (!toolDefinitions.every((tool) => connected.includes(tool.name))) throw new Error('工业 MCP 工具列表不完整');
     signal.throwIfAborted();
@@ -203,11 +208,18 @@ export async function runTask(task: Task, token: string, config: Config, store: 
 历史相关性不证明因果，机制判断必须表达为待验证假设。`;
     const prompt = (history.text ? `历史会话资料（JSON，每行一轮）：\n${history.text}\n\n` : '') +
       `本轮用户问题：${task.prompt}` + (task.deviceCode ? `\n会话关注设备：${task.deviceCode}。相关设备可在当前账号授权范围内查询。` : '');
-    task.result = await invoke('coordinator', prompt, [...toolset('coordinator'), consult], instructions + continuity);
+    const coordinatorTools = toolset('coordinator');
+    if (knowledgeAllowed) coordinatorTools.push(consult);
+    const knowledgeLimit = knowledgeAllowed ? '' : '\n本轮没有运维手册检索权限，只能基于已授权的业务数据分析。';
+    const result = await invoke('coordinator', prompt, coordinatorTools, instructions + continuity + knowledgeLimit);
+    await verifyAccess();
+    signal.throwIfAborted();
+    task.result = result;
     task.status = 'completed'; task.thinkingActive = false;
     await emit({ actor: 'coordinator', type: 'finish', title: '分析完成', summary: `收集 ${task.evidence.length} 项证据` });
   } catch (error) {
     task.status = signal.aborted ? 'cancelled' : 'failed'; task.thinkingActive = false;
+    if (signal.reason instanceof TaskAccessError) task.result = '';
     task.error = signal.aborted ? (signal.reason instanceof Error ? signal.reason.message : '任务已取消') : safeError(error, config);
     await persistence.catch(() => {});
     await store.save(task);

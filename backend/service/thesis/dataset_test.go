@@ -7,8 +7,13 @@ import (
 
 func TestExpandedReplay(t *testing.T) {
 	dataset := NewDataset()
-	if len(dataset.Devices) != 8 || len(dataset.Alerts) != 7 {
-		t.Fatalf("got %d devices and %d alerts, want 8 and 7", len(dataset.Devices), len(dataset.Alerts))
+	if len(dataset.Devices) != 10 || len(dataset.Alerts) != 7 {
+		t.Fatalf("got %d devices and %d alerts, want 10 and 7", len(dataset.Devices), len(dataset.Alerts))
+	}
+	for _, code := range []string{"HPP-01", "HYD-01"} {
+		if len(dataset.History[code]) == 0 {
+			t.Errorf("%s: missing auxiliary equipment history", code)
+		}
 	}
 	for _, device := range dataset.Devices {
 		points := dataset.History[device.Code]

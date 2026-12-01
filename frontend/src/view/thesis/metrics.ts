@@ -1,13 +1,14 @@
 import type { DeviceStatus, Metric, Point } from "../../api/thesis";
 
-/** Metrics whose thresholds enforce an upper ceiling rather than a lower floor. */
-export function isUpperBoundMetric(key: string): boolean {
-  return key === "temperature" || key === "current";
+export function thresholdLabel(direction: Metric["direction"]): string {
+  if (direction === "above") return "上限";
+  if (direction === "below") return "下限";
+  return "阈值";
 }
 
-export function isMetricBreached(metric: Pick<Metric, "key" | "threshold">, value: number | undefined): boolean {
+export function isMetricBreached(metric: Pick<Metric, "threshold" | "direction">, value: number | undefined): boolean {
   if (metric.threshold === undefined || value === undefined || !Number.isFinite(value)) return false;
-  return isUpperBoundMetric(metric.key) ? value > metric.threshold : value < metric.threshold;
+  return metric.direction === "above" ? value > metric.threshold : metric.direction === "below" && value < metric.threshold;
 }
 
 /**
@@ -15,9 +16,9 @@ export function isMetricBreached(metric: Pick<Metric, "key" | "threshold">, valu
  * > 0 means within safe margin (0..1 scale), < 0 means breached.
  */
 export function thresholdSafetyScore(metric: Metric, value: number | undefined): number | undefined {
-  if (metric.threshold === undefined || value === undefined || !Number.isFinite(value)) return undefined;
+  if (metric.threshold === undefined || !metric.direction || value === undefined || !Number.isFinite(value)) return undefined;
   const span = Math.max(Math.abs(metric.threshold) * 0.25, 1);
-  if (isUpperBoundMetric(metric.key)) {
+  if (metric.direction === "above") {
     return Number(((metric.threshold - value) / span).toFixed(3));
   }
   return Number(((value - metric.threshold) / span).toFixed(3));

@@ -1,140 +1,523 @@
 <template>
-  <main class="login">
-    <header class="login-masthead">
-      <div class="login-brand">
-        <ProductMark />
-        <strong>热轧智维</strong>
+  <main
+    class="login-stage"
+    @pointermove="onStageMove"
+    @pointerleave="onStageLeave"
+  >
+    <!-- Layer 0: Apple-Style Sculpted Silk Light Waves & Optical Aperture Arcs -->
+    <div ref="waveLayer" class="silk-backdrop" aria-hidden="true">
+      <svg class="silk-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none">
+        <defs>
+          <linearGradient id="login-silk-warm" x1="0%" y1="95%" x2="100%" y2="8%">
+            <stop class="silk-warm-a" offset="0%" />
+            <stop class="silk-warm-b" offset="48%" />
+            <stop class="silk-warm-c" offset="100%" />
+          </linearGradient>
+          <linearGradient id="login-silk-cool" x1="12%" y1="0%" x2="88%" y2="100%">
+            <stop class="silk-cool-a" offset="0%" />
+            <stop class="silk-cool-b" offset="54%" />
+            <stop class="silk-cool-c" offset="100%" />
+          </linearGradient>
+          <linearGradient id="login-crest-line" x1="4%" y1="82%" x2="96%" y2="18%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+            <stop class="crest-mid" offset="40%" />
+            <stop class="crest-warm" offset="70%" />
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+          </linearGradient>
+          <filter id="login-cloud-blur" x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="46" />
+          </filter>
+        </defs>
+
+        <!-- Soft Studio Ambient Light Pools -->
+        <ellipse class="ambient-cloud-warm" cx="350" cy="680" rx="430" ry="250" filter="url(#login-cloud-blur)" />
+        <ellipse class="ambient-cloud-cool" cx="1090" cy="240" rx="460" ry="270" filter="url(#login-cloud-blur)" />
+
+        <!-- Sculpted Silk Fold 1 -->
+        <path
+          d="M-120,740 C230,785 410,275 810,330 C1130,374 1270,115 1560,155 L1560,980 L-120,980 Z"
+          fill="url(#login-silk-warm)"
+        />
+        <path
+          d="M-120,740 C230,785 410,275 810,330 C1130,374 1270,115 1560,155"
+          stroke="url(#login-crest-line)"
+          stroke-width="1.8"
+        />
+
+        <!-- Sculpted Silk Fold 2 -->
+        <path
+          d="M-90,205 C280,105 510,530 925,472 C1195,434 1340,615 1560,575 L1560,-80 L-90,-80 Z"
+          fill="url(#login-silk-cool)"
+        />
+        <path
+          d="M-90,205 C280,105 510,530 925,472 C1195,434 1340,615 1560,575"
+          stroke="url(#login-crest-line)"
+          stroke-width="1.35"
+          opacity="0.78"
+        />
+
+        <!-- Clean Solid Optical Aperture Rings -->
+        <circle class="aperture-ring-inner" cx="720" cy="450" r="295" stroke-width="1" />
+        <circle class="aperture-ring-outer" cx="720" cy="450" r="435" stroke-width="0.9" />
+      </svg>
+    </div>
+
+    <!-- Layer 1: Calm Depth-of-Field Peripheral Telemetry Micro-Crystals (Background A) -->
+    <div class="peripheral-crystals" aria-hidden="true">
+      <div ref="pillFurnace" class="crystal-pill crystal-furnace">
+        <span class="ember-dot" />
+        <div class="crystal-copy">
+          <strong>步进加热炉 #1</strong>
+          <span class="mono">1,215 °C · 板坯在炉均热</span>
+        </div>
       </div>
-      <div class="masthead-actions"><span>热轧一线</span><ThemeSwitch /></div>
+
+      <div ref="pillMill" class="crystal-pill crystal-mill">
+        <svg class="crystal-wave" width="42" height="20" viewBox="0 0 42 20" fill="none">
+          <path
+            d="M1 13.5h8l4.2-8.5 5.3 11.5 5.4-9.5 4.1 6.5h13"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <div class="crystal-copy">
+          <strong>精轧机组 F1–F7</strong>
+          <span class="mono">轧制力时序平稳</span>
+        </div>
+      </div>
+
+      <div ref="pillSecurity" class="crystal-pill crystal-security">
+        <span class="shield-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="9" rx="2.5" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+        </span>
+        <div class="crystal-copy">
+          <strong>格密码受控域</strong>
+          <span class="mono">CP-ABE 策略在线</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Studio Masthead -->
+    <header class="stage-masthead">
+      <div class="masthead-brand">
+        <ProductMark class="masthead-mark" />
+        <strong>热轧智维</strong>
+        <span class="masthead-sep" aria-hidden="true" />
+        <span class="masthead-tag mono">HSM-01 · 热轧一线</span>
+      </div>
+      <ThemeSwitch />
     </header>
 
-    <div class="login-main">
-      <section class="login-story" aria-label="产线概览" @pointermove="moveFlow" @pointerleave="parallax.x = 0; parallax.y = 0">
-        <div class="story-copy">
-          <h1>热轧产线<br />智能运维空间</h1>
-          <p>三维产线、历史回放与可追溯分析。</p>
-        </div>
-        <div class="flow-preview">
-          <div class="flow-frame">
-            <IndustrialFlow
-              :active="activeStage"
-              :parallax-x="parallax.x"
-              :parallax-y="parallax.y"
-              @select="activeStage = $event"
-            />
-          </div>
-          <div class="capability-switch" role="group" aria-label="切换产线视图">
-            <button
-              v-for="stage in stages"
-              :key="stage.key"
-              type="button"
-              :aria-pressed="activeStage === stage.key"
-              aria-controls="capability-detail"
-              @click="activeStage = stage.key"
-            >
-              <el-icon><component :is="stage.icon" /></el-icon>
-              {{ stage.name }}
-            </button>
-          </div>
-          <div id="capability-detail" class="capability-detail" aria-live="polite">
-            <div :key="activeStage">
-              <strong>{{ activeCapability.title }}</strong>
-              <p>{{ activeCapability.description }}</p>
-            </div>
-          </div>
-        </div>
-      </section>
+    <!-- Layer 2: Apple-Style Liquid Glass / Titanium Access Pass -->
+    <section
+      class="pass-perspective"
+      aria-labelledby="login-heading"
+    >
+      <div
+        ref="cardWrap"
+        class="apple-pass-wrap"
+        :class="{ 'is-shaking': shaking, 'is-launching': loginLoading }"
+        @pointerenter="onCardEnter"
+        @pointermove="onCardMove"
+        @pointerleave="onCardLeave"
+      >
+        <div ref="cardBody" class="apple-pass">
+          <!-- Cursor-Tracking Surface Specular Glare & Titanium Foil Band -->
+          <div ref="glareLayer" class="pass-glare" aria-hidden="true" />
+          <div ref="foilLayer" class="pass-foil" aria-hidden="true" />
+          <!-- Cursor-Tracking 1.5px Specular Rim Highlight -->
+          <div ref="rimLayer" class="pass-rim" aria-hidden="true" />
 
-      <section class="login-panel" aria-labelledby="login-heading">
-        <h2 id="login-heading">登录</h2>
-        <el-form :model="loginFrom" label-position="top" @submit.prevent="loginHome">
-          <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" class="login-message" role="alert" />
-          <el-alert v-else-if="route.query.expired" title="会话已过期，请重新登录。" type="warning" show-icon :closable="false" class="login-message" />
-          <el-form-item label="账号" for="login-account">
-            <el-input
-              id="login-account"
-              ref="accountField"
-              v-model="loginFrom.account"
-              aria-label="账号"
-              autocomplete="username"
-              placeholder="输入账号"
-              size="large"
-              clearable
+          <!-- Machined Lanyard Aperture Slot -->
+          <div class="lanyard-aperture" aria-hidden="true" />
+
+          <!-- Apple-Style Glossy App Squircle & Clean Display Header -->
+          <div class="pass-header">
+            <div class="app-squircle" aria-hidden="true">
+              <span class="squircle-gloss" />
+              <ProductMark class="squircle-icon" />
+            </div>
+            <h1 id="login-heading">通行验证</h1>
+            <p class="pass-subtitle">使用平台账号解锁一线智能运维工作台</p>
+          </div>
+
+          <!-- Feedback Banner (Error or Expired Session) -->
+          <div
+            v-if="error"
+            class="pass-notice is-error"
+            role="alert"
+          >
+            <el-icon aria-hidden="true"><Warning /></el-icon>
+            <span>{{ error }}</span>
+          </div>
+          <div
+            v-else-if="route.query.expired"
+            class="pass-notice is-warn"
+            role="status"
+          >
+            <el-icon aria-hidden="true"><Warning /></el-icon>
+            <span>会话已过期，请重新登录。</span>
+          </div>
+
+          <!-- Apple iCloud-Style Unified Two-Row Frosted Input Stack -->
+          <form class="pass-form" novalidate @submit.prevent="loginHome">
+            <div
+              class="apple-input-stack"
+              :class="{
+                'focus-account': focusedField === 'account',
+                'focus-password': focusedField === 'password',
+              }"
             >
-              <template #prefix><el-icon><User /></el-icon></template>
-            </el-input>
-          </el-form-item>
-          <el-form-item label="密码" for="login-password">
-            <el-input
-              id="login-password"
-              ref="passwordField"
-              v-model="loginFrom.password"
-              aria-label="密码"
-              autocomplete="current-password"
-              placeholder="输入密码"
-              type="password"
-              size="large"
-              show-password
-              :aria-describedby="capsLock ? 'login-caps-lock' : undefined"
-              @keydown="readCapsLock"
-              @keyup="readCapsLock"
-              @blur="capsLock = false"
+              <label class="stack-row" for="login-account">
+                <span class="sr-only">账号</span>
+                <el-icon class="row-icon" aria-hidden="true"><User /></el-icon>
+                <input
+                  id="login-account"
+                  ref="accountInput"
+                  v-model="loginFrom.account"
+                  type="text"
+                  name="username"
+                  autocomplete="username"
+                   spellcheck="false"
+                  placeholder="账号"
+                  aria-label="账号"
+                  @focus="setFocus('account')"
+                  @blur="clearFocus('account')"
+                />
+                <button
+                  v-if="loginFrom.account"
+                  type="button"
+                  class="icon-action"
+                  aria-label="清空账号"
+                  tabindex="-1"
+                  @click="clearAccount"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm3.7 12.3a1 1 0 0 1-1.4 1.4L12 13.4l-2.3 2.3a1 1 0 0 1-1.4-1.4L10.6 12 8.3 9.7a1 1 0 0 1 1.4-1.4L12 10.6l2.3-2.3a1 1 0 0 1 1.4 1.4L13.4 12Z" />
+                  </svg>
+                </button>
+              </label>
+
+              <div class="stack-divider" aria-hidden="true" />
+
+              <label class="stack-row" for="login-password">
+                <span class="sr-only">密码</span>
+                <el-icon class="row-icon" aria-hidden="true"><Lock /></el-icon>
+                <input
+                  id="login-password"
+                  ref="passwordInput"
+                  v-model="loginFrom.password"
+                  :type="showPassword ? 'text' : 'password'"
+                  name="current-password"
+                  autocomplete="current-password"
+                  placeholder="密码"
+                  aria-label="密码"
+                  :aria-describedby="capsLock ? 'login-caps-lock' : undefined"
+                  @focus="setFocus('password')"
+                  @blur="onPasswordBlur"
+                  @keydown="readCapsLock"
+                  @keyup="readCapsLock"
+                />
+                <button
+                  v-if="loginFrom.password"
+                  type="button"
+                  class="icon-action"
+                  :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                  tabindex="-1"
+                  @click="showPassword = !showPassword"
+                >
+                  <el-icon><component :is="showPassword ? Hide : View" /></el-icon>
+                </button>
+              </label>
+            </div>
+
+            <div v-if="capsLock" id="login-caps-lock" class="caps-hint" role="status">
+              <el-icon aria-hidden="true"><Warning /></el-icon>
+              <span>大小写锁定已开启</span>
+            </div>
+
+            <button
+              class="apple-submit"
+              type="submit"
+              :disabled="loginLoading"
             >
-              <template #prefix><el-icon><Lock /></el-icon></template>
-            </el-input>
-            <span v-if="capsLock" id="login-caps-lock" class="caps-lock" role="status">
-              <el-icon aria-hidden="true"><Warning /></el-icon>大小写锁定已开启
-            </span>
-          </el-form-item>
-          <el-button class="login-submit" native-type="submit" type="primary" size="large" :loading="loginLoading">
-            <span>{{ loginLoading ? '登录中' : '登录' }}</span>
-            <el-icon v-if="!loginLoading"><ArrowRight /></el-icon>
-          </el-button>
-        </el-form>
-      </section>
-    </div>
+              <span>{{ loginLoading ? "正在核验通行凭证…" : "进入工作台" }}</span>
+              <el-icon v-if="!loginLoading" class="submit-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+            </button>
+          </form>
+
+          <!-- Subtle Pass Footer -->
+          <footer class="pass-footer">
+            <span class="status-dot" :class="{ ready: isReady }" aria-hidden="true" />
+            <span>{{ statusCaption }}</span>
+          </footer>
+        </div>
+      </div>
+    </section>
   </main>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
-import { ArrowRight, Connection, DataLine, Lock, MagicStick, User, Warning } from "@element-plus/icons-vue";
-import type { InputInstance } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { ArrowRight, Hide, Lock, User, View, Warning } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage, login } from "../api/thesis";
-import IndustrialFlow from "../compoents/identity/IndustrialFlow.vue";
 import ProductMark from "../compoents/identity/ProductMark.vue";
 import ThemeSwitch from "../compoents/identity/ThemeSwitch.vue";
-
-const parallax = reactive({ x: 0, y: 0 });
-const capabilities = {
-  devices: { key: "devices", name: "设备", icon: Connection, title: "三维设备定位", description: "沿热轧工序查看设备位置、运行状态和关键读数。" },
-  data: { key: "data", name: "采样", icon: DataLine, title: "历史采样回放", description: "定位告警发生时刻，对照越限前后的设备曲线。" },
-  ai: { key: "ai", name: "分析", icon: MagicStick, title: "AI 分析与证据", description: "结合设备采样、告警和运维知识，查看分析依据。" },
-} as const;
-const stages = Object.values(capabilities);
-const activeStage = ref<keyof typeof capabilities>("data");
-const activeCapability = computed(() => capabilities[activeStage.value]);
-
-function moveFlow(event: PointerEvent) {
-  if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  parallax.x = Math.round(((event.clientX - bounds.left) / bounds.width - 0.5) * -10);
-  parallax.y = Math.round(((event.clientY - bounds.top) / bounds.height - 0.5) * -6);
-}
+import { workbenchTheme } from "../utils/workbenchTheme";
 
 const route = useRoute();
 const router = useRouter();
+
 const loginFrom = reactive({ account: "", password: "" });
 const loginLoading = ref(false);
 const error = ref("");
-const accountField = ref<InputInstance>();
-const passwordField = ref<InputInstance>();
+const showPassword = ref(false);
 const capsLock = ref(false);
+const shaking = ref(false);
+const focusedField = ref<"none" | "account" | "password">("none");
+
+const accountInput = ref<HTMLInputElement>();
+const passwordInput = ref<HTMLInputElement>();
+
+const waveLayer = ref<HTMLDivElement>();
+const pillFurnace = ref<HTMLDivElement>();
+const pillMill = ref<HTMLDivElement>();
+const pillSecurity = ref<HTMLDivElement>();
+const cardWrap = ref<HTMLDivElement>();
+const cardBody = ref<HTMLDivElement>();
+const glareLayer = ref<HTMLDivElement>();
+const foilLayer = ref<HTMLDivElement>();
+const rimLayer = ref<HTMLDivElement>();
+
+const isNight = computed(() => workbenchTheme.value === "dark");
+const isReady = computed(() => loginFrom.account.trim().length > 0 && loginFrom.password.length > 0);
+const statusCaption = computed(() => {
+  if (loginLoading.value) return "凭证核验通过 · 正在切入三维车间";
+  if (isReady.value) return "通行凭证就绪 · 按回车进入";
+  return "三维产线 · 时序回放 · 受控智能分析";
+});
+
+// Damped spring state — low-jitter peripheral parallax + pronounced, silky card tilt & glare
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let stageTargetX = 0;
+let stageTargetY = 0;
+let stageX = 0;
+let stageY = 0;
+
+let cardHovering = false;
+let tiltTargetX = 0; // -1 .. 1 across card width
+let tiltTargetY = 0; // -1 .. 1 across card height
+let tiltX = 0;
+let tiltY = 0;
+
+let glareTargetX = 50;
+let glareTargetY = 14;
+let glareX = 50;
+let glareY = 14;
+
+let rafId = 0;
+let lastMs = 0;
+let shakeTimer: number | undefined;
+
+function setFocus(field: "account" | "password") {
+  focusedField.value = field;
+  wakeSpring();
+}
+
+function clearFocus(field: "account" | "password") {
+  if (focusedField.value === field) {
+    focusedField.value = "none";
+    wakeSpring();
+  }
+}
+
+function onPasswordBlur() {
+  capsLock.value = false;
+  clearFocus("password");
+}
+
+function clearAccount() {
+  loginFrom.account = "";
+  accountInput.value?.focus();
+}
 
 function readCapsLock(event: KeyboardEvent) {
   capsLock.value = event.getModifierState("CapsLock");
 }
+
+function triggerShake() {
+  shaking.value = false;
+  window.clearTimeout(shakeTimer);
+  requestAnimationFrame(() => {
+    shaking.value = true;
+    shakeTimer = window.setTimeout(() => {
+      shaking.value = false;
+    }, 380);
+  });
+}
+
+function onStageMove(event: PointerEvent) {
+  if (event.pointerType !== "mouse" || reducedMotion.matches) return;
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  stageTargetX = ((event.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
+  stageTargetY = ((event.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
+  wakeSpring();
+}
+
+function onStageLeave() {
+  stageTargetX = 0;
+  stageTargetY = 0;
+  onCardLeave();
+  wakeSpring();
+}
+
+function onCardEnter(event: PointerEvent) {
+  if (event.pointerType !== "mouse" || reducedMotion.matches) return;
+  cardHovering = true;
+  onCardMove(event);
+}
+
+function onCardMove(event: PointerEvent) {
+  if (event.pointerType !== "mouse" || reducedMotion.matches || !cardWrap.value) return;
+  cardHovering = true;
+  const r = cardWrap.value.getBoundingClientRect();
+  const nx = ((event.clientX - r.left) / Math.max(1, r.width) - 0.5) * 2;
+  const ny = ((event.clientY - r.top) / Math.max(1, r.height) - 0.5) * 2;
+  tiltTargetX = Math.max(-1, Math.min(1, nx));
+  tiltTargetY = Math.max(-1, Math.min(1, ny));
+  glareTargetX = Math.max(-15, Math.min(115, ((event.clientX - r.left) / Math.max(1, r.width)) * 100));
+  glareTargetY = Math.max(-15, Math.min(115, ((event.clientY - r.top) / Math.max(1, r.height)) * 100));
+  wakeSpring();
+}
+
+function onCardLeave() {
+  cardHovering = false;
+  tiltTargetX = 0;
+  tiltTargetY = 0;
+  glareTargetX = 50;
+  glareTargetY = 14;
+  wakeSpring();
+}
+
+function paintVisuals() {
+  const dark = isNight.value;
+  const typing = focusedField.value !== "none";
+  // Calm down physical tilt while typing so inputs feel rock-solid, full expressive tilt on hover
+  const maxDegY = typing ? 2.6 : 10.5;
+  const maxDegX = typing ? 2.2 : 9.5;
+  const rotY = tiltX * maxDegY;
+  const rotX = -tiltY * maxDegX;
+  const lift = cardHovering && !typing ? 1.015 : 1;
+
+  if (cardWrap.value) {
+    cardWrap.value.style.transform =
+      Math.abs(rotX) < 0.02 && Math.abs(rotY) < 0.02 && lift === 1
+        ? "none"
+        : `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) scale3d(${lift}, ${lift}, 1)`;
+  }
+
+  if (cardBody.value) {
+    const sx = -tiltX * 20;
+    const sy = 28 - tiltY * 14;
+    cardBody.value.style.boxShadow = dark
+      ? `${sx.toFixed(1)}px ${sy.toFixed(1)}px 62px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36)`
+      : `${sx.toFixed(1)}px ${sy.toFixed(1)}px 56px rgba(22, 44, 70, 0.15), 0 4px 14px rgba(22, 44, 70, 0.05)`;
+  }
+
+  if (glareLayer.value) {
+    glareLayer.value.style.opacity = cardHovering ? "1" : "0.28";
+    glareLayer.value.style.background = dark
+      ? `radial-gradient(280px circle at ${glareX.toFixed(1)}% ${glareY.toFixed(1)}%, rgba(210, 236, 255, 0.28) 0%, rgba(125, 182, 240, 0.09) 44%, transparent 72%)`
+      : `radial-gradient(280px circle at ${glareX.toFixed(1)}% ${glareY.toFixed(1)}%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.38) 40%, transparent 72%)`;
+  }
+
+  if (foilLayer.value) {
+    const band = 50 + (tiltX + tiltY) * 30;
+    foilLayer.value.style.opacity = cardHovering ? "1" : "0";
+    foilLayer.value.style.background = dark
+      ? `linear-gradient(118deg, transparent ${band - 25}%, rgba(255, 255, 255, 0.09) ${band - 5}%, rgba(255, 198, 155, 0.07) ${band + 6}%, transparent ${band + 25}%)`
+      : `linear-gradient(118deg, transparent ${band - 25}%, rgba(255, 255, 255, 0.68) ${band - 5}%, rgba(210, 234, 255, 0.34) ${band + 6}%, transparent ${band + 25}%)`;
+  }
+
+  if (rimLayer.value) {
+    rimLayer.value.style.background = dark
+      ? `radial-gradient(240px circle at ${glareX.toFixed(1)}% ${glareY.toFixed(1)}%, rgba(238, 248, 255, 0.92) 0%, rgba(155, 204, 250, 0.26) 50%, rgba(255, 255, 255, 0.09) 100%)`
+      : `radial-gradient(240px circle at ${glareX.toFixed(1)}% ${glareY.toFixed(1)}%, rgba(255, 255, 255, 1) 0%, rgba(115, 172, 224, 0.5) 46%, rgba(255, 255, 255, 0.72) 100%)`;
+  }
+
+  // Subtle, steady multi-plane parallax (low amplitude = zero floaty jitter)
+  if (waveLayer.value) {
+    waveLayer.value.style.transform = `translate3d(${(-stageX * 5.5).toFixed(2)}px, ${(-stageY * 4).toFixed(2)}px, 0)`;
+  }
+  if (pillFurnace.value) {
+    pillFurnace.value.style.transform = `translate3d(${(-stageX * 8).toFixed(2)}px, ${(-stageY * 6).toFixed(2)}px, 0)`;
+  }
+  if (pillMill.value) {
+    pillMill.value.style.transform = `translate3d(${(-stageX * 10).toFixed(2)}px, ${(-stageY * 7.5).toFixed(2)}px, 0)`;
+  }
+  if (pillSecurity.value) {
+    pillSecurity.value.style.transform = `translate3d(${(-stageX * 7).toFixed(2)}px, ${(-stageY * 5.5).toFixed(2)}px, 0)`;
+  }
+}
+
+function stepSpring(now: number) {
+  rafId = 0;
+  const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) / 1000));
+  lastMs = now;
+
+  const kStage = 1 - Math.exp(-dt * 5.5);
+  const kCard = 1 - Math.exp(-dt * 8.0);
+  const kGlare = 1 - Math.exp(-dt * 11.5);
+
+  stageX += (stageTargetX - stageX) * kStage;
+  stageY += (stageTargetY - stageY) * kStage;
+  tiltX += (tiltTargetX - tiltX) * kCard;
+  tiltY += (tiltTargetY - tiltY) * kCard;
+  glareX += (glareTargetX - glareX) * kGlare;
+  glareY += (glareTargetY - glareY) * kGlare;
+
+  paintVisuals();
+
+  const settled =
+    Math.abs(stageTargetX - stageX) < 0.0015 &&
+    Math.abs(stageTargetY - stageY) < 0.0015 &&
+    Math.abs(tiltTargetX - tiltX) < 0.0015 &&
+    Math.abs(tiltTargetY - tiltY) < 0.0015 &&
+    Math.abs(glareTargetX - glareX) < 0.05 &&
+    Math.abs(glareTargetY - glareY) < 0.05;
+
+  if (!settled) {
+    rafId = requestAnimationFrame(stepSpring);
+  }
+}
+
+function wakeSpring() {
+  if (reducedMotion.matches) {
+    paintVisuals();
+    return;
+  }
+  if (!rafId) {
+    lastMs = performance.now();
+    rafId = requestAnimationFrame(stepSpring);
+  }
+}
+
+watch(isNight, () => paintVisuals(), { flush: "sync" });
+
+onMounted(() => {
+  paintVisuals();
+});
+
+onBeforeUnmount(() => {
+  if (rafId) cancelAnimationFrame(rafId);
+  window.clearTimeout(shakeTimer);
+});
 
 async function loginHome() {
   if (loginLoading.value) return;
@@ -142,7 +525,8 @@ async function loginHome() {
   const account = loginFrom.account.trim();
   if (!account || !loginFrom.password) {
     error.value = "请输入账号和密码。";
-    (account ? passwordField.value : accountField.value)?.focus();
+    triggerShake();
+    (account ? passwordInput.value : accountInput.value)?.focus();
     return;
   }
 
@@ -158,6 +542,7 @@ async function loginHome() {
     await router.replace(safeNext ? next : "/homePage");
   } catch (cause) {
     error.value = errorMessage(cause);
+    triggerShake();
   } finally {
     loginLoading.value = false;
   }
@@ -165,257 +550,575 @@ async function loginHome() {
 </script>
 
 <style scoped>
-.login {
-  --login-edge: clamp(25px, 5.8vw, 92px);
+.login-stage {
   position: relative;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  padding: 72px 20px 28px;
+  background: radial-gradient(ellipse 90% 80% at 50% 0%, #f9fcff 0%, #e4edf6 84%);
+  color: var(--ink);
   isolation: isolate;
+}
+html.dark .login-stage {
+  background: radial-gradient(ellipse 90% 80% at 50% 0%, #19283c 0%, #0b121c 82%);
+}
+
+/* ================= Layer 0: Sculpted Silk Light Backdrop ================= */
+.silk-backdrop {
+  position: absolute;
+  inset: -24px;
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.silk-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.silk-warm-a { stop-color: #f49c60; stop-opacity: 0.36; }
+.silk-warm-b { stop-color: #6396ca; stop-opacity: 0.3; }
+.silk-warm-c { stop-color: #bfd8f0; stop-opacity: 0.1; }
+
+.silk-cool-a { stop-color: #487bb0; stop-opacity: 0.26; }
+.silk-cool-b { stop-color: #8eb7de; stop-opacity: 0.2; }
+.silk-cool-c { stop-color: #f1a470; stop-opacity: 0.22; }
+
+.crest-mid { stop-color: #ffffff; stop-opacity: 0.72; }
+.crest-warm { stop-color: #ffd7ba; stop-opacity: 0.48; }
+
+.ambient-cloud-warm { fill: #eb9458; fill-opacity: 0.2; }
+.ambient-cloud-cool { fill: #4c82b8; fill-opacity: 0.2; }
+
+.aperture-ring-inner { stroke: #ffffff; stroke-opacity: 0.46; }
+.aperture-ring-outer { stroke: #ffffff; stroke-opacity: 0.26; }
+
+html.dark .silk-warm-a { stop-color: #df7938; stop-opacity: 0.3; }
+html.dark .silk-warm-b { stop-color: #3a6fa4; stop-opacity: 0.3; }
+html.dark .silk-warm-c { stop-color: #6ea2d4; stop-opacity: 0.08; }
+html.dark .silk-cool-a { stop-color: #295682; stop-opacity: 0.32; }
+html.dark .silk-cool-b { stop-color: #5483b2; stop-opacity: 0.18; }
+html.dark .silk-cool-c { stop-color: #d87a3d; stop-opacity: 0.22; }
+html.dark .crest-mid { stop-color: #cde4fb; stop-opacity: 0.36; }
+html.dark .crest-warm { stop-color: #ffbe92; stop-opacity: 0.28; }
+html.dark .ambient-cloud-warm { fill: #d87432; fill-opacity: 0.18; }
+html.dark .ambient-cloud-cool { fill: #35689c; fill-opacity: 0.22; }
+html.dark .aperture-ring-inner { stroke: #9ac7f5; stroke-opacity: 0.12; }
+html.dark .aperture-ring-outer { stroke: #9ac7f5; stroke-opacity: 0.07; }
+
+/* ========= Layer 1: Peripheral Frosted Telemetry Micro-Crystals ========= */
+.peripheral-crystals {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.crystal-pill {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 15px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 14px 34px rgba(24, 46, 72, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(20px) saturate(1.25);
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  will-change: transform;
+}
+html.dark .crystal-pill {
+  background: rgba(21, 34, 50, 0.54);
+  border-color: rgba(180, 215, 250, 0.14);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.crystal-furnace { left: clamp(5%, 10vw, 15%); top: 23%; }
+.crystal-mill { left: clamp(7%, 12vw, 17%); bottom: 18%; }
+.crystal-security { right: clamp(6%, 11vw, 16%); top: 54%; }
+
+.crystal-copy {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
-  overflow-x: clip;
-  background:
-    radial-gradient(ellipse at 26% 42%, #fbfdff, transparent 63%),
-    radial-gradient(ellipse at 83% 68%, #dbe6ef 1%, transparent 45%),
-    #ecf1f5;
+  gap: 1px;
+}
+.crystal-copy strong {
+  font-size: 12.5px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
-.login-masthead, .login-main {
-  width: 100%;
-  max-width: 1490px;
-  margin-inline: auto;
-  padding-inline: var(--login-edge);
+.crystal-copy span {
+  font-size: 11px;
+  color: var(--muted);
 }
-.login-masthead {
-  display: flex;
+
+.ember-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e67e35;
+  box-shadow: 0 0 10px rgba(230, 126, 53, 0.72);
   flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding-block: clamp(20px, 3.4dvh, 37px) 0;
 }
-.login-brand { display: flex; align-items: center; gap: 11px; }
-.login-brand :deep(.product-mark) {
-  width: 35px;
-  height: 35px;
-  border-radius: 9px;
-  box-shadow: 0 4px 12px #29476124;
+.crystal-wave {
+  color: var(--accent);
+  flex: none;
 }
-.login-brand strong { font-size: 16px; font-weight: 660; letter-spacing: -.01em; }
-.masthead-actions { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
-
-.login-main {
-  flex: 1;
+.shield-badge {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 370px);
-  align-items: center;
-  gap: clamp(40px, 7vw, 102px);
-  padding-block: 24px 42px;
-}
-.login-story { min-width: 0; }
-.story-copy { position: relative; z-index: 1; }
-.story-copy h1 {
-  color: #203549;
-  font-size: clamp(38px, 3.75vw, 60px);
-  font-weight: 740;
-  line-height: 1.13;
-  letter-spacing: -.052em;
-}
-.story-copy p { margin-top: 15px; color: #5d7388; font-size: 14px; line-height: 1.6; }
-.flow-frame {
-  position: relative;
-  isolation: isolate;
-  width: min(100%, 650px);
-  height: clamp(182px, 36dvh, 310px);
-  margin: 3px 0 0 -9px;
-}
-.flow-frame::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 18px -8px -4px -8px;
-  pointer-events: none;
-  background:
-    radial-gradient(circle, #7290ae50 0.65px, transparent 0.9px) 0 0 / 17px 17px,
-    radial-gradient(ellipse, #cadae86b 0%, transparent 66%);
-  mask-image: radial-gradient(ellipse at center, #000 14%, transparent 74%);
-}
-.flow-frame :deep(.industrial-flow), .flow-frame :deep(svg) { height: 100%; }
-.flow-frame :deep(svg) { filter: saturate(.84); }
-.flow-frame :deep(.flow-trace) { stroke: #446d95; animation-duration: 900ms; }
-.flow-frame :deep(.ground) { animation-duration: 700ms; }
-
-.capability-switch {
-  position: relative;
-  display: inline-flex;
-  gap: 3px;
-  padding: 4px;
-  border: 1px solid #d3dfe9;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   border-radius: 9px;
-  background: #e7eef5a6;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  flex: none;
 }
-.capability-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 13px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: #4f657a;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: background-color var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast);
-}
-.capability-switch button[aria-pressed="true"] {
-  background: #fdfefe;
-  border-color: #d4e0eb;
-  color: var(--accent-hover);
-  font-weight: 650;
-  box-shadow: 0 1px 4px #304e6818;
-}
-.capability-switch button:hover { color: var(--accent-hover); }
-.capability-detail {
-  width: min(100%, 450px);
-  min-height: 61px;
-  margin-top: 10px;
-  padding: 8px 12px 9px;
-  border: 1px solid #d4e0eb;
-  border-inline-start: 2px solid #6d8aa4;
-  border-radius: 0 8px 8px 0;
-  background: #fbfdffb0;
-  color: #304e67;
-  text-align: start;
-}
-.capability-detail > div { animation: detail-reveal 210ms var(--ease-out) both; }
-.capability-detail strong { display: block; font-size: 13px; font-weight: 680; }
-.capability-detail p { margin-top: 4px; color: #546d82; font-size: 12px; line-height: 1.55; }
 
-.login-panel {
-  position: relative;
-  padding: 32px 29px 29px;
-  border: 1px solid #fdfefe;
-  border-radius: 15px;
-  background: linear-gradient(155deg, #ffffffed, #f7fafde6);
-  box-shadow: 0 0 0 1px #c9d7e3ab, 0 18px 42px #3650661c, 0 3px 8px #3650660b;
-  animation: panel-reveal 350ms var(--ease-out) both;
-}
-.login-panel::before {
-  content: "";
+/* ========================= Top Studio Masthead ========================= */
+.stage-masthead {
   position: absolute;
   top: 0;
-  left: 29px;
-  width: 34px;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: #ba7849;
+  inset-inline: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px clamp(20px, 3vw, 40px);
 }
-.login-panel h2 {
-  margin-bottom: 24px;
-  color: #203549;
-  font-size: 28px;
-  line-height: 1.2;
-  font-weight: 730;
-  letter-spacing: -.04em;
+.masthead-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
-.login-message { margin-bottom: 15px; border-radius: 7px; }
-.login-panel :deep(.el-form-item) { margin-bottom: 17px; }
-.login-panel :deep(.el-form-item__label) {
-  margin-bottom: 6px;
-  color: #334b60;
-  font-size: 13px;
-  line-height: 1.4;
-  font-weight: 620;
-}
-.login-panel :deep(.el-input__wrapper) {
-  min-height: 45px;
-  padding-inline: 13px;
+.masthead-mark {
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
-  background: #f2f6fa;
-  box-shadow: 0 0 0 1px #d8e2ec inset;
+  box-shadow: 0 4px 12px rgba(25, 48, 74, 0.14);
 }
-.login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px #b4c8d9 inset; }
-.login-panel :deep(.el-input__wrapper.is-focus) { background: #fff; }
-.login-panel :deep(.el-input__prefix) { color: #607d97; margin-inline-end: 3px; }
-.login-panel :deep(.el-input__inner) { font-size: 14px; }
-.caps-lock { display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; color: #8f5428; font-size: 12px; line-height: 1.5; }
-.login-submit {
-  --el-button-bg-color: #355a79;
-  --el-button-border-color: #355a79;
-  --el-button-hover-bg-color: #2d516e;
-  --el-button-hover-border-color: #2d516e;
-  width: 100%;
-  height: 45px;
-  margin-top: 4px;
-  padding-inline: 15px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 650;
+.masthead-brand strong {
+  font-size: 14.5px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
 }
-.login-submit :deep(> span) { width: 100%; display: flex; justify-content: space-between; align-items: center; }
-.login-submit .el-icon { transition: transform var(--motion-fast) var(--ease-out); }
-.login-submit:hover .el-icon { transform: translateX(3px); }
+.masthead-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--border-strong);
+}
+.masthead-tag {
+  font-size: 11.5px;
+  color: var(--muted);
+}
 
-html.dark .login {
-  background: radial-gradient(ellipse at 24% 39%, #293c50, transparent 62%),
-    radial-gradient(ellipse at 84% 62%, #22384b, transparent 48%), var(--page);
+/* ============== Layer 2: Apple-Style Liquid Glass Pass ============== */
+.pass-perspective {
+  position: relative;
+  z-index: 5;
+  perspective: 1050px;
+  width: min(100%, 384px);
 }
-html.dark .story-copy h1,
-html.dark .login-panel h2 { color: var(--ink); }
-html.dark .story-copy p,
-html.dark .capability-detail p { color: var(--muted); }
-html.dark .flow-frame::before {
-  background: radial-gradient(circle, #a4bdd94f .65px, transparent .9px) 0 0 / 17px 17px,
-    radial-gradient(ellipse, #5290c33b, transparent 66%);
-}
-html.dark .flow-frame :deep(svg) { filter: saturate(.8) brightness(.91); }
-html.dark .flow-frame :deep(.flow-trace) { stroke: #86b5ea; }
-html.dark .capability-switch { border-color: var(--border); background: var(--inset); }
-html.dark .capability-switch button { color: var(--muted); }
-html.dark .capability-switch button[aria-pressed="true"] {
-  border-color: var(--border-strong); background: var(--accent-soft); color: var(--ink);
-}
-html.dark .capability-detail { background: var(--surface); color: var(--ink); border-color: var(--border-strong); }
-html.dark .login-panel {
-  border-color: var(--border-strong);
-  background: linear-gradient(155deg, var(--surface-raised), var(--surface));
-  box-shadow: var(--floating-shadow);
-}
-html.dark .login-panel :deep(.el-form-item__label) { color: var(--el-text-color-regular); }
-html.dark .login-panel :deep(.el-input__wrapper) {
-  background: var(--inset); box-shadow: 0 0 0 1px var(--border-strong) inset;
-}
-html.dark .login-panel :deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px var(--accent) inset; }
-html.dark .login-panel :deep(.el-input__wrapper.is-focus) {
-  background: var(--page); box-shadow: 0 0 0 1px var(--accent) inset;
-}
-html.dark .login-panel :deep(.el-input__prefix) { color: var(--muted); }
-html.dark .caps-lock { color: var(--heat); }
 
-@keyframes panel-reveal { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
-@keyframes detail-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-
-@media (max-width: 870px) {
-  .login-main {
-    grid-template-columns: 1fr;
-    align-content: center;
-    justify-items: center;
-    gap: 23px;
-    padding-block: 26px 32px;
+.apple-pass-wrap {
+  transform-style: preserve-3d;
+  will-change: transform;
+  animation: pass-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes pass-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
   }
-  .login-story { display: contents; }
-  .story-copy { grid-row: 1; text-align: center; }
-  .story-copy h1 { font-size: clamp(25px, 5vw, 35px); }
-  .story-copy p { margin-top: 9px; font-size: 13px; }
-  .flow-frame { display: none; }
-  .flow-preview { grid-row: 3; width: min(100%, 370px); }
-  .login-panel { grid-row: 2; width: min(100%, 370px); padding: 24px 22px; }
-  .login-panel::before { left: 22px; }
-  .login-panel h2 { margin-bottom: 20px; font-size: 24px; }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
+
+.apple-pass-wrap.is-launching {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+  transform: scale3d(1.03, 1.03, 1) !important;
+}
+
+.apple-pass-wrap.is-shaking .apple-pass {
+  animation: macos-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+@keyframes macos-shake {
+  15%, 85% { transform: translate3d(-4px, 0, 0); }
+  30%, 70% { transform: translate3d(5px, 0, 0); }
+  50% { transform: translate3d(-6px, 0, 0); }
+}
+
+.apple-pass {
+  position: relative;
+  padding: 18px 30px 24px;
+  border-radius: 30px;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 248, 253, 0.78) 100%);
+  backdrop-filter: blur(32px) saturate(1.4);
+  -webkit-backdrop-filter: blur(32px) saturate(1.4);
+  overflow: hidden;
+  isolation: isolate;
+}
+html.dark .apple-pass {
+  background: linear-gradient(165deg, rgba(30, 45, 65, 0.8) 0%, rgba(16, 25, 38, 0.86) 100%);
+}
+
+/* Specular Glare, Iridescent Foil, and Masked 1.5px Rim */
+.pass-glare,
+.pass-foil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+.pass-rim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* Machined Lanyard Aperture Slot */
+.lanyard-aperture {
+  position: relative;
+  z-index: 1;
+  width: 52px;
+  height: 9px;
+  margin: 0 auto 20px;
+  border-radius: 999px;
+  background: rgba(210, 222, 236, 0.72);
+  box-shadow:
+    inset 0 2px 4px rgba(24, 45, 68, 0.18),
+    0 1px 0 rgba(255, 255, 255, 0.95);
+}
+html.dark .lanyard-aperture {
+  background: rgba(9, 15, 24, 0.82);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.68),
+    0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Header & Glossy App Squircle */
+.pass-header {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  margin-bottom: 22px;
+}
+.app-squircle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 14px;
+  border-radius: 15px;
+  background: linear-gradient(180deg, #5282b0 0%, #2b4f73 100%);
+  box-shadow:
+    0 12px 24px rgba(40, 74, 108, 0.26),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+}
+html.dark .app-squircle {
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45);
+}
+.squircle-gloss {
+  position: absolute;
+  inset: 0 0 50% 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+.squircle-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.pass-header h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 720;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+.pass-subtitle {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Inline Alert Pill */
+.pass-notice {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.pass-notice.is-error {
+  background: rgba(214, 69, 69, 0.1);
+  border: 1px solid rgba(214, 69, 69, 0.24);
+  color: #c93b3b;
+}
+html.dark .pass-notice.is-error {
+  background: rgba(235, 92, 92, 0.14);
+  border-color: rgba(235, 92, 92, 0.28);
+  color: #ff9c9c;
+}
+.pass-notice.is-warn {
+  background: rgba(217, 130, 43, 0.11);
+  border: 1px solid rgba(217, 130, 43, 0.25);
+  color: #b46418;
+}
+html.dark .pass-notice.is-warn {
+  background: rgba(235, 152, 68, 0.14);
+  color: #ffc58b;
+}
+
+/* Apple iCloud-Style Unified Input Stack */
+.pass-form {
+  position: relative;
+  z-index: 1;
+}
+
+.apple-input-stack {
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(36, 64, 94, 0.11);
+  box-shadow:
+    0 2px 10px rgba(24, 45, 68, 0.03),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  overflow: hidden;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+html.dark .apple-input-stack {
+  background: rgba(10, 17, 27, 0.64);
+  border-color: rgba(185, 218, 250, 0.14);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.36);
+}
+
+.apple-input-stack.focus-account,
+.apple-input-stack.focus-password {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3.5px color-mix(in srgb, var(--accent) 18%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.stack-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 14px;
+  cursor: text;
+}
+.stack-divider {
+  height: 1px;
+  margin-inline: 14px;
+  background: rgba(36, 64, 94, 0.085);
+}
+html.dark .stack-divider {
+  background: rgba(185, 218, 250, 0.1);
+}
+
+.row-icon {
+  font-size: 16px;
+  color: var(--muted);
+  opacity: 0.78;
+  flex: none;
+  transition: color 160ms ease, opacity 160ms ease;
+}
+.focus-account .stack-row:first-child .row-icon,
+.focus-password .stack-row:last-child .row-icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.stack-row input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14.5px;
+  font-family: inherit;
+}
+.stack-row input::placeholder {
+  color: var(--muted);
+  opacity: 0.68;
+}
+.stack-row input:-webkit-autofill,
+.stack-row input:-webkit-autofill:hover,
+.stack-row input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+.icon-action {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+.icon-action:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.caps-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  color: var(--heat);
+  font-size: 12px;
+}
+
+/* Apple Glossy Pill Action Button */
+.apple-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 46px;
+  margin-top: 16px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 15px;
+  background: linear-gradient(180deg, #4372a0 0%, #2b4e70 100%);
+  box-shadow:
+    0 10px 22px rgba(40, 74, 108, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+html.dark .apple-submit {
+  background: linear-gradient(180deg, #4e82b6 0%, #345e88 100%);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+.apple-submit:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+.apple-submit:active:not(:disabled) {
+  transform: scale(0.986);
+}
+.apple-submit:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+.submit-arrow {
+  font-size: 15px;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.apple-submit:hover:not(:disabled) .submit-arrow {
+  transform: translateX(3px);
+}
+
+/* Footer Whisper */
+.pass-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(36, 64, 94, 0.075);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+html.dark .pass-footer {
+  border-top-color: rgba(185, 218, 250, 0.09);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.65;
+  transition: background-color 200ms ease, box-shadow 200ms ease, opacity 200ms ease;
+}
+.status-dot.ready {
+  background: #e67e35;
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(230, 126, 53, 0.65);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 960px) {
+  .peripheral-crystals {
+    display: none;
+  }
+  .masthead-sep,
+  .masthead-tag {
+    display: none;
+  }
+  .apple-pass {
+    padding: 18px 24px 22px;
+    border-radius: 26px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .login-panel, .capability-detail > div { animation: none; }
-  .flow-frame :deep(.flow-trace), .flow-frame :deep(.ground) { animation: none; }
-  .login-submit .el-icon { transition: none; }
+  .apple-pass-wrap,
+  .apple-submit,
+  .submit-arrow {
+    animation: none;
+    transition: none;
+  }
 }
 </style>

@@ -1,16 +1,18 @@
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
-export interface Session { username: string; name: string; role: string }
+export interface Session { username: string; name: string; permissions: string[]; agentScope: string; legacyAgentScope: boolean }
+export const canUseKnowledge = (session: Session) => session.permissions?.includes('knowledge.read') === true;
+export type ThresholdDirection = 'above' | 'below';
 export interface Device {
   code: string; name: string; area: string; type: string; status: string;
-  metrics: { key: string; name: string; unit: string; threshold?: number }[];
+  metrics: { key: string; name: string; unit: string; threshold?: number; direction?: ThresholdDirection }[];
   latest: Record<string, number>;
 }
 export interface Point { time: string; values: Record<string, number> }
 export interface Alert {
   id: string; deviceCode: string; deviceName: string; title: string; occurredAt: string;
-  metric: string; value: number; threshold: number; direction: 'above' | 'below'; unit: string; action: string;
+  metric: string; value: number; threshold: number; direction: ThresholdDirection; unit: string; action: string;
 }
 export interface Overview {
   workshop: string; start: string; end: string; sampleMinutes: number;
@@ -34,17 +36,17 @@ export class IndustrialClient {
     return body.data;
   }
   session() { return this.get<Session>('/session'); }
-  overview() { return this.get<Overview>('/overview'); }
+  overview() { return this.get<Overview>('/agent/overview'); }
   history(code: string, from: string, to: string) {
-    return this.get<Point[]>('/devices/' + encodeURIComponent(code) + '/history', { from, to });
+    return this.get<Point[]>('/agent/devices/' + encodeURIComponent(code) + '/history', { from, to });
   }
 }
 
-export function metricSummary(points: Point[], metric: string, limit?: number, direction: 'above' | 'below' = 'above') {
+export function metricSummary(points: Point[], metric: string, limit?: number, direction?: ThresholdDirection) {
   const rows = points.filter((point) => Number.isFinite(point.values[metric]));
   if (!rows.length) throw new Error('所选指标在该时间范围没有采样');
   const values = rows.map((point) => point.values[metric]);
-  const breaches = limit === undefined ? [] : rows.filter((point) =>
+  const breaches = limit === undefined ? [] : !direction ? undefined : rows.filter((point) =>
     direction === 'above' ? point.values[metric] > limit : point.values[metric] < limit);
   const first = rows[0], last = rows.at(-1)!;
   const stride = Math.max(1, Math.ceil(rows.length / 60));
@@ -54,7 +56,7 @@ export function metricSummary(points: Point[], metric: string, limit?: number, d
     average: Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(3)),
     firstValue: first.values[metric], lastValue: last.values[metric],
     threshold: limit, thresholdDirection: limit === undefined ? undefined : direction,
-    breachCount: breaches.length, firstBreach: breaches[0] ? { time: breaches[0].time, value: breaches[0].values[metric] } : null,
+    breachCount: breaches?.length, firstBreach: breaches?.[0] ? { time: breaches[0].time, value: breaches[0].values[metric] } : null,
     seriesSampling: { method: 'stride', every: stride, originalCount: rows.length },
     series: rows.filter((_, index) => index % stride === 0 || index === rows.length - 1)
       .map((point) => ({ time: point.time, value: point.values[metric] })),

@@ -1,17 +1,22 @@
 import { isAxiosError } from "axios";
+import { shallowRef } from "vue";
 import { createRequest } from "../../utils/httpClient";
 import { productText } from "../../utils/productText";
 
 export type DeviceStatus = "normal" | "warning" | "critical";
+export type ThresholdDirection = "above" | "below";
 
 export interface Metric {
   key: string;
   name: string;
   unit: string;
   threshold?: number;
+  direction?: ThresholdDirection;
 }
 
 export interface Device {
+  group?: { id: string; name: string };
+  permissions?: string[];
   code: string;
   name: string;
   type: string;
@@ -38,7 +43,7 @@ export interface Alert {
   value: number;
   threshold: number;
   unit: string;
-  direction: "above" | "below";
+  direction: ThresholdDirection;
   action: string;
 }
 
@@ -63,28 +68,58 @@ interface Response<T> {
 
 const sessionKey = "industrial-thesis-session";
 export const readToken = () => sessionStorage.getItem(sessionKey);
+export interface Session {
+  username: string;
+  name: string;
+  mustChangePassword: boolean;
+  permissions: string[];
+  accessRevision: number;
+}
+export const activeSession = shallowRef<Session>();
+
+export const permission = {
+  assets: "assets.read",
+  telemetry: "telemetry.read",
+  alarms: "alarms.read",
+  analysis: "analysis.use",
+  knowledge: "knowledge.read",
+  manage: "access.manage",
+} as const;
+
+export const hasPermission = (action: string) => activeSession.value?.permissions?.includes(action) ?? false;
+export const deviceAllows = (device: Device, action: string) => device.permissions?.includes(action) ?? hasPermission(action);
+
+interface CachedHistoryEntry {
+  fromMs: number;
+  toMs: number;
+  points: Point[];
+}
 
 interface SessionCache {
   token: string;
-  session?: Promise<{ name: string; role: string }>;
+  session?: Promise<Session>;
+  checkingSession?: Promise<Session>;
+  revision?: number;
   overview?: Promise<Overview>;
   devices?: Promise<Device[]>;
   alerts?: Promise<Alert[]>;
   history: Map<string, Point[]>;
+  deviceSeries: Map<string, CachedHistoryEntry[]>;
 }
 
-let cache: SessionCache = { token: "", history: new Map() };
+let cache: SessionCache = { token: "", history: new Map(), deviceSeries: new Map() };
 
 function currentCache(): SessionCache {
   const token = readToken() ?? "";
   if (cache.token !== token) {
-    cache = { token, history: new Map() };
+    cache = { token, history: new Map(), deviceSeries: new Map() };
   }
   return cache;
 }
 
 export const clearToken = () => {
-  cache = { token: "", history: new Map() };
+  activeSession.value = undefined;
+  cache = { token: "", history: new Map(), deviceSeries: new Map() };
   sessionStorage.removeItem(sessionKey);
 };
 
@@ -113,7 +148,8 @@ export function errorMessage(error: unknown): string {
 
 export async function login(username: string, password: string) {
   const response = await request.post<Response<{ token: string }>>("/login", { username, password });
-  cache = { token: response.data.data.token, history: new Map() };
+  cache = { token: response.data.data.token, history: new Map(), deviceSeries: new Map() };
+  activeSession.value = undefined;
   sessionStorage.setItem(sessionKey, response.data.data.token);
 }
 
@@ -122,30 +158,125 @@ async function get<T>(path: string, params?: Record<string, string>, signal?: Ab
   return response.data.data;
 }
 
+export interface AccessPermission { id: string; name: string; description: string; scope: "device" | "platform" }
+export interface AccessRole { id: string; name: string; permissions: string[]; builtIn?: boolean }
+export interface RoleGrant { id?: string; roleId: string; groupId?: string; deviceCode?: string }
+export interface AccessUser { username: string; name: string; enabled: boolean; mustChangePassword?: boolean; grants: RoleGrant[] }
+export interface AccessSettings {
+  permissions: AccessPermission[];
+  groups: { id: string; name: string }[];
+  devices: { code: string; groupId: string }[];
+  roles: AccessRole[];
+  users: AccessUser[];
+  deviceNames: Record<string, string>;
+}
+
+export const getAccessSettings = () => get<AccessSettings>("/access");
+export const saveAccessGroup = (id: string, name: string, create: boolean) => create
+  ? request.post("/access/groups", { id, name })
+  : request.put(`/access/groups/${encodeURIComponent(id)}`, { name });
+export const deleteAccessGroup = (id: string) => request.delete(`/access/groups/${encodeURIComponent(id)}`);
+export const moveAccessDevice = (code: string, groupId: string) =>
+  request.put(`/access/devices/${encodeURIComponent(code)}/group`, { groupId });
+export const saveAccessRole = (role: AccessRole, create: boolean) => create
+  ? request.post("/access/roles", role)
+  : request.put(`/access/roles/${encodeURIComponent(role.id)}`, role);
+export const deleteAccessRole = (id: string) => request.delete(`/access/roles/${encodeURIComponent(id)}`);
+export async function resetAccessPassword(username: string) {
+  const response = await request.post<Response<{ temporaryPassword: string }>>(
+    `/access/users/${encodeURIComponent(username)}/reset-password`,
+  );
+  return response.data.data.temporaryPassword;
+}
+export interface ProfileGrant {
+  id: string;
+  roleId: string;
+  roleName: string;
+  groupId?: string;
+  groupName?: string;
+  deviceCode?: string;
+  deviceName?: string;
+  permissions: string[];
+}
+
+export interface UserProfile {
+  username: string;
+  name: string;
+  createdAt: string;
+  permissions: string[];
+  permissionCatalog: AccessPermission[];
+  grants: ProfileGrant[];
+  devices: Device[];
+  totalPlatformDevices: number;
+}
+
+export const getProfile = () => get<UserProfile>("/profile");
+
+export async function updatePersonalPassword(currentPassword: string, newPassword: string) {
+  const response = await request.put<Response<{ token: string }>>("/session/personal-password", {
+    currentPassword,
+    newPassword,
+  });
+  const nextToken = response.data.data.token;
+  cache = { token: nextToken, history: new Map(), deviceSeries: new Map() };
+  sessionStorage.setItem(sessionKey, nextToken);
+  await getSession(true);
+}
+
+export const changeTemporaryPassword = (password: string) => request.put("/session/password", { password });
+export const saveAccessUser = (user: AccessUser, password?: string) => password === undefined
+  ? request.put(`/access/users/${encodeURIComponent(user.username)}`, user)
+  : request.post("/access/users", { ...user, password });
+
+export const pagePermissions: Record<string, string> = {
+  homePage: permission.assets, device: permission.assets, visualization: permission.assets,
+  replay: permission.telemetry, dataCenter: permission.telemetry, alerts: permission.alarms,
+  agent: permission.analysis, system: permission.manage,
+};
+export const pagePermission = (path: string) => pagePermissions[path.split("/")[1]];
+
 export const getSession = (force = false) => {
   const store = currentCache();
-  if (force || !store.session) {
-    store.session = get<{ name: string; role: string }>("/session").catch((err) => {
-      if (store.session) delete store.session;
-      throw err;
-    });
-  }
-  return store.session;
+  if (store.checkingSession) return store.checkingSession;
+  if (!force && store.session) return store.session;
+  const check = get<Session>("/session").then((data) => {
+    if (currentCache() === store) {
+      if (store.revision !== data.accessRevision) {
+        delete store.overview;
+        delete store.devices;
+        delete store.alerts;
+        store.history.clear();
+        store.deviceSeries.clear();
+      }
+      store.revision = data.accessRevision;
+      store.session = Promise.resolve(data);
+      activeSession.value = data;
+    }
+    return data;
+  }).catch((error) => {
+    delete store.session;
+    throw error;
+  }).finally(() => { delete store.checkingSession; });
+  store.checkingSession = check;
+  return check;
 };
 
 export const getOverview = (force = false) => {
   const store = currentCache();
   if (force || !store.overview) {
-    store.overview = get<Overview>("/overview")
+    const pending: Promise<Overview> = get<Overview>("/overview")
       .then((data) => {
-        store.devices = Promise.resolve(data.devices);
-        store.alerts = Promise.resolve(data.alerts);
+        if (store.overview === pending) {
+          store.devices = Promise.resolve(data.devices);
+          store.alerts = Promise.resolve(data.alerts);
+        }
         return data;
       })
       .catch((err) => {
-        if (store.overview) delete store.overview;
+        if (store.overview === pending) delete store.overview;
         throw err;
       });
+    store.overview = pending;
   }
   return store.overview;
 };
@@ -187,12 +318,35 @@ export const getHistory = async (
   force = false,
 ): Promise<Point[]> => {
   const store = currentCache();
+  const revision = store.revision;
   const key = `${code}|${range.from}|${range.to}`;
+  const reqFrom = Date.parse(range.from);
+  const reqTo = Date.parse(range.to);
   if (!force) {
     const cached = store.history.get(key);
     if (cached) return cached;
+    if (Number.isFinite(reqFrom) && Number.isFinite(reqTo)) {
+      const supersets = store.deviceSeries.get(code);
+      const cover = supersets?.find((entry) => entry.fromMs <= reqFrom && entry.toMs >= reqTo);
+      if (cover) {
+        const sliced = cover.points.filter((p) => {
+          const t = Date.parse(p.time);
+          return t >= reqFrom && t <= reqTo;
+        });
+        store.history.set(key, sliced);
+        return sliced;
+      }
+    }
   }
   const points = await get<Point[]>(`/devices/${encodeURIComponent(code)}/history`, range, signal);
+  if (store.revision !== revision || currentCache() !== store) return points;
   store.history.set(key, points);
+  if (Number.isFinite(reqFrom) && Number.isFinite(reqTo)) {
+    const list = (store.deviceSeries.get(code) ?? []).filter(
+      (entry) => !(entry.fromMs >= reqFrom && entry.toMs <= reqTo),
+    );
+    list.push({ fromMs: reqFrom, toMs: reqTo, points });
+    store.deviceSeries.set(code, list);
+  }
   return points;
 };

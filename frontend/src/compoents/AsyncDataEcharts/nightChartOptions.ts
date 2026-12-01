@@ -1,16 +1,18 @@
 import type { EChartsOption } from "echarts";
 
-// Canvas charts cannot resolve the CSS variables used by the surrounding UI.
+// Canvas charts cannot resolve CSS variables directly; translate light palette stops
+// and arbitrary slate-blue RGBA alphas cleanly into the dark-mode palette.
 const nightColors: Readonly<Record<string, string>> = {
   "#3b6284": "#8abce8",
   "#47769a": "#8abce8",
   "#3b62841c": "#8abce830",
   "#3b628400": "#8abce800",
-  "rgba(59, 98, 132, 0.14)": "#8abce829",
-  "rgba(59, 98, 132, 0.01)": "#8abce803",
-  "rgba(59, 98, 132, 0.58)": "#8abce899",
+  "#adc5db": "#35516d",
+  "#668db0": "#5c8bb8",
+  "#2f5373": "#94c6f0",
   "#c57438": "#edaf7c",
   "#d95f24": "#edaf7c",
+  "#b94c19": "#efbd97",
   "#985628": "#efbd97",
   "#a85f2a": "#efbd97",
   "#b58242": "#d8a875",
@@ -18,6 +20,7 @@ const nightColors: Readonly<Record<string, string>> = {
   "#c44949": "#f49491",
   "#c83636": "#f49491",
   "#6e7d8f": "#a4b5c6",
+  "#7b8898": "#9ab0c7",
   "#5a6a82": "#adbed0",
   "#152132": "#d5e4f2",
   "#1b2530": "#e7eff7",
@@ -28,27 +31,49 @@ const nightColors: Readonly<Record<string, string>> = {
   "#e5ecf5": "#2a3d51",
   "#e7edf3": "#2a3d51",
   "#e8eef6": "#2a3d51",
-  "#f7f9fb": "#202d3d",
-  "#edf3f8": "#25384b",
-  "#2f5373": "#91c5ef",
+  "#f7f9fb": "#202e3f",
+  "#edf3f8": "#213449",
+  "#ffffff": "#1a2533",
+  "#fff": "#1a2533",
 };
 
+const accentRgbaPattern = /^rgba\(\s*59\s*,\s*98\s*,\s*132\s*,\s*([0-9.]+)\s*\)$/i;
+const inkRgbaPattern = /^rgba\(\s*21\s*,\s*33\s*,\s*50\s*,\s*([0-9.]+)\s*\)$/i;
+
+function mapColorString(raw: string): string {
+  const direct = nightColors[raw];
+  if (direct) return direct;
+  const accentMatch = raw.match(accentRgbaPattern);
+  if (accentMatch) {
+    const alpha = Math.min(1, Number(accentMatch[1]) * 1.25);
+    return `rgba(138, 188, 232, ${Number(alpha.toFixed(3))})`;
+  }
+  const inkMatch = raw.match(inkRgbaPattern);
+  if (inkMatch) {
+    return `rgba(6, 12, 20, ${inkMatch[1]})`;
+  }
+  return raw;
+}
+
 function translateColors(value: unknown, key?: string): unknown {
-  if (typeof value === "string") return nightColors[value] ?? value;
+  if (typeof value === "string") return mapColorString(value);
   if (Array.isArray(value)) {
-    // Keep large time-series and heatmap sample arrays intact.
-    if (key === "data" && value.every((item) => item === null || Array.isArray(item) || typeof item !== "object")) return value;
+    if (key === "data" && value.every((item) => item === null || Array.isArray(item) || typeof item !== "object")) {
+      return value;
+    }
     return value.map((item) => translateColors(item));
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [
-      name,
-      name === "backgroundColor" && entry === "#152132"
-        ? "#172231"
-        : name === "backgroundColor" && entry === "#ffffff"
-          ? "#1a2533"
-          : translateColors(entry, name),
-    ]));
+    return Object.fromEntries(
+      Object.entries(value).map(([name, entry]) => [
+        name,
+        name === "backgroundColor" && entry === "#152132"
+          ? "#172231"
+          : name === "backgroundColor" && entry === "#ffffff"
+            ? "#1a2533"
+            : translateColors(entry, name),
+      ]),
+    );
   }
   return value;
 }

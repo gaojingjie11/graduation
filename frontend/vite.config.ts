@@ -5,11 +5,30 @@ export default defineConfig(({ mode }) => {
   if (mode !== "thesis") {
     throw new Error("本地副本仅启用 thesis 模式，请使用 npm run dev、npm run build 或 npm run preview。");
   }
-  const proxy = { "/api/thesis": "http://127.0.0.1:8092", "/api/agent": "http://127.0.0.1:8093" };
+  const proxy = {
+    "/api/thesis": { target: "http://127.0.0.1:8092", changeOrigin: true },
+    "/api/agent": { target: "http://127.0.0.1:8093", changeOrigin: true },
+  };
   return {
     plugins: [vue()],
-    server: { host: "127.0.0.1", port: 5175, strictPort: true, proxy },
-    preview: { host: "127.0.0.1", port: 4175, strictPort: true, proxy },
+    optimizeDeps: {
+      include: [
+        "vue",
+        "vue-router",
+        "axios",
+        "@element-plus/icons-vue",
+        "echarts/core",
+        "echarts/charts",
+        "echarts/components",
+        "echarts/renderers",
+        "three",
+        "three/examples/jsm/controls/OrbitControls.js",
+        "three/examples/jsm/environments/RoomEnvironment.js",
+        "markdown-it",
+      ],
+    },
+    server: { host: "0.0.0.0", port: 5175, strictPort: true, proxy },
+    preview: { host: "0.0.0.0", port: 4175, strictPort: true, proxy },
     build: {
       outDir: "dist-thesis",
       rollupOptions: {

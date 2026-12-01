@@ -1,5 +1,5 @@
 <template>
-  <div class="scada-wrap" :class="{ 'is-dark': screen || workbenchTheme === 'dark', 'has-focus': Boolean(activeCode) }">
+  <div class="scada-wrap" :class="{ 'is-dark': workbenchTheme === 'dark', 'has-focus': Boolean(activeCode) }">
     <svg
       class="scada-svg"
       viewBox="0 0 1020 420"
@@ -11,10 +11,10 @@
           <path d="M 24 0 L 0 0 0 24" fill="none" class="grid-line" stroke-width="0.7" />
         </pattern>
         <linearGradient id="slab-heat-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="#f97316" />
-          <stop offset="55%" stop-color="#f59e0b" />
-          <stop offset="85%" stop-color="#38bdf8" />
-          <stop offset="100%" stop-color="#2254b8" />
+          <stop offset="0%" stop-color="#e8732c" />
+          <stop offset="55%" stop-color="#df9643" />
+          <stop offset="85%" stop-color="#5da8d6" />
+          <stop offset="100%" stop-color="#3b6284" />
         </linearGradient>
         <radialGradient id="furnace-heat-critical" cx="50%" cy="50%" r="60%">
           <stop offset="0%" stop-color="#f97316" stop-opacity="0.34" />
@@ -38,6 +38,10 @@
 
         <rect x="522" y="128" width="480" height="172" rx="10" class="zone-band" />
         <text x="762" y="150" text-anchor="middle" class="zone-title">热轧与层流冷却区</text>
+        <g v-if="deviceMap['HPP-01'] || deviceMap['HYD-01']">
+          <rect x="522" y="311" width="480" height="95" rx="10" class="zone-band" />
+          <text x="975" y="332" text-anchor="end" class="zone-title">轧制辅助设备</text>
+        </g>
       </g>
 
       <!-- Process flow pipes (base + animated stream + causal highlight) -->
@@ -75,6 +79,8 @@
           <path d="M 672 208 H 690" :class="pipeClass('RM-01', 'hot', 'FM-01')" />
           <path d="M 672 208 H 690" :class="flowClass('RM-01', 'hot', 'FM-01')" />
         </template>
+        <path v-if="deviceMap['HPP-01'] && deviceMap['RM-01']" d="M 548 344 V 279 H 571 V 247" :class="pipeClass('HPP-01', 'cool', 'RM-01')" />
+        <path v-if="deviceMap['HYD-01'] && deviceMap['RM-01']" d="M 688 344 V 280 H 638 V 247" :class="pipeClass('HYD-01', 'cool', 'RM-01')" />
 
         <template v-if="deviceMap['FM-01'] && deviceMap['CLP-01']">
           <path d="M 828 208 H 846" :class="pipeClass('FM-01', 'cool', 'CLP-01')" />
@@ -247,6 +253,8 @@ const layoutSlots: NodeSlot[] = [
   { code: "RM-01", x: 534, y: 169, w: 138, h: 78, kind: "mill" },
   { code: "FM-01", x: 690, y: 169, w: 138, h: 78, kind: "mill" },
   { code: "CLP-01", x: 846, y: 169, w: 142, h: 78, kind: "pump" },
+  { code: "HPP-01", x: 534, y: 344, w: 138, h: 54, kind: "pump" },
+  { code: "HYD-01", x: 690, y: 344, w: 138, h: 54, kind: "pump" },
 ];
 
 const causalNeighbors: Record<string, { peers: string[]; label?: string }> = {
@@ -255,9 +263,11 @@ const causalNeighbors: Record<string, { peers: string[]; label?: string }> = {
   "RHF-02": { peers: ["IDF-02", "RLT-01"], label: "排烟与出炉关联 · RHF-02 ↔ IDF-02" },
   "IDF-02": { peers: ["RHF-02"], label: "排烟支路 · IDF-02 ↔ RHF-02" },
   "RLT-01": { peers: ["RHF-01", "RHF-02", "RM-01"], label: "出炉接坯输送链路" },
-  "RM-01": { peers: ["RLT-01", "FM-01"], label: "粗轧—精轧连轧链路" },
+  "RM-01": { peers: ["RLT-01", "HPP-01", "HYD-01", "FM-01"], label: "粗轧—精轧连轧链路" },
   "FM-01": { peers: ["RM-01", "CLP-01"], label: "精轧—层流冷却链路" },
   "CLP-01": { peers: ["FM-01"], label: "层流冷却出口链路" },
+  "HPP-01": { peers: ["RM-01"], label: "粗轧前高压水除鳞" },
+  "HYD-01": { peers: ["RM-01"], label: "粗轧液压供给" },
 };
 
 const deviceMap = computed(() =>
@@ -332,34 +342,34 @@ function open(code: string) {
 
 <style scoped>
 .scada-wrap {
-  --bg: #f6f9fd;
-  --grid: #e3ebf6;
-  --zone: #edf3fb;
-  --zone-border: #d7e2f1;
-  --zone-text: #556c8a;
-  --pipe: #cbd9ea;
+  --bg: #f6f9fb;
+  --grid: #e4ebf2;
+  --zone: #edf2f7;
+  --zone-border: #d6e0eb;
+  --zone-text: #5a6f85;
+  --pipe: #cbd7e4;
   --node-bg: #ffffff;
-  --node-border: #ccd9ea;
-  --node-text: #152132;
-  --node-muted: #5a6a82;
-  --inspector-bg: #eef4fc;
-  --inspector-border: #cfe0f4;
+  --node-border: #cdd9e6;
+  --node-text: #1a2430;
+  --node-muted: #64768a;
+  --inspector-bg: #eff4f9;
+  --inspector-border: #d2dfec;
   display: grid;
   gap: 10px;
 }
 .scada-wrap.is-dark {
-  --bg: #0f1929;
-  --grid: #192b44;
-  --zone: #13233b;
-  --zone-border: #253b5b;
-  --zone-text: #84a2ca;
-  --pipe: #294162;
-  --node-bg: #162842;
-  --node-border: #324e76;
-  --node-text: #f0f5fc;
-  --node-muted: #98aecb;
-  --inspector-bg: #13233b;
-  --inspector-border: #2b4569;
+  --bg: #131d29;
+  --grid: #1c2b3d;
+  --zone: #172434;
+  --zone-border: #293d54;
+  --zone-text: #8da8c4;
+  --pipe: #2b4058;
+  --node-bg: #1b2839;
+  --node-border: #344b64;
+  --node-text: #eaf1f8;
+  --node-muted: #9ab0c6;
+  --inspector-bg: #172434;
+  --inspector-border: #2c425b;
 }
 .scada-svg {
   width: 100%;
@@ -375,8 +385,8 @@ function open(code: string) {
 .pipes { pointer-events: none; }
 
 .pipe-base { fill: none; stroke: var(--pipe); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; transition: stroke 0.2s, opacity 0.2s; }
-.pipe-base.is-lit { stroke: #9bb8ea; }
-.scada-wrap.is-dark .pipe-base.is-lit { stroke: #446ca8; }
+.pipe-base.is-lit { stroke: #8eb2d4; }
+.scada-wrap.is-dark .pipe-base.is-lit { stroke: #4b749c; }
 .pipe-flow {
   fill: none;
   stroke-width: 2.5;
@@ -388,9 +398,9 @@ function open(code: string) {
 }
 .scada-wrap.has-focus .pipe-flow:not(.is-lit) { opacity: 0.28; }
 .pipe-flow.is-lit { stroke-width: 3.4; animation-duration: 0.9s; }
-.pipe-flow.hot { stroke: #e8692c; }
-.pipe-flow.flue { stroke: #c2803a; animation-duration: 1.8s; }
-.pipe-flow.cool { stroke: #2589d8; animation-duration: 1.05s; }
+.pipe-flow.hot { stroke: #d47436; }
+.pipe-flow.flue { stroke: #b87e3e; animation-duration: 1.8s; }
+.pipe-flow.cool { stroke: #498eb8; animation-duration: 1.05s; }
 
 .billet-track { pointer-events: none; }
 .spine-guide { stroke: transparent; }
@@ -414,14 +424,14 @@ function open(code: string) {
 .scada-node:hover .node-bg,
 .scada-node:focus-visible .node-bg,
 .scada-node.is-selected .node-bg {
-  stroke: #2254b8;
+  stroke: #3b6284;
   stroke-width: 2.3;
-  filter: drop-shadow(0 6px 14px rgba(34, 84, 184, 0.22));
+  filter: drop-shadow(0 6px 14px rgba(59, 98, 132, 0.2));
 }
 .scada-wrap.is-dark .scada-node:hover .node-bg,
 .scada-wrap.is-dark .scada-node.is-selected .node-bg {
-  stroke: #7aa7ff;
-  filter: drop-shadow(0 0 14px rgba(122, 167, 255, 0.34));
+  stroke: #8abce8;
+  filter: drop-shadow(0 0 14px rgba(138, 188, 232, 0.28));
 }
 
 .node-accent { fill: #1e7a58; }
@@ -444,8 +454,8 @@ function open(code: string) {
 .history-dot { fill: #d95f24; opacity: 0.85; }
 .node-code { fill: var(--node-muted); font: 600 10px ui-monospace, monospace; }
 .node-name { fill: var(--node-text); font-size: 12px; font-weight: 700; }
-.node-metric { fill: #2254b8; font: 700 11.5px ui-monospace, monospace; }
-.scada-wrap.is-dark .node-metric { fill: #7aa7ff; }
+.node-metric { fill: #3b6284; font: 700 11.5px ui-monospace, monospace; }
+.scada-wrap.is-dark .node-metric { fill: #8abce8; }
 .node-status { fill: #1e7a58; font-size: 10.5px; font-weight: 700; }
 .scada-node.warning .node-status { fill: #b45309; }
 .scada-node.critical .node-status { fill: #b91c1c; }
@@ -477,8 +487,8 @@ function open(code: string) {
 .inspector-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .inspector-title code { color: var(--node-muted); font-size: 11px; }
 .inspector-area { padding: 1px 6px; border-radius: 4px; background: var(--node-bg); border: 1px solid var(--node-border); font-size: 11px; color: var(--node-muted); }
-.inspector-coupling { padding: 1px 7px; border-radius: 999px; background: #2254b81a; color: #2254b8; font-size: 11px; font-weight: 600; }
-.scada-wrap.is-dark .inspector-coupling { background: #7aa7ff24; color: #9ec0ff; }
+.inspector-coupling { padding: 1px 7px; border-radius: 999px; background: rgba(59, 98, 132, 0.12); color: #3b6284; font-size: 11px; font-weight: 600; }
+.scada-wrap.is-dark .inspector-coupling { background: rgba(138, 188, 232, 0.16); color: #9ec8ef; }
 .inspector-history { padding: 1px 7px; border-radius: 999px; background: #d95f241f; color: #c9521a; font-size: 11px; font-weight: 600; }
 .scada-wrap.is-dark .inspector-history { color: #fbbf24; }
 .inspector-metrics { display: flex; flex-wrap: wrap; gap: 8px 14px; }

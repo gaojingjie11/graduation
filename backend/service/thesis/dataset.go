@@ -3,24 +3,27 @@ package thesis
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
 
 const (
-	Workshop         = "热轧一线"
-	SampleInterval   = 5 * time.Minute
-	samples          = 7 * 24 * time.Hour / SampleInterval
-	earlierSamples   = 5 * 24 * time.Hour / SampleInterval
-	fanDropIndex     = 366
-	overheatIndex    = 372
-	fanMinimumRPM    = 1000
-	reheatTempOffset = 390
-	furnaceMaxTemp   = 850 + reheatTempOffset
-	minRollerSpeed   = 0.9
-	maxRoughCurrent  = 840
-	minFinishSpeed   = 7
-	minCoolingFlow   = 620
+	Workshop             = "热轧一线"
+	SampleInterval       = 5 * time.Minute
+	samples              = 7 * 24 * time.Hour / SampleInterval
+	earlierSamples       = 5 * 24 * time.Hour / SampleInterval
+	fanDropIndex         = 366
+	overheatIndex        = 372
+	fanMinimumRPM        = 1000
+	reheatTempOffset     = 390
+	furnaceMaxTemp       = 850 + reheatTempOffset
+	minRollerSpeed       = 0.9
+	maxRoughCurrent      = 840
+	minFinishSpeed       = 7
+	minCoolingFlow       = 620
+	minDescalingPressure = 16.0
+	minHydraulicPressure = 13.5
 )
 
 const (
@@ -29,34 +32,49 @@ const (
 	// ReheatFurnace2Code identifies the reference furnace.
 	ReheatFurnace2Code = "RHF-02"
 	// InducedDraftFanCode identifies the exhaust fan serving furnace 1.
-	InducedDraftFanCode = "IDF-01"
-	draftFan2Code       = "IDF-02"
-	rollerTableCode     = "RLT-01"
-	roughingMillCode    = "RM-01"
-	finishingMillCode   = "FM-01"
-	coolingPumpCode     = "CLP-01"
+	InducedDraftFanCode  = "IDF-01"
+	draftFan2Code        = "IDF-02"
+	descalingPumpCode    = "HPP-01"
+	rollerTableCode      = "RLT-01"
+	roughingMillCode     = "RM-01"
+	finishingMillCode    = "FM-01"
+	coolingPumpCode      = "CLP-01"
+	hydraulicStationCode = "HYD-01"
+)
+
+// ThresholdDirection describes which side of a threshold is a breach.
+type ThresholdDirection string
+
+const (
+	// AboveThreshold is breached by readings greater than the limit.
+	AboveThreshold ThresholdDirection = "above"
+	// BelowThreshold is breached by readings less than the limit.
+	BelowThreshold ThresholdDirection = "below"
 )
 
 var replayStart = time.Date(2026, 11, 2, 8, 0, 0, 0, time.FixedZone("UTC+8", 8*60*60))
 
 // Metric describes a measurement and its alert threshold, when configured.
 type Metric struct {
-	Key       string   `json:"key"`
-	Name      string   `json:"name"`
-	Unit      string   `json:"unit"`
-	Threshold *float64 `json:"threshold,omitempty"`
+	Key       string             `json:"key"`
+	Name      string             `json:"name"`
+	Unit      string             `json:"unit"`
+	Threshold *float64           `json:"threshold,omitempty"`
+	Direction ThresholdDirection `json:"direction,omitempty"`
 }
 
 // Device is a workshop asset and its last observation in the replay.
 type Device struct {
-	Code      string             `json:"code"`
-	Name      string             `json:"name"`
-	Type      string             `json:"type"`
-	Area      string             `json:"area"`
-	Status    string             `json:"status"`
-	UpdatedAt time.Time          `json:"updatedAt"`
-	Metrics   []Metric           `json:"metrics"`
-	Latest    map[string]float64 `json:"latest"`
+	Group       *AssetGroup        `json:"group,omitempty"`
+	Permissions []string           `json:"permissions,omitempty"`
+	Code        string             `json:"code"`
+	Name        string             `json:"name"`
+	Type        string             `json:"type"`
+	Area        string             `json:"area"`
+	Status      string             `json:"status"`
+	UpdatedAt   time.Time          `json:"updatedAt"`
+	Metrics     []Metric           `json:"metrics"`
+	Latest      map[string]float64 `json:"latest"`
 }
 
 // Point contains the measurements from one sample.
@@ -67,18 +85,18 @@ type Point struct {
 
 // Alert records a threshold breach and the sample that triggered it.
 type Alert struct {
-	ID         string    `json:"id"`
-	DeviceCode string    `json:"deviceCode"`
-	DeviceName string    `json:"deviceName"`
-	Title      string    `json:"title"`
-	Severity   string    `json:"severity"`
-	OccurredAt time.Time `json:"occurredAt"`
-	Metric     string    `json:"metric"`
-	Value      float64   `json:"value"`
-	Threshold  float64   `json:"threshold"`
-	Unit       string    `json:"unit"`
-	Direction  string    `json:"direction"`
-	Action     string    `json:"action"`
+	ID         string             `json:"id"`
+	DeviceCode string             `json:"deviceCode"`
+	DeviceName string             `json:"deviceName"`
+	Title      string             `json:"title"`
+	Severity   string             `json:"severity"`
+	OccurredAt time.Time          `json:"occurredAt"`
+	Metric     string             `json:"metric"`
+	Value      float64            `json:"value"`
+	Threshold  float64            `json:"threshold"`
+	Unit       string             `json:"unit"`
+	Direction  ThresholdDirection `json:"direction"`
+	Action     string             `json:"action"`
 }
 
 // Dataset owns the immutable workshop replay.
@@ -95,12 +113,13 @@ func NewDataset() Dataset {
 	maxTemp, minRPM := float64(furnaceMaxTemp), float64(fanMinimumRPM)
 	rollerLimit, roughLimit := float64(minRollerSpeed), float64(maxRoughCurrent)
 	finishLimit, coolingLimit := float64(minFinishSpeed), float64(minCoolingFlow)
+	descalingLimit, hydraulicLimit := minDescalingPressure, minHydraulicPressure
 	furnaceMetrics := []Metric{
-		{Key: "temperature", Name: "均热段温度", Unit: "°C", Threshold: &maxTemp},
+		{Key: "temperature", Name: "均热段温度", Unit: "°C", Threshold: &maxTemp, Direction: AboveThreshold},
 		{Key: "pressure", Name: "烟道静压", Unit: "Pa"},
 	}
 	fanMetrics := []Metric{
-		{Key: "rpm", Name: "风机转速", Unit: "rpm", Threshold: &minRPM},
+		{Key: "rpm", Name: "风机转速", Unit: "rpm", Threshold: &minRPM, Direction: BelowThreshold},
 		{Key: "current", Name: "电机电流", Unit: "A"},
 	}
 	d := Dataset{
@@ -109,28 +128,36 @@ func NewDataset() Dataset {
 			{Code: ReheatFurnace2Code, Name: "2 号步进梁加热炉", Type: "步进梁加热炉", Area: "板坯加热", Metrics: furnaceMetrics},
 			{Code: InducedDraftFanCode, Name: "1 号炉烟气引风机", Type: "烟气引风机", Area: "烟气系统", Metrics: fanMetrics},
 			{Code: draftFan2Code, Name: "2 号炉烟气引风机", Type: "烟气引风机", Area: "烟气系统", Metrics: fanMetrics},
+			{Code: descalingPumpCode, Name: "高压除鳞泵", Type: "除鳞泵", Area: "轧制输送", Metrics: []Metric{
+				{Key: "pressure", Name: "出口压力", Unit: "MPa", Threshold: &descalingLimit, Direction: BelowThreshold},
+				{Key: "flow", Name: "除鳞流量", Unit: "m³/h"},
+			}},
 			{Code: rollerTableCode, Name: "出炉输送辊道", Type: "辊道", Area: "轧制输送", Metrics: []Metric{
-				{Key: "speed", Name: "输送速度", Unit: "m/s", Threshold: &rollerLimit},
+				{Key: "speed", Name: "输送速度", Unit: "m/s", Threshold: &rollerLimit, Direction: BelowThreshold},
 				{Key: "current", Name: "电机电流", Unit: "A"},
 			}},
 			{Code: roughingMillCode, Name: "粗轧机组", Type: "粗轧机", Area: "轧制输送", Metrics: []Metric{
-				{Key: "current", Name: "主电机电流", Unit: "A", Threshold: &roughLimit},
+				{Key: "current", Name: "主电机电流", Unit: "A", Threshold: &roughLimit, Direction: AboveThreshold},
 				{Key: "force", Name: "轧制力", Unit: "kN"},
 			}},
 			{Code: finishingMillCode, Name: "精轧机组", Type: "精轧机", Area: "轧制输送", Metrics: []Metric{
-				{Key: "speed", Name: "带钢速度", Unit: "m/s", Threshold: &finishLimit},
+				{Key: "speed", Name: "带钢速度", Unit: "m/s", Threshold: &finishLimit, Direction: BelowThreshold},
 				{Key: "current", Name: "主电机电流", Unit: "A"},
 			}},
 			{Code: coolingPumpCode, Name: "层流冷却供水泵", Type: "供水泵", Area: "层流冷却", Metrics: []Metric{
-				{Key: "flow", Name: "供水流量", Unit: "m³/h", Threshold: &coolingLimit},
+				{Key: "flow", Name: "供水流量", Unit: "m³/h", Threshold: &coolingLimit, Direction: BelowThreshold},
 				{Key: "pressure", Name: "出口压力", Unit: "MPa"},
 			}},
+			{Code: hydraulicStationCode, Name: "粗轧液压站", Type: "液压站", Area: "轧制输送", Metrics: []Metric{
+				{Key: "pressure", Name: "系统油压", Unit: "MPa", Threshold: &hydraulicLimit, Direction: BelowThreshold},
+				{Key: "temperature", Name: "液压油温", Unit: "°C"},
+			}},
 		},
-		History: make(map[string][]Point, 8),
-		Alerts:  make([]Alert, 0, 7),
-		Start:   replayStart,
-		End:     replayStart.Add((samples - 1) * SampleInterval),
+		Alerts: make([]Alert, 0, 7),
+		Start:  replayStart,
+		End:    replayStart.Add((samples - 1) * SampleInterval),
 	}
+	d.History = make(map[string][]Point, len(d.Devices))
 	for i := range d.Devices {
 		device := &d.Devices[i]
 		points := generatePoints(device.Code)
@@ -143,20 +170,20 @@ func NewDataset() Dataset {
 
 	d.addAlert(Alert{
 		ID: "ALM-002", DeviceCode: ReheatFurnace1Code, Title: "加热炉均热段温度超上限", Severity: "critical",
-		Metric: "temperature", Direction: "above",
+		Metric: "temperature",
 		Action: "核对均热段温度设定和燃烧记录，再对照同期烟道静压与引风机转速。",
 	})
 	d.addAlert(Alert{
 		ID: "ALM-001", DeviceCode: InducedDraftFanCode, Title: "烟气引风机转速低于下限", Severity: "warning",
-		Metric: "rpm", Direction: "below",
+		Metric: "rpm",
 		Action: "核对引风机转速反馈、变频器频率和电机电流，再查看 1 号加热炉烟道静压。",
 	})
 	for _, alert := range []Alert{
-		{ID: "ALM-003", DeviceCode: draftFan2Code, Title: "2 号炉引风机转速偏低", Severity: "warning", Metric: "rpm", Direction: "below", Action: "核对转速反馈、电机电流和该时段运行记录。"},
-		{ID: "ALM-004", DeviceCode: rollerTableCode, Title: "出炉辊道输送速度偏低", Severity: "warning", Metric: "speed", Direction: "below", Action: "对照出炉节拍和辊道驱动电流，核实低速时段。"},
-		{ID: "ALM-005", DeviceCode: roughingMillCode, Title: "粗轧主电机电流偏高", Severity: "critical", Metric: "current", Direction: "above", Action: "核对同期轧制力、机组负载和生产记录。"},
-		{ID: "ALM-006", DeviceCode: finishingMillCode, Title: "精轧带钢速度偏低", Severity: "warning", Metric: "speed", Direction: "below", Action: "核对当时的带钢速度与主电机电流。"},
-		{ID: "ALM-007", DeviceCode: coolingPumpCode, Title: "层流冷却供水流量偏低", Severity: "warning", Metric: "flow", Direction: "below", Action: "对照供水压力、流量和泵组运行记录。"},
+		{ID: "ALM-003", DeviceCode: draftFan2Code, Title: "2 号炉引风机转速偏低", Severity: "warning", Metric: "rpm", Action: "核对转速反馈、电机电流和该时段运行记录。"},
+		{ID: "ALM-004", DeviceCode: rollerTableCode, Title: "出炉辊道输送速度偏低", Severity: "warning", Metric: "speed", Action: "对照出炉节拍和辊道驱动电流，核实低速时段。"},
+		{ID: "ALM-005", DeviceCode: roughingMillCode, Title: "粗轧主电机电流偏高", Severity: "critical", Metric: "current", Action: "核对同期轧制力、机组负载和生产记录。"},
+		{ID: "ALM-006", DeviceCode: finishingMillCode, Title: "精轧带钢速度偏低", Severity: "warning", Metric: "speed", Action: "核对当时的带钢速度与主电机电流。"},
+		{ID: "ALM-007", DeviceCode: coolingPumpCode, Title: "层流冷却供水流量偏低", Severity: "warning", Metric: "flow", Action: "对照供水压力、流量和泵组运行记录。"},
 	} {
 		d.addAlert(alert)
 	}
@@ -197,6 +224,8 @@ func generatePoints(code string) []Point {
 			if i >= 490 && i < 514 {
 				values["rpm"], values["current"] = round(860+25*slow), round(12+0.6*fast)
 			}
+		case descalingPumpCode:
+			values["pressure"], values["flow"] = round(19.4+0.8*slow+0.2*fast), round(182+11*slow)
 		case rollerTableCode:
 			values["speed"], values["current"] = round(1.8+0.24*slow), round(44+4*fast)
 			if i >= 820 && i < 838 {
@@ -217,6 +246,8 @@ func generatePoints(code string) []Point {
 			if i >= 1944 {
 				values["flow"], values["pressure"] = round(553+21*slow), math.Round((0.5+0.04*fast)*100)/100
 			}
+		case hydraulicStationCode:
+			values["pressure"], values["temperature"] = round(16.2+0.4*fast), round(46+2.4*slow)
 		}
 		points = append(points, Point{Time: replayStart.Add(time.Duration(i) * SampleInterval), Values: values})
 	}
@@ -229,13 +260,17 @@ func (d *Dataset) addAlert(alert Alert) {
 		if device.Code != alert.DeviceCode {
 			continue
 		}
-		for _, metric := range device.Metrics {
-			if metric.Key == alert.Metric && metric.Threshold != nil {
-				alert.Threshold = *metric.Threshold
-				alert.Unit = metric.Unit
-				break
-			}
+		metricIndex := slices.IndexFunc(device.Metrics, func(metric Metric) bool { return metric.Key == alert.Metric })
+		if metricIndex < 0 {
+			return
 		}
+		metric := device.Metrics[metricIndex]
+		if metric.Threshold == nil {
+			return
+		}
+		alert.Threshold = *metric.Threshold
+		alert.Direction = metric.Direction
+		alert.Unit = metric.Unit
 		for _, point := range d.History[device.Code] {
 			value := point.Values[alert.Metric]
 			if breachesThreshold(alert, value) {
@@ -253,8 +288,8 @@ func (d *Dataset) addAlert(alert Alert) {
 }
 
 func breachesThreshold(alert Alert, value float64) bool {
-	return (alert.Direction == "above" && value > alert.Threshold) ||
-		(alert.Direction == "below" && value < alert.Threshold)
+	return (alert.Direction == AboveThreshold && value > alert.Threshold) ||
+		(alert.Direction == BelowThreshold && value < alert.Threshold)
 }
 
 func round(value float64) float64 {

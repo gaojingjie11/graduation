@@ -32,13 +32,16 @@ func main() {
 		log.Fatal("connect local account database failed")
 	}
 	defer accounts.Close()
+	if err := accounts.InitializeAccess(ctx, data.NewDataset().Devices); err != nil {
+		log.Fatalf("initialize access control: %v", err)
+	}
 	for _, seed := range []struct{ username, env, role, name string }{
 		{"admin", "THESIS_ADMIN_PASSWORD", "operator", "管理员"},
 		{"operator", "THESIS_OPERATOR_PASSWORD", "operator", "运维员"},
 		{"viewer", "THESIS_VIEWER_PASSWORD", "viewer", "巡检员"},
 	} {
 		if password := os.Getenv(seed.env); password != "" {
-			if err := accounts.Create(ctx, seed.username, password, seed.role, seed.name); err != nil {
+			if err := accounts.CreateInitial(ctx, seed.username, password, seed.role, seed.name); err != nil {
 				log.Fatalf("initialize local account %s failed", seed.username)
 			}
 		}

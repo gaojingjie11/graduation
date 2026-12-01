@@ -22,7 +22,7 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		users[role] = data.User{Username: role, Role: role, Name: role, PasswordHash: hash}
+		users[role] = data.User{Username: role, Name: role, PasswordHash: hash}
 	}
 	engine, err := NewEngine(users)
 	if err != nil {
@@ -34,10 +34,10 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 		devices       int
 		samples       int
 		alerts        int
-		coolingStatus int
+		historyStatus int
 	}{
-		{account: "operator", password: "test-operator-password", devices: 8, samples: 16128, alerts: 7, coolingStatus: http.StatusOK},
-		{account: "viewer", password: "test-viewer-password", devices: 1, samples: 2016, alerts: 0, coolingStatus: http.StatusForbidden},
+		{account: "operator", password: "test-operator-password", devices: 10, samples: 20160, alerts: 7, historyStatus: http.StatusOK},
+		{account: "viewer", password: "test-viewer-password", devices: 1, samples: 2016, alerts: 0, historyStatus: http.StatusForbidden},
 	} {
 		t.Run(tc.account, func(t *testing.T) {
 			login := httptest.NewRecorder()
@@ -77,9 +77,10 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 			}
 			var summary struct {
 				Data struct {
-					Devices int `json:"deviceCount"`
-					Samples int `json:"sampleCount"`
-					Alerts  int `json:"alertCount"`
+					Devices int           `json:"deviceCount"`
+					Samples int           `json:"sampleCount"`
+					Alerts  int           `json:"alertCount"`
+					Items   []data.Device `json:"devices"`
 				} `json:"data"`
 			}
 			if err := json.Unmarshal(overview.Body.Bytes(), &summary); err != nil {
@@ -88,12 +89,27 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 			if summary.Data.Devices != tc.devices || summary.Data.Samples != tc.samples || summary.Data.Alerts != tc.alerts {
 				t.Fatalf("got summary %+v, want %d devices, %d samples, %d alerts", summary.Data, tc.devices, tc.samples, tc.alerts)
 			}
-			history := httptest.NewRecorder()
-			request = httptest.NewRequest(http.MethodGet, "/api/thesis/devices/CLP-01/history", nil)
-			request.Header.Set("Authorization", "Bearer "+session.Data.Token)
-			engine.ServeHTTP(history, request)
-			if history.Code != tc.coolingStatus {
-				t.Fatalf("cooling history status = %d, want %d", history.Code, tc.coolingStatus)
+			for _, device := range summary.Data.Items {
+				for _, metric := range device.Metrics {
+					if metric.Threshold == nil && metric.Direction != "" {
+						t.Errorf("%s/%s: direction without threshold", device.Code, metric.Key)
+					}
+					if metric.Threshold != nil && metric.Direction != data.AboveThreshold && metric.Direction != data.BelowThreshold {
+						t.Errorf("%s/%s: threshold direction = %q, want above or below", device.Code, metric.Key, metric.Direction)
+					}
+					if device.Code == data.ReheatFurnace2Code && metric.Key == "temperature" && metric.Direction != data.AboveThreshold {
+						t.Errorf("%s/temperature: direction = %q, want above even with no historical alarm", device.Code, metric.Direction)
+					}
+				}
+			}
+			for _, code := range []string{"CLP-01", "HPP-01", "HYD-01"} {
+				history := httptest.NewRecorder()
+				request = httptest.NewRequest(http.MethodGet, "/api/thesis/devices/"+code+"/history", nil)
+				request.Header.Set("Authorization", "Bearer "+session.Data.Token)
+				engine.ServeHTTP(history, request)
+				if history.Code != tc.historyStatus {
+					t.Errorf("%s history status = %d, want %d", code, history.Code, tc.historyStatus)
+				}
 			}
 		})
 	}
@@ -120,7 +136,7 @@ func TestLoginRejectsInvalidCredentialsAndDatabaseFailure(t *testing.T) {
 		body   string
 		status int
 	}{
-		{name: "wrong password", store: testAccounts{"admin": {Username: "admin", Role: "operator", PasswordHash: hash}}, body: `{"username":"admin","password":"incorrect"}`, status: http.StatusUnauthorized},
+		{name: "wrong password", store: testAccounts{"admin": {Username: "admin", PasswordHash: hash}}, body: `{"username":"admin","password":"incorrect"}`, status: http.StatusUnauthorized},
 		{name: "unknown user", store: testAccounts{}, body: `{"username":"admin","password":"test-admin-password"}`, status: http.StatusUnauthorized},
 		{name: "database unavailable", store: failingAccounts{}, body: `{"username":"admin","password":"test-admin-password"}`, status: http.StatusServiceUnavailable},
 	} {
@@ -144,4 +160,199 @@ type failingAccounts struct{}
 
 func (failingAccounts) Find(context.Context, string) (data.User, error) {
 	return data.User{}, errors.New("database unavailable")
+}
+
+func (a testAccounts) ResolveAccess(ctx context.Context, username string) (data.Access, error) {
+	_, err := a.Find(ctx, username)
+	if err != nil {
+		return data.Access{}, err
+	}
+	permissions := []string{data.ReadAssets, data.ReadTelemetry, data.ReadAlarms, data.UseAnalysis}
+	access := data.Access{Permissions: permissions, Devices: make(map[string]data.DeviceAccess)}
+	for _, device := range data.NewDataset().Devices {
+		if username == "operator" || device.Code == data.ReheatFurnace2Code {
+			access.Devices[device.Code] = data.DeviceAccess{Permissions: permissions}
+		}
+	}
+	return access, nil
+}
+
+func (failingAccounts) ResolveAccess(context.Context, string) (data.Access, error) {
+	return data.Access{}, errors.New("database unavailable")
+}
+
+type scopedTestAccounts struct {
+	testAccounts
+	access data.Access
+}
+
+func (a scopedTestAccounts) ResolveAccess(context.Context, string) (data.Access, error) {
+	return a.access, nil
+}
+
+func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("local-test-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := scopedTestAccounts{
+		testAccounts: testAccounts{"mixed": {Username: "mixed", PasswordHash: hash}},
+		access: data.Access{
+			Permissions: []string{data.ReadAssets, data.ReadTelemetry, data.UseAnalysis},
+			Devices: map[string]data.DeviceAccess{
+				"RHF-01": {Permissions: []string{data.ReadAssets, data.ReadTelemetry}},
+				"IDF-01": {Permissions: []string{data.ReadAssets, data.ReadTelemetry, data.UseAnalysis}},
+				"CLP-01": {Permissions: []string{data.ReadAssets, data.UseAnalysis}},
+			},
+		},
+	}
+	engine, err := NewEngine(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginRequest := httptest.NewRequest(http.MethodPost, "/api/thesis/login",
+		strings.NewReader(`{"username":"mixed","password":"local-test-password"}`))
+	loginRequest.Header.Set("Content-Type", "application/json")
+	login := httptest.NewRecorder()
+	engine.ServeHTTP(login, loginRequest)
+	var response struct{ Data struct{ Token string } }
+	if err := json.Unmarshal(login.Body.Bytes(), &response); err != nil || response.Data.Token == "" {
+		t.Fatalf("login status %d (%v)", login.Code, err)
+	}
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/devices/RHF-01/history", http.StatusOK},
+		{"/agent/devices/RHF-01/history", http.StatusForbidden},
+		{"/agent/devices/IDF-01/history", http.StatusOK},
+		{"/agent/devices/CLP-01/history", http.StatusForbidden},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/thesis"+tc.path, nil)
+		r.Header.Set("Authorization", "Bearer "+response.Data.Token)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Errorf("%s: got %d, want %d", tc.path, w.Code, tc.status)
+		}
+	}
+}
+
+type mutablePasswordAccounts struct {
+	user   data.User
+	access data.Access
+}
+
+func (m *mutablePasswordAccounts) Find(_ context.Context, username string) (data.User, error) {
+	if username != m.user.Username {
+		return data.User{}, data.ErrUserNotFound
+	}
+	return m.user, nil
+}
+
+func (m *mutablePasswordAccounts) ResolveAccess(context.Context, string) (data.Access, error) {
+	return m.access, nil
+}
+
+func (m *mutablePasswordAccounts) Profile(context.Context, string) (data.AccountProfile, error) {
+	return data.AccountProfile{
+		Permissions: []data.AccessPermission{{ID: data.ReadAssets, Name: "设备档案与工况", Scope: "device"}},
+		Grants:      []data.ProfileGrant{{ID: "1", RoleID: "viewer", RoleName: "巡检员", DeviceCode: "RHF-02", Permissions: []string{data.ReadAssets}}},
+	}, nil
+}
+
+func (m *mutablePasswordAccounts) UpdatePersonalPassword(_ context.Context, user data.User, currentPassword, newPassword string) (int64, error) {
+	if bcrypt.CompareHashAndPassword(m.user.PasswordHash, []byte(currentPassword)) != nil {
+		return 0, data.ErrWrongCurrentPassword
+	}
+	if currentPassword == newPassword {
+		return 0, data.ErrPasswordUnchanged
+	}
+	if len(newPassword) < 8 || len(newPassword) > 72 {
+		return 0, data.ErrInvalidAccess
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.MinCost)
+	if err != nil {
+		return 0, err
+	}
+	m.user.PasswordHash = hash
+	m.user.CredentialVersion = user.CredentialVersion + 1
+	return m.user.CredentialVersion, nil
+}
+
+func TestPersonalProfileAndPasswordUpdateRevokesOldSession(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("initial-pass-123"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &mutablePasswordAccounts{
+		user: data.User{Username: "operator", Name: "运维员", PasswordHash: hash, CredentialVersion: 1},
+		access: data.Access{
+			Permissions: []string{data.ReadAssets},
+			Devices:     map[string]data.DeviceAccess{"RHF-02": {Permissions: []string{data.ReadAssets}}},
+		},
+	}
+	engine, err := NewEngine(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/thesis/login", strings.NewReader(`{"username":"operator","password":"initial-pass-123"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRes := httptest.NewRecorder()
+	engine.ServeHTTP(loginRes, loginReq)
+	var loginBody struct{ Data struct{ Token string } }
+	if err := json.Unmarshal(loginRes.Body.Bytes(), &loginBody); err != nil || loginBody.Data.Token == "" {
+		t.Fatalf("login failed: %d %v", loginRes.Code, err)
+	}
+	oldToken := loginBody.Data.Token
+
+	// GET /profile succeeds
+	profReq := httptest.NewRequest(http.MethodGet, "/api/thesis/profile", nil)
+	profReq.Header.Set("Authorization", "Bearer "+oldToken)
+	profRes := httptest.NewRecorder()
+	engine.ServeHTTP(profRes, profReq)
+	if profRes.Code != http.StatusOK {
+		t.Fatalf("profile status = %d, want 200", profRes.Code)
+	}
+
+	// Wrong current password rejected
+	badReq := httptest.NewRequest(http.MethodPut, "/api/thesis/session/personal-password",
+		strings.NewReader(`{"currentPassword":"wrong-password","newPassword":"updated-pass-456"}`))
+	badReq.Header.Set("Authorization", "Bearer "+oldToken)
+	badReq.Header.Set("Content-Type", "application/json")
+	badRes := httptest.NewRecorder()
+	engine.ServeHTTP(badRes, badReq)
+	if badRes.Code != http.StatusBadRequest {
+		t.Fatalf("wrong password status = %d, want 400", badRes.Code)
+	}
+
+	// Valid password update returns new token and revokes oldToken
+	okReq := httptest.NewRequest(http.MethodPut, "/api/thesis/session/personal-password",
+		strings.NewReader(`{"currentPassword":"initial-pass-123","newPassword":"updated-pass-456"}`))
+	okReq.Header.Set("Authorization", "Bearer "+oldToken)
+	okReq.Header.Set("Content-Type", "application/json")
+	okRes := httptest.NewRecorder()
+	engine.ServeHTTP(okRes, okReq)
+	var updBody struct{ Data struct{ Token string } }
+	if okRes.Code != http.StatusOK || json.Unmarshal(okRes.Body.Bytes(), &updBody) != nil || updBody.Data.Token == "" {
+		t.Fatalf("update password failed: %d %s", okRes.Code, okRes.Body.String())
+	}
+
+	staleCheck := httptest.NewRequest(http.MethodGet, "/api/thesis/session", nil)
+	staleCheck.Header.Set("Authorization", "Bearer "+oldToken)
+	staleRes := httptest.NewRecorder()
+	engine.ServeHTTP(staleRes, staleCheck)
+	if staleRes.Code != http.StatusUnauthorized {
+		t.Fatalf("stale token status = %d, want 401", staleRes.Code)
+	}
+
+	freshCheck := httptest.NewRequest(http.MethodGet, "/api/thesis/session", nil)
+	freshCheck.Header.Set("Authorization", "Bearer "+updBody.Data.Token)
+	freshRes := httptest.NewRecorder()
+	engine.ServeHTTP(freshRes, freshCheck)
+	if freshRes.Code != http.StatusOK {
+		t.Fatalf("fresh token status = %d, want 200", freshRes.Code)
+	}
 }

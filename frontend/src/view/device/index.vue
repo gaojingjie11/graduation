@@ -1,9 +1,8 @@
 <template>
-  <section class="device-page" v-loading="busy">
+  <section class="device-page" v-loading="busy" aria-label="设备列表">
     <header class="device-bar">
       <div class="bar-left">
-        <h1>设备</h1>
-        <span v-if="!busy && !error" class="count mono">{{ filtered.length }}</span>
+        <span v-if="!busy && !error" class="count mono">{{ filtered.length }} 台设备</span>
       </div>
 
       <div class="bar-controls">
@@ -19,6 +18,10 @@
           </button>
         </div>
 
+        <el-select v-if="groups.length" v-model="selectedGroup" size="small" aria-label="按设备分组筛选" class="group-filter">
+          <el-option label="全部设备组" value="" />
+          <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
+        </el-select>
         <el-input
           v-model="keyword"
           clearable
@@ -79,7 +82,7 @@
               </div>
             </div>
 
-            <div v-if="card.metric" class="card-trend">
+            <div v-if="card.metric && deviceAllows(card.device, permission.telemetry)" class="card-trend">
               <div class="trend-caption">
                 <span title="截至末次采样的 12 小时">12 小时趋势</span>
                 <span v-if="card.metric.threshold !== undefined && card.trend" class="threshold-key">阈值 {{ formatValue(card.metric.threshold) }}</span>
@@ -100,7 +103,7 @@
                 <b class="mono">{{ readingText(card.device.latest[card.secondary.key]) }} {{ card.secondary.unit }}</b>
               </div>
               <div class="card-link">
-                <span class="mono">{{ card.device.code }}</span>
+                <span class="mono">{{ card.device.code }}</span><span v-if="card.device.group">{{ card.device.group.name }}</span>
                 <el-icon class="card-arrow" aria-hidden="true"><ArrowRight /></el-icon>
               </div>
             </footer>
@@ -120,6 +123,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="area" label="工段" width="120" />
+          <el-table-column prop="group.name" label="设备组" width="120" />
           <el-table-column label="读数" min-width="220">
             <template #default="{ row }: { row: Device }">
               <div class="table-readings mono">
@@ -135,7 +139,7 @@
           </el-table-column>
           <el-table-column label="" width="110" align="right">
             <template #default="{ row }: { row: Device }">
-              <RouterLink class="section-link" :to="{ path: '/dataCenter', query: { code: row.code } }">趋势</RouterLink>
+              <RouterLink v-if="deviceAllows(row, permission.telemetry)" class="section-link" :to="{ path: '/dataCenter', query: { code: row.code } }">趋势</RouterLink>
             </template>
           </el-table-column>
         </el-table>
@@ -151,10 +155,10 @@ import type { EChartsOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
-import { errorMessage, getAlerts, getDevices, getHistory } from "../../api/thesis";
+import { deviceAllows, errorMessage, getAlerts, getDevices, getHistory, permission } from "../../api/thesis";
 import type { Alert, Device, Metric, Point } from "../../api/thesis";
 import { formatValue, statusText } from "../thesis/format";
-import { isMetricBreached, isUpperBoundMetric } from "../thesis/metrics";
+import { isMetricBreached } from "../thesis/metrics";
 
 const areaTabs = [
   { value: "", label: "全部" },
@@ -165,6 +169,7 @@ const areaTabs = [
 ] as const;
 
 const selectedArea = ref("");
+const selectedGroup = ref("");
 const keyword = ref("");
 const displayMode = ref<"cards" | "table">("cards");
 const devices = ref<Device[]>([]);
@@ -172,12 +177,14 @@ const alerts = ref<Alert[]>([]);
 const busy = ref(false);
 const error = ref("");
 
+const groups = computed(() => [...new Map(devices.value.flatMap(d => d.group ? [[d.group.id, d.group] as const] : [])).values()]);
 const alertCodes = computed(() => new Set(alerts.value.map((a) => a.deviceCode)));
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
   return devices.value.filter(
     (d) =>
       (!selectedArea.value || d.area === selectedArea.value) &&
+      (!selectedGroup.value || d.group?.id === selectedGroup.value) &&
       (!kw || d.name.toLowerCase().includes(kw) || d.code.toLowerCase().includes(kw)),
   );
 });
@@ -189,6 +196,8 @@ const equipmentImages: Record<string, string> = {
   "粗轧机": "roughing",
   "精轧机": "finishing",
   "供水泵": "pump",
+  "除鳞泵": "pump",
+  "液压站": "pump",
 };
 
 const trends = shallowReactive<Partial<Record<string, EChartsOption | null>>>({});
@@ -236,7 +245,7 @@ function trendOption(points: Point[], metric: Metric, end: number, reduceMotion:
   const max = Math.max(...values);
   const pad = Math.max((max - min) * .18, Math.abs(max) * .0005, .01);
   const visualMap = metric.threshold === undefined ? undefined :
-    thresholdVisualMap(metric.threshold, { min, max }, isUpperBoundMetric(metric.key), colors);
+    thresholdVisualMap(metric.threshold, { min, max }, metric.direction, colors);
 
   return {
     color: [colors.normal],
@@ -280,7 +289,7 @@ async function loadTrends(list: Device[]) {
   await Promise.all(list.map(async (device) => {
     const metric = device.metrics[0];
     const end = Date.parse(device.updatedAt);
-    if (!metric || !Number.isFinite(end)) {
+    if (!deviceAllows(device, permission.telemetry) || !metric || !Number.isFinite(end)) {
       trends[device.code] = null;
       return;
     }
@@ -323,6 +332,7 @@ onUnmounted(() => trendRequests?.abort());
 </script>
 
 <style scoped>
+.group-filter { width: 132px; }
 .device-page {
   display: flex;
   flex-direction: column;
@@ -339,7 +349,6 @@ onUnmounted(() => trendRequests?.abort());
   gap: 14px;
 }
 .bar-left { display: flex; align-items: baseline; gap: 10px; }
-.bar-left h1 { font-size: clamp(22px, 2vw, 26px); font-weight: 650; letter-spacing: -0.028em; color: var(--ink); }
 .count { font-size: 13px; color: var(--muted); }
 
 .bar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -394,7 +403,7 @@ onUnmounted(() => trendRequests?.abort());
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--surface);
-  box-shadow: var(--elevation);
+  box-shadow: var(--specular-card), var(--elevation);
   animation: equipment-arrive .45s var(--ease-out) var(--card-delay) backwards;
   transition: border-color .17s, box-shadow .17s, transform .17s var(--ease-out);
 }
@@ -403,7 +412,7 @@ onUnmounted(() => trendRequests?.abort());
 .device-card:hover, .device-card:focus-visible {
   z-index: 1;
   border-color: var(--border-strong);
-  box-shadow: 0 11px 24px #253c5614;
+  box-shadow: var(--specular-card), 0 12px 26px rgba(20, 34, 50, 0.1);
   transform: translateY(-3px);
 }
 .device-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -414,17 +423,20 @@ onUnmounted(() => trendRequests?.abort());
   align-items: center;
   flex: none;
   gap: 5px;
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: 5px;
   background: var(--surface-raised);
   color: var(--muted);
   font-size: 11px;
   line-height: 16px;
 }
-.device-card[data-status="warning"] .status-marker,
+.device-card[data-status="warning"] .status-marker {
+  background: var(--heat-soft);
+  color: var(--heat);
+}
 .device-card[data-status="critical"] .status-marker {
-  background: color-mix(in srgb, var(--card-status) 9%, white);
-  color: color-mix(in srgb, var(--card-status) 80%, black);
+  background: var(--danger-soft);
+  color: var(--status-critical);
 }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--status-normal); }
 .status-dot.past-breach { background: var(--surface); border: 1.5px solid var(--status-warning); }

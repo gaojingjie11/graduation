@@ -1,6 +1,6 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
-import { IndustrialClient, HttpError, metricSummary, type Overview } from './industrial.js';
+import { IndustrialClient, HttpError, canUseKnowledge, metricSummary } from './industrial.js';
 import { searchKnowledge } from './knowledge.js';
 
 export function defineTool<P extends TSchema>(name: string, label: string, description: string, parameters: P,
@@ -26,10 +26,7 @@ export function industrialTools(api: IndustrialClient) {
       throw new Error('时间范围无效，请使用 RFC3339 时间');
     }
     const points = await api.history(code, start, end);
-    return { overview, device, points, start, end };
-  }
-  function direction(overview: Overview, code: string, metric: string) {
-    return overview.alerts.find((alert) => alert.deviceCode === code && alert.metric === metric)?.direction ?? 'above';
+    return { device, points };
   }
   return [
     defineTool('get_overview', '读取产线总览', '先获取授权设备、指标、历史回放时间范围。解释“最近”时以回放结束时间为准。', Type.Object({}), async () => {
@@ -48,12 +45,14 @@ export function industrialTools(api: IndustrialClient) {
     defineTool('query_metric_history', '分析指标采样', '查询一个设备指标的时间序列，返回完整采样统计、首次越限与最多约 60 个绘图采样。选择指标前读取总览。',
       Type.Object({ deviceCode: codeSchema, metric: Type.String({ minLength: 1, maxLength: 40 }), from: timeSchema, to: timeSchema }),
       async ({ deviceCode, metric, from, to }) => {
-        const { overview, device, points } = await deviceContext(deviceCode, from, to);
+        const { device, points } = await deviceContext(deviceCode, from, to);
         const spec = device.metrics.find((item) => item.key === metric);
         if (!spec) throw new Error('设备没有该指标，请按总览返回的指标编码查询');
-        const stats = metricSummary(points, metric, spec.threshold, direction(overview, deviceCode, metric));
+        const stats = metricSummary(points, metric, spec.threshold, spec.direction);
+        const thresholdSummary = stats.thresholdDirection ? `，首次越限 ${stats.firstBreach?.time ?? '无'}`
+          : stats.threshold !== undefined ? '，缺少阈值方向，无法判断越限' : '';
         return { kind: 'history', title: `${device.name} · ${spec.name}`, source: '工业平台历史采样', url: '/dataCenter?code=' + encodeURIComponent(deviceCode),
-          summary: `${stats.sampleCount} 个采样，范围 ${stats.minimum}–${stats.maximum} ${spec.unit}，首次越限 ${stats.firstBreach?.time ?? '无'}`,
+          summary: `${stats.sampleCount} 个采样，范围 ${stats.minimum}–${stats.maximum} ${spec.unit}${thresholdSummary}`,
           deviceCode, metric, unit: spec.unit, ...stats };
       }),
     defineTool('compare_metrics', '对齐比较指标', '对齐两个设备指标的时间序列并计算皮尔逊相关系数及各自首次越限时刻。相关系数用于关联分析。',
@@ -77,11 +76,12 @@ export function industrialTools(api: IndustrialClient) {
         const correlation = xx && yy ? Number((xy / Math.sqrt(xx * yy)).toFixed(4)) : null;
         return { kind: 'comparison', title: `${leftCode} ${ls.name} / ${rightCode} ${rs.name}`, source: '工业平台对齐采样统计',
           summary: `${n} 个对齐采样，相关系数 ${correlation ?? '无定义（恒定序列）'}`, alignedSamples: n, correlation,
-          left: { deviceCode: leftCode, metric: leftMetric, unit: ls.unit, ...metricSummary(left.points, leftMetric, ls.threshold, direction(left.overview, leftCode, leftMetric)) },
-          right: { deviceCode: rightCode, metric: rightMetric, unit: rs.unit, ...metricSummary(right.points, rightMetric, rs.threshold, direction(right.overview, rightCode, rightMetric)) } };
+          left: { deviceCode: leftCode, metric: leftMetric, unit: ls.unit, ...metricSummary(left.points, leftMetric, ls.threshold, ls.direction) },
+          right: { deviceCode: rightCode, metric: rightMetric, unit: rs.unit, ...metricSummary(right.points, rightMetric, rs.threshold, rs.direction) } };
       }),
     defineTool('search_knowledge', '检索运维知识', '检索本项目热轧排查指引。返回带文档与章节来源的知识片段，作为建议依据。',
       Type.Object({ query: Type.String({ minLength: 2, maxLength: 500 }) }), async ({ query }) => {
+        if (!canUseKnowledge(await api.session())) throw new HttpError(403, '当前账号没有运维手册检索权限');
         const chunks = await searchKnowledge(query);
         return { kind: 'knowledge', title: '运维知识检索', source: '热轧产线回放分析指引',
           summary: `${chunks.length ? '命中 ' + chunks.length + ' 个相关章节' : '项目知识库中没有匹配章节'}`, chunks };

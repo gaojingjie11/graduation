@@ -6,118 +6,214 @@ interface Primitives {
   pipe(group: T.Group, from: Position, to: Position, diameter: number, color: string): void;
 }
 
-// Model only the rear elevation and a slice of the roof so the production floor stays accessible.
-export function buildWorkshop(hall: T.Group, { box, pipe }: Primitives) {
-  const structure = "#45565b",
-    flange = "#627071",
-    siding = "#767d79",
-    glass = "#697f83";
+// Architectural cutaway maquette hall: slender structural colonnade, translucent clerestory
+// glazing, sawtooth north-light trusses, and a parked twin-girder bridge crane.
+export function buildWorkshop(hall: T.Group, roofCanopy: T.Group, { box, pipe }: Primitives) {
+  const structure = "maquetteFrame",
+    flange = "maquetteTrim",
+    siding = "maquetteWall",
+    plinth = "maquettePlinth",
+    craneTone = "maquetteCrane";
+
   const bays = [-51, -34, -17, 0, 17, 34, 51];
-  box(hall, [104, 4.4, 0.36], [0, 2.2, -22], "#655f54");
-  box(hall, [104, 3.8, 0.32], [0, 6.3, -22], siding);
-  box(hall, [104, 2.4, 0.2], [0, 9.4, -22], glass);
-  for (let x = -51; x <= 51; x += 2.1) box(hall, [0.1, 2.5, 0.34], [x, 9.4, -21.92], structure);
-  for (let x = -51; x <= 51; x += 0.64) box(hall, [0.06, 3.65, 0.14], [x, 6.3, -21.79], "#626b67");
-  for (const y of [4.45, 8.2, 9.45, 10.65]) box(hall, [104, 0.17, 0.45], [0, y, -21.88], flange);
+
+  // Rear architectural elevation wall with dado, acoustic cladding panels, and clerestory band
+  box(hall, [106, 3.8, 0.34], [0, 1.9, -22.2], plinth);
+  box(hall, [106, 4.2, 0.28], [0, 5.9, -22.2], siding);
+  for (let x = -51; x <= 51; x += 1.7) {
+    box(hall, [0.05, 4.0, 0.08], [x, 5.9, -22.02], flange);
+  }
+  for (const y of [3.85, 8.05, 11.15, 13.65]) {
+    box(hall, [106, 0.16, 0.44], [0, y, -22.1], flange);
+  }
+
+  // Clerestory mullions along upper ribbon window (y = 8.1 .. 11.1)
+  for (let x = -51; x <= 51; x += 2.125) {
+    box(hall, [0.08, 3.0, 0.28], [x, 9.6, -22.08], structure);
+  }
+
+  // Structural H-columns along rear elevation + subtle front colonnade pedestals
   for (const x of bays) {
-    box(hall, [1.65, 0.65, 1.6], [x, 0.32, -20.7], "#77786e");
-    box(hall, [0.18, 13.4, 0.94], [x, 6.95, -20.7], structure);
-    for (const z of [-21.15, -20.25]) box(hall, [0.83, 13.4, 0.13], [x, 6.95, z], flange);
-    box(hall, [1.12, 0.43, 2.6], [x, 10.7, -19.95], flange);
-    pipe(hall, [x, 9.05, -20.6], [x, 10.52, -18.8], 0.27, structure);
-    pipe(hall, [x, 13.55, -21], [x, 14.85, -15.8], 0.34, flange);
-    pipe(hall, [x, 12, -20.6], [x, 14.65, -16], 0.18, structure);
+    box(hall, [1.55, 0.55, 1.55], [x, 0.27, -21.1], plinth);
+    box(hall, [0.22, 13.8, 0.88], [x, 6.9, -21.1], structure);
+    for (const z of [-21.52, -20.68]) {
+      box(hall, [0.76, 13.8, 0.12], [x, 6.9, z], flange);
+    }
+    // Crane corbel bracket
+    box(hall, [0.96, 0.38, 2.2], [x, 10.65, -20.3], flange);
+    pipe(hall, [x, 9.2, -20.9], [x, 10.55, -19.4], 0.22, structure);
+
+    // Front cutaway column base markers (keeps front view open while anchoring the bay grid)
+    box(hall, [1.3, 0.32, 1.3], [x, 0.16, 17.6], plinth);
+    box(hall, [0.46, 1.35, 0.46], [x, 0.82, 17.6], flange);
   }
+
+  // Cross-bracing in outer structural bays
   for (const x of [-51, 34]) {
-    pipe(hall, [x, 1.2, -20.8], [x + 17, 10.4, -20.8], 0.14, structure);
-    pipe(hall, [x + 17, 1.2, -20.8], [x, 10.4, -20.8], 0.14, structure);
+    pipe(hall, [x, 1.1, -21.1], [x + 17, 10.4, -21.1], 0.12, structure);
+    pipe(hall, [x + 17, 1.1, -21.1], [x, 10.4, -21.1], 0.12, structure);
   }
-  // Service doors interrupt the long sheet-metal wall at two structural bays.
+
+  // Recessed architectural portal bays
   for (const x of [-25.5, 25.5]) {
-    box(hall, [5.8, 5.25, 0.2], [x, 2.6, -21.57], "#434d49");
-    for (let y = 0.25; y < 5.15; y += 0.3) box(hall, [5.58, 0.055, 0.09], [x, y, -21.4], "#747974");
-    for (const post of [-3.04, 3.04]) box(hall, [0.2, 5.5, 0.34], [x + post, 2.74, -21.47], structure);
-    box(hall, [6.36, 0.43, 0.56], [x, 5.45, -21.42], flange);
+    box(hall, [5.6, 5.0, 0.18], [x, 2.5, -21.95], flange);
+    for (let y = 0.4; y < 4.9; y += 0.38) {
+      box(hall, [5.2, 0.05, 0.08], [x, y, -21.82], siding);
+    }
+    for (const post of [-2.9, 2.9]) {
+      box(hall, [0.18, 5.2, 0.32], [x + post, 2.6, -21.88], structure);
+    }
+    box(hall, [6.1, 0.32, 0.48], [x, 5.18, -21.84], structure);
   }
-  const roof = box(hall, [104, 0.23, 5.9], [0, 14.05, -18.65], "#66716c");
-  roof.rotation.x = -0.23;
-  box(hall, [104, 0.27, 0.24], [0, 14.8, -15.75], flange);
-  // Crane runway and a parked twin-girder bridge over the charging end of the hall.
-  box(hall, [103, 0.64, 0.42], [0, 11.17, -19.16], structure);
-  box(hall, [103, 0.14, 0.74], [0, 11.52, -19.16], flange);
-  for (const x of [-49, -32]) {
-    box(hall, [0.64, 10.9, 0.64], [x, 5.45, 17], flange);
-    box(hall, [1.45, 0.52, 1.42], [x, 0.26, 17], "#77786e");
+
+  // Rear crane runway girder
+  box(hall, [105, 0.56, 0.38], [0, 11.1, -19.55], structure);
+  box(hall, [105, 0.12, 0.66], [0, 11.42, -19.55], flange);
+
+  // Sawtooth clerestory roof canopy & open-web steel trusses (partial cutaway z = -22 .. +6)
+  for (const x of bays) {
+    // Bottom horizontal tie chord & top pitched rafter chord
+    pipe(roofCanopy, [x, 13.7, -21.2], [x, 13.7, 5.2], 0.16, structure);
+    pipe(roofCanopy, [x, 13.85, -21.2], [x, 15.65, -8.0], 0.2, flange);
+    pipe(roofCanopy, [x, 15.65, -8.0], [x, 14.35, 5.2], 0.18, flange);
+
+    // Pratt/Warren open web diagonals
+    const nodesZ = [-21.2, -16.8, -12.4, -8.0, -3.6, 0.8, 5.2];
+    const roofHeight = (z: number) =>
+      z <= -8 ? 13.85 + ((z + 21.2) / 13.2) * 1.8 : 15.65 - ((z + 8.0) / 13.2) * 1.3;
+    for (let i = 0; i < nodesZ.length; i++) {
+      const z = nodesZ[i];
+      const topY = roofHeight(z);
+      pipe(roofCanopy, [x, 13.7, z], [x, topY, z], 0.09, structure);
+      if (i < nodesZ.length - 1) {
+        const nextZ = nodesZ[i + 1];
+        pipe(roofCanopy, [x, 13.7, z], [x, roofHeight(nextZ), nextZ], 0.08, flange);
+      }
+    }
   }
-  box(hall, [18, 0.68, 0.52], [-40.5, 11.17, 17], structure);
-  for (const x of [-43, -41.3]) {
-    box(hall, [0.71, 1.03, 37.4], [x, 12.4, -1.05], "#9d7943");
-    box(hall, [0.9, 0.14, 37.6], [x, 12.97, -1.05], "#b79962");
-    for (let z = -18; z < 17; z += 3) box(hall, [0.81, 0.96, 0.09], [x, 12.41, z], "#806b47");
+
+  // Longitudinal purlins & sawtooth north-light monitor hood
+  for (const [z, y] of [
+    [-20.8, 13.92],
+    [-14.4, 14.78],
+    [-8.0, 15.68],
+    [-1.6, 15.02],
+    [4.8, 14.4],
+  ] as const) {
+    box(roofCanopy, [105, 0.14, 0.18], [0, y, z], flange);
   }
-  for (const z of [-19.1, 17]) box(hall, [4.1, 0.5, 1.15], [-42.2, 11.88, z], structure);
-  box(hall, [2.8, 0.85, 2.3], [-42.2, 13.45, -9], structure);
-  for (const x of [-42.6, -41.8]) pipe(hall, [x, 13.1, -9], [x, 9.55, -9], 0.055, "#33373a");
-  box(hall, [1.25, 0.52, 0.35], [-42.2, 9.45, -9], "#897645");
+  const rearSlope = box(roofCanopy, [105.6, 0.16, 13.6], [0, 14.82, -14.6], siding);
+  rearSlope.rotation.x = 0.135;
+  // Sawtooth clerestory monitor vertical transom at z = -8
+  box(roofCanopy, [105.4, 0.2, 0.28], [0, 15.82, -8.0], structure);
+  for (let x = -51; x <= 51; x += 4.25) {
+    box(roofCanopy, [0.07, 1.05, 0.12], [x, 15.22, -8.0], structure);
+  }
+
+  // Front charging-bay columns & parked twin-girder overhead crane
+  for (const x of [-51, -34]) {
+    box(roofCanopy, [0.48, 12.6, 0.48], [x, 6.95, 17.6], flange);
+  }
+  box(roofCanopy, [20, 0.54, 0.42], [-42.5, 11.1, 17.6], structure);
+  for (const x of [-43.6, -41.8]) {
+    box(roofCanopy, [0.58, 0.92, 37.6], [x, 12.25, -0.95], craneTone);
+    box(roofCanopy, [0.76, 0.12, 37.8], [x, 12.76, -0.95], flange);
+  }
+  for (const z of [-19.5, 17.6]) {
+    box(roofCanopy, [3.6, 0.44, 1.05], [-42.7, 11.72, z], structure);
+  }
+  box(roofCanopy, [2.5, 0.72, 2.1], [-42.7, 13.15, -8.8], structure);
+  for (const x of [-43.05, -42.35]) {
+    pipe(roofCanopy, [x, 12.85, -8.8], [x, 9.65, -8.8], 0.05, structure);
+  }
+  box(roofCanopy, [1.1, 0.44, 0.34], [-42.7, 9.5, -8.8], craneTone);
 }
 
-export function createShopFloor(dark: boolean) {
-  // A repeatable concrete surface with trowel marks and slab joints, in floor coordinates.
+function drawPlinthCanvas(night: boolean, screen: boolean): HTMLCanvasElement {
+  const size = 512;
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d")!;
-  let seed = 317;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const pixels = ctx.createImageData(256, 256);
-  for (let y = 0; y < 256; y++)
-    for (let x = 0; x < 256; x++) {
-      const i = (y * 256 + x) * 4;
-      const grain = random() * 7;
-      const value = (dark ? 88 : 147) + grain;
-      pixels.data[i] = value + 2;
-      pixels.data[i + 1] = value + 3;
-      pixels.data[i + 2] = value;
-      pixels.data[i + 3] = 255;
-    }
-  ctx.putImageData(pixels, 0, 0);
-  ctx.fillStyle = "rgba(35,39,36,.37)";
-  ctx.fillRect(0, 0, 1.4, 256);
-  ctx.fillRect(0, 0, 256, 1.4);
-  for (let i = 0; i < 100; i++) {
-    const x = random() * 256,
-      y = random() * 256;
-    ctx.strokeStyle = "rgba(38,37,32,.09)";
+
+  const base = night ? (screen ? [44, 59, 76] : [20, 29, 41]) : [238, 242, 246];
+  const center = night ? (screen ? [54, 71, 90] : [29, 42, 58]) : [248, 250, 252];
+
+  // Smooth architectural radial maquette vignette
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.06, size / 2, size / 2, size * 0.49);
+  grad.addColorStop(0, `rgb(${center[0]}, ${center[1]}, ${center[2]})`);
+  grad.addColorStop(0.68, `rgb(${Math.round((center[0] + base[0]) / 2)}, ${Math.round((center[1] + base[1]) / 2)}, ${Math.round((center[2] + base[2]) / 2)})`);
+  grad.addColorStop(1, `rgb(${base[0]}, ${base[1]}, ${base[2]})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle precision architectural grid masked toward edges
+  ctx.save();
+  const step = size / 16;
+  for (let i = 1; i < 16; i++) {
+    const pos = i * step;
+    const major = i % 4 === 0;
+    ctx.strokeStyle = night
+      ? major
+        ? "rgba(136, 174, 214, 0.13)"
+        : "rgba(136, 174, 214, 0.05)"
+      : major
+        ? "rgba(88, 114, 140, 0.13)"
+        : "rgba(88, 114, 140, 0.055)";
+    ctx.lineWidth = major ? 1.1 : 0.7;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + random() * 19, y + random() * 2);
+    ctx.moveTo(pos, 0);
+    ctx.lineTo(pos, size);
+    ctx.moveTo(0, pos);
+    ctx.lineTo(size, pos);
     ctx.stroke();
   }
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = T.RepeatWrapping;
-  texture.repeat.set(30, 30);
-  texture.anisotropy = 4;
-  const geometry = new T.PlaneGeometry(240, 240);
-  const material = new T.MeshStandardMaterial({ map: texture, roughness: 0.96, metalness: 0.02 });
+  ctx.restore();
+
+  // Soft outer fade ring so the grid dissolves seamlessly into the surrounding canvas
+  const mask = ctx.createRadialGradient(size / 2, size / 2, size * 0.28, size / 2, size / 2, size * 0.49);
+  mask.addColorStop(0, `rgba(${base[0]}, ${base[1]}, ${base[2]}, 0)`);
+  mask.addColorStop(1, `rgba(${base[0]}, ${base[1]}, ${base[2]}, 1)`);
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, size, size);
+
+  return canvas;
+}
+
+export function createShopFloor(initialNight: boolean, screen = false) {
+  const lightTexture = new T.CanvasTexture(drawPlinthCanvas(false, false));
+  const nightTexture = new T.CanvasTexture(drawPlinthCanvas(true, screen));
+  for (const tex of [lightTexture, nightTexture]) {
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.anisotropy = 4;
+  }
+
+  const geometry = new T.PlaneGeometry(230, 230);
+  const material = new T.MeshStandardMaterial({
+    map: initialNight ? nightTexture : lightTexture,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
   const mesh = new T.Mesh(geometry, material);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = -0.08;
   mesh.receiveShadow = true;
+
   return {
     mesh,
+    setNight(night: boolean) {
+      material.map = night ? nightTexture : lightTexture;
+      material.needsUpdate = true;
+    },
     dispose() {
-      texture.dispose();
+      lightTexture.dispose();
+      nightTexture.dispose();
       material.dispose();
       geometry.dispose();
     },
   };
 }
 
-// Shared seamless textures for cast/painted surfaces and turned shafts. The metal's base colour
-// stays on the material so an unpainted bearing and a painted housing respond to light differently.
+// Fine-grained matte architectural porcelain/anodized texture and brushed machined shafts.
 export function createMetalFinishes() {
   const width = 192;
   let seed = 8917;
@@ -125,36 +221,17 @@ export function createMetalFinishes() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  function field(count: number) {
-    const values = Array.from({ length: count * count }, grain);
-    return (x: number, y: number) => {
-      const sx = (x / width) * count,
-        sy = (y / width) * count;
-      const i = Math.floor(sx),
-        j = Math.floor(sy),
-        a = sx - i,
-        b = sy - j;
-      const at = (u: number, v: number) => values[(v % count) * count + (u % count)];
-      return (
-        (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b
-      );
-    };
-  }
-  const cloud = field(6),
-    pits = field(24);
   function texture(machined: boolean) {
     const bytes = new Uint8Array(width * width * 4);
     for (let y = 0; y < width; y++) {
-      const turningMark = grain() * 17;
+      const band = machined ? (grain() - 0.5) * 14 : 0;
       for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4,
-          wear = cloud(x, y),
-          pit = pits(x, y);
-        const light = machined ? 211 + turningMark + grain() * 12 : 187 + 26 * wear + 15 * pit + 10 * grain();
-        const oxide = machined ? 0 : Math.max(0, 0.39 - wear) * 54;
-        bytes[i] = light + oxide * 0.44;
-        bytes[i + 1] = light - oxide * 0.35;
-        bytes[i + 2] = light - oxide * 0.72;
+        const i = (y * width + x) * 4;
+        const micro = (grain() - 0.5) * (machined ? 7 : 6);
+        const value = Math.max(0, Math.min(255, Math.round((machined ? 236 : 244) + band + micro)));
+        bytes[i] = value;
+        bytes[i + 1] = value;
+        bytes[i + 2] = Math.min(255, value + 2);
         bytes[i + 3] = 255;
       }
     }
@@ -179,9 +256,9 @@ export function createMetalFinishes() {
     },
   };
 }
+
 export function castHousing() {
   const s = new T.Shape();
-  // Side elevation of a windowed mill housing, including the feet and the screw-down shoulder.
   s.moveTo(-1.57, 0);
   s.lineTo(-1.57, 0.57);
   s.lineTo(-1.25, 0.77);

@@ -26,7 +26,7 @@ npm ci --legacy-peer-deps
 npm run dev
 ```
 
-浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 8 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号跨进程重启保留，登录会话有效期为 8 小时，后端重启后重新登录即可。
+浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 10 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号跨进程重启保留，登录会话有效期为 8 小时，后端重启后重新登录即可。
 
 `THESIS_ADMIN_PASSWORD`、`THESIS_OPERATOR_PASSWORD` 和 `THESIS_VIEWER_PASSWORD` 只用于首次插入缺失账号。已有账号的密码由数据库保存，正常启动无需设置这些变量，初始化操作采用 `ON CONFLICT DO NOTHING`。
 
@@ -56,7 +56,7 @@ npm start
 ## 数据与环境
 
 - Go 入口仅监听 `127.0.0.1:8092`，前端将同源的 `/api/thesis` 请求代理到该地址。两端运行时均只使用本机。账号查询接入本机 PostgreSQL 的 `industrial_thesis.users`。设备样例仍由内存生成。MongoDB、Redis、MQTT 和 MinIO 的业务接入尚待开发，`backend/config/conf.yaml` 不含商用配置。
-- 数据在 Go 进程内存中生成。8 台设备、16 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 16,128 个设备采样点、32,256 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
+- 数据在 Go 进程内存中生成。10 台设备、20 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 20,160 个设备采样点、40,320 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
 - 两台步进梁加热炉的温度曲线和上限整体增加 390 °C，原压力曲线作为烟道静压演示。引风机沿用原转速与电流序列。趋势与告警引用同一采样源，工艺示意、读数和阈值均为演示设定。
 - 既有设备编码为 `RHF-01`、`RHF-02` 和 `IDF-01`。2026-11-07 08:00 开始的原有 48 小时采样及两条告警继续可用。1 号炉烟气引风机 2026-11-08 14:30 首次低于 1,000 rpm，1 号步进梁加热炉 15:00 首次高于 1,240 °C，此前的设备历史链接仍可访问。
 - 新增设备为 2 号炉引风机 `IDF-02`、出炉辊道 `RLT-01`、粗轧 `RM-01`、精轧 `FM-01` 和层流冷却供水泵 `CLP-01`。新增五次阈值事件，合计七条历史告警。设备状态依据末次采样是否仍然越限生成，历史事件恢复后可显示正常。
@@ -68,7 +68,8 @@ npm start
 | --- | --- | --- |
 | GET | `/healthz` | 本机服务状态 |
 | POST | `/login` | JSON `username` 和 `password`，返回 `token` |
-| GET | `/session` | 当前账号名称和角色 |
+| GET | `/session` | 账号信息、有效权限、授权版本和是否必须更换临时密码 |
+| PUT | `/session/password` | 使用临时密码登录后设置个人密码。JSON `password`，成功后重新登录 |
 | GET | `/overview` | 授权设备、告警、采样范围和总览计数 |
 | GET | `/devices` | 授权设备及末次采样 |
 | GET | `/devices/:code/history` | 可选 `from`、`to` 采用 RFC3339，端点均包含 |
@@ -76,6 +77,32 @@ npm start
 | GET | `/alerts/:id` | 告警的阈值、触发采样与排查提示 |
 
 业务接口使用 `Authorization: Bearer <token>`，返回 `code`、`message`、`data`。未登录为 401，设备或告警越权为 403，时间参数错误为 400，找不到设备或告警为 404。
+
+### 系统管理与授权
+
+「设备分组」支持新建分组、修改名称、调整设备归属和删除未被设备或授权引用的分组。账号授权由角色与设备组或单设备组成。角色的功能权限从数据库目录读取，前端以功能决定入口可见性，后端对每台设备检查实际权限。单个角色可在多个分组复用，一台设备只归属一个组。运维手册是共用知识，在角色中启用 AI 数据分析后可单独开放检索和运维 Agent 分析。
+
+| 权限码 | 生效位置 |
+| --- | --- |
+| `assets.read` | 总览、设备档案、产线大屏、`/overview` 和 `/devices` |
+| `telemetry.read` | 采样分析、回放与 `/devices/:code/history`。AI 取历史数据时也需要该设备的此项权限 |
+| `alarms.read` | 告警列表与详情、总览和 AI 返回中的告警 |
+| `analysis.use` | Agent 工作台、`/api/agent/*` 和受设备范围约束的 `/agent/*` 数据接口 |
+| `knowledge.read` | MCP 运维手册检索、运维 Agent 分析 |
+| `access.manage` | 系统管理，限内置管理员 |
+
+| 方法 | 相对 `/api/thesis` 的路径 | 输入或行为 |
+| --- | --- | --- |
+| GET | `/access` | 权限目录、角色、分组、设备归属和账号授权 |
+| POST / PUT | `/access/groups` / `/access/groups/:id` | 新建填写组编码和名称，编辑修改名称 |
+| DELETE | `/access/groups/:id` | 删除无设备和账号授权引用的分组，仍有关联时返回 409 |
+| PUT | `/access/devices/:code/group` | JSON `groupId` |
+| POST / PUT | `/access/roles` / `/access/roles/:id` | 角色名称、编码及选中的权限 |
+| DELETE | `/access/roles/:id` | 删除未被账号引用的自定义角色，仍有关联或为内置角色时返回 409 |
+| POST / PUT | `/access/users` / `/access/users/:username` | 创建账号或保存其状态和角色范围 |
+| POST | `/access/users/:username/reset-password` | 为普通账号生成临时密码，仅在重置响应中显示。旧登录凭据失效，用户登录后需先更换密码 |
+
+PostgreSQL 使用 `users` 保存身份和凭据，`access_roles` 与 `access_permissions` 保存角色和权限目录，`access_role_permissions` 保存两者的多对多关系，`access_grants` 保存带范围的账号角色关系，授权行有稳定主键，调整账号资料时保留现有授权编号。`asset_groups` 和 `asset_group_members` 保存分组与设备归属，`access_state` 保存迁移版本与前端授权缓存版本。Agent 的会话与任务分别存入 `agent_conversations` 和 `agent_tasks`。任务的状态、归属与时间以关系列为准，JSONB 保存结果、事件和证据。
 
 ## 构建验证
 

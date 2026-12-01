@@ -22,6 +22,7 @@ import {
   ElMenu,
   ElMenuItem,
   ElOption,
+  ElOptionGroup,
   ElPagination,
   ElRadio,
   ElSelect,
@@ -62,7 +63,7 @@ import "element-plus/es/components/table-column/style/css";
 import "element-plus/es/components/tabs/style/css";
 import "element-plus/es/components/tag/style/css";
 import "element-plus/theme-chalk/dark/css-vars.css";
-import { readToken } from "./api/thesis";
+import { activeSession, getSession, pagePermission, permission, readToken, type Session } from "./api/thesis";
 import { clearChunkReloadMarker, recoverFromChunkLoadError } from "./utils/chunkRecovery";
 import "./view/thesis/workbench.css";
 
@@ -88,6 +89,7 @@ const elementPlugins = [
   ElMenu,
   ElMenuItem,
   ElOption,
+  ElOptionGroup,
   ElPagination,
   ElRadio,
   ElSelect,
@@ -103,6 +105,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/login", component: () => import("./view/login.vue") },
+    { path: "/change-password", component: () => import("./view/thesis/ChangePassword.vue"), meta: { title: "更换密码" } },
     { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
     {
       path: "/",
@@ -112,10 +115,13 @@ const router = createRouter({
         { path: "homePage", component: () => import("./view/homePage/index.vue"), meta: { title: "运行总览" } },
         { path: "replay", component: () => import("./view/thesis/ReplayTheater.vue"), meta: { title: "时空回放" } },
         { path: "agent", component: () => import("./view/thesis/AgentWorkbench.vue"), meta: { title: "智能分析" } },
-        { path: "device", component: () => import("./view/device/index.vue"), meta: { title: "设备管理" } },
+        { path: "device", component: () => import("./view/device/index.vue"), meta: { title: "设备档案" } },
         { path: "device/:code", component: () => import("./view/thesis/DeviceTwin.vue"), meta: { title: "设备数字孪生" } },
-        { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "数据中心" } },
+        { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "采样分析" } },
         { path: "alerts/:id?", component: () => import("./view/thesis/Alerts.vue"), meta: { title: "告警中心" } },
+        { path: "profile", component: () => import("./view/thesis/PersonalCenter.vue"), meta: { title: "个人中心" } },
+        { path: "system", component: () => import("./view/thesis/AccessManagement.vue"), meta: { title: "系统管理" } },
+        { path: "no-access", component: () => import("./view/thesis/AccessDenied.vue"), meta: { title: "访问权限" } },
         { path: ":pathMatch(.*)*", redirect: "/homePage" },
       ],
     },
@@ -128,9 +134,50 @@ const legacyDeviceCodes: ReadonlyMap<string, string> = new Map([
   ["FAN-01", "IDF-01"],
 ]);
 
-router.beforeEach((to) => {
+function evaluateRouteGuard(to: { path: string; fullPath: string; query: Record<string, unknown> }, session: Session) {
+  if (session.mustChangePassword) return to.path === "/change-password" ? true : "/change-password";
+  if (to.path === "/change-password") return "/homePage";
+  const required = pagePermission(to.path);
+  if (required && !session.permissions.includes(required)) {
+    if (to.path === "/homePage" && session.permissions.includes(permission.manage)) return "/system";
+    return { path: "/no-access", query: { next: to.fullPath } };
+  }
+  if (to.path === "/visualization") {
+    const action = to.query.view === "history" ? permission.telemetry : to.query.view === "alarms" ? permission.alarms : undefined;
+    if (action && !session.permissions.includes(action)) return { path: to.path, replace: true };
+  }
+  return true;
+}
+
+router.beforeEach(async (to) => {
   if (to.path === "/login") return readToken() ? "/homePage" : true;
   if (!readToken()) return { path: "/login", query: { next: to.fullPath } };
+  if (to.path !== "/no-access" || !to.query.unavailable) {
+    try {
+      const cached = activeSession.value;
+      const session = cached ?? await getSession(true);
+      const decision = evaluateRouteGuard(to, session);
+      if (cached) {
+        // Revalidate in background so sidebar & page animations start at 0ms without network lag
+        void getSession(true)
+          .then((fresh) => {
+            const current = router.currentRoute.value;
+            const redirect = evaluateRouteGuard(current, fresh);
+            if (redirect !== true) void router.replace(redirect);
+          })
+          .catch(() => {
+            if (!readToken()) {
+              void router.replace({ path: "/login", query: { next: router.currentRoute.value.fullPath, expired: "1" } });
+            }
+          });
+      }
+      if (decision !== true) return decision;
+    } catch {
+      return readToken()
+        ? { path: "/no-access", query: { next: to.fullPath, unavailable: "1" } }
+        : { path: "/login", query: { next: to.fullPath, expired: "1" } };
+    }
+  }
   if (to.path === "/dataCenter" && typeof to.query.code === "string") {
     const code = legacyDeviceCodes.get(to.query.code);
     if (code) return { path: to.path, query: { ...to.query, code }, hash: to.hash, replace: true };

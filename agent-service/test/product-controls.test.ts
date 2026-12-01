@@ -21,6 +21,14 @@ test('three reasoning levels send real distinct budgets, while mandatory tools n
   assert.equal(isReasoningLevel('__proto__'), false); assert.equal(isReasoningLevel('ultra'), false);
 });
 
+test('a chat-only model receives no provider thinking parameters', () => {
+  const payload = reasoningPayload(
+    { enable_thinking: true, thinking_budget: 8192, reasoning_effort: 'high', messages: [] },
+    { ...model, model: 'chat-only' }, 'medium',
+  );
+  assert.deepEqual(payload, { messages: [], max_tokens: reasoningProfiles.medium.maxTokens });
+});
+
 test('rolling compression retains recent turns, durable earlier goals and traceable evidence without raw samples', async () => {
   const history = Array.from({ length: 7 }, (_, i) => turn(i+1));
   assert.equal(memoryPlan({history:history.slice(0,6)}).older.length, 0);

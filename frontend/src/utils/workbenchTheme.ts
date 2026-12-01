@@ -13,7 +13,7 @@ export const workbenchTheme = readonly(theme);
 
 function applyTheme(next: Theme) {
   root.classList.toggle("dark", next === "dark");
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next === "dark" ? "#141d29" : "#f3f6fa");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next === "dark" ? "#0e151f" : "#e9eef4");
   theme.value = next;
 }
 

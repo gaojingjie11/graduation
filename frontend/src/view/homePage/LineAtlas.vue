@@ -1,61 +1,102 @@
 <template>
-  <section class="atlas" aria-label="热轧产线时序工作区">
+  <section class="atlas" :class="{ 'inspector-collapsed': inspectorCollapsed }" aria-label="热轧产线三维空间舞台">
     <div class="scene-pane">
       <WorkshopMap
+        ref="mapRef"
+        immersive
         :devices="framed"
         :alerts="pastAlerts"
         :selected-code="code"
         @select="
           (value) => {
             chooseDevice(value);
+            inspectorCollapsed = false;
             saveFocus();
           }
         "
       />
     </div>
-    <aside v-if="device" class="inspector" aria-label="所选设备读数">
-      <header>
-        <code class="mono">{{ device.code }}</code>
-        <span class="state" :class="readingState">
-          <i />{{ readingState === "missing" ? "无采样" : statusText[readingState] }}
-        </span>
-      </header>
-      <h2>{{ device.name }}</h2>
-      <div class="measurements" aria-label="焦点时刻读数">
+
+    <!-- Single Clean Right-Side Equipment Inspector (Smooth 1fr/0fr + Explicit Width Interpolation) -->
+    <aside
+      v-if="device"
+      class="inspector glass-island"
+      :class="{ 'has-state-badge': readingState !== 'normal' }"
+      aria-label="所选设备读数"
+    >
+      <header class="inspector-head">
+        <div
+          class="inspector-id"
+          :role="inspectorCollapsed ? 'button' : undefined"
+          :tabindex="inspectorCollapsed ? 0 : undefined"
+          @click="inspectorCollapsed && (inspectorCollapsed = false)"
+          @keydown.enter="inspectorCollapsed && (inspectorCollapsed = false)"
+        >
+          <span class="state-dot" :class="readingState" aria-hidden="true" />
+          <code class="mono">{{ device.code }}</code>
+          <span v-if="readingState !== 'normal'" class="state-text" :class="readingState">
+            {{ readingState === "missing" ? "无采样" : statusText[readingState] }}
+          </span>
+        </div>
         <button
-          v-for="m in device.metrics"
-          :key="m.key"
           type="button"
-          :aria-pressed="metric?.key === m.key"
-          :class="{ breached: isMetricBreached(m, point?.values[m.key]) }"
-          @click="
-            metricKey = m.key;
-            saveFocus();
-          "
+          class="collapse-btn"
+          :aria-expanded="!inspectorCollapsed"
+          :aria-label="inspectorCollapsed ? '展开设备读数面板' : '收起设备读数面板'"
+          @click="inspectorCollapsed = !inspectorCollapsed"
         >
-          <span>{{ m.name }}</span>
-          <strong>
-            {{ displayReading(m.key) }}
-            <small>{{ m.unit }}</small>
-          </strong>
+          <el-icon class="collapse-chevron"><ArrowRight /></el-icon>
         </button>
-      </div>
-      <div v-if="metric?.threshold !== undefined" class="limit">
-        <span>{{ isUpperBoundMetric(metric.key) ? "上限" : "下限" }} <b>{{ formatValue(metric.threshold) }} {{ metric.unit }}</b></span>
-        <strong v-if="breachDetail">{{ breachDetail }}</strong>
-      </div>
-      <div class="inspector-links">
-        <RouterLink v-if="context" :to="{ path: '/dataCenter', query: context }">查看趋势</RouterLink>
-        <RouterLink
-          v-if="context && metric"
-          :to="{ path: '/agent', query: { device: code, draft: '1', prompt: analysisPrompt } }"
-        >
-          AI 分析
-        </RouterLink>
+      </header>
+
+      <div class="inspector-body" :inert="inspectorCollapsed">
+        <div class="inspector-body-inner">
+          <h2>{{ device.name }}</h2>
+          <p v-if="currentReading && point" class="reading-source">末次工况 · {{ formatDate(point.time) }}</p>
+
+          <div class="measurements" aria-label="焦点时刻读数">
+            <button
+              v-for="m in device.metrics"
+              :key="m.key"
+              type="button"
+              :aria-pressed="metric?.key === m.key"
+              :class="{ breached: isMetricBreached(m, point?.values[m.key]) }"
+              @click="
+                metricKey = m.key;
+                saveFocus();
+              "
+            >
+              <span class="m-label">{{ m.name }}</span>
+              <strong class="instrument-num">
+                <AnimatedNumber
+                  v-if="point && Number.isFinite(point.values[m.key])"
+                  :key="device.code"
+                  :value="point.values[m.key]"
+                  :duration="playing ? 150 : 320"
+                  :decimals="2"
+                />
+                <template v-else>—</template>
+                <small>{{ m.unit }}</small>
+              </strong>
+            </button>
+          </div>
+
+          <div v-if="metric?.threshold !== undefined" class="limit">
+            <span>{{ thresholdLabel(metric.direction) }} <b class="mono">{{ formatValue(metric.threshold) }} {{ metric.unit }}</b></span>
+            <strong v-if="breachDetail">{{ breachDetail }}</strong>
+          </div>
+
+          <div class="inspector-links">
+            <RouterLink v-if="context" :to="{ path: '/dataCenter', query: context }">趋势</RouterLink>
+            <RouterLink v-if="deviceAllows(device, permission.analysis)" class="ai-link" :to="aiTarget">AI 诊断</RouterLink>
+          </div>
+        </div>
       </div>
     </aside>
-    <footer class="time-dock">
-      <header>
+
+    <!-- Slimmed Bottom Waveform Scrubber -->
+    <footer v-if="times.length || processStages.length > 1 || hasReadableHistory" class="time-dock glass-island" aria-label="产线时间轴">
+      <div v-if="times.length || processStages.length > 1" class="dock-row">
         <button
           v-if="times.length > 1"
           class="play-control"
@@ -66,64 +107,81 @@
         >
           <span aria-hidden="true">{{ playing ? "Ⅱ" : "▶" }}</span>
         </button>
-        <span v-if="time" class="time-label">所选时刻</span>
-        <time v-if="time" class="mono" :datetime="time">
+
+        <time v-if="time" class="dock-time mono" :datetime="time">
           {{ formatDate(time).slice(5) }}
         </time>
-        <select v-if="incidents.length" aria-label="定位告警时刻" value="" @change="jumpIncident">
-          <option value="">定位告警</option>
+
+        <div v-if="times.length" class="trace">
+          <svg viewBox="0 0 600 26" preserveAspectRatio="none" aria-hidden="true">
+            <path
+              :d="trace"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              vector-effect="non-scaling-stroke"
+            />
+          </svg>
+          <input
+            v-model.number="index"
+            type="range"
+            min="0"
+            :max="times.length - 1"
+            step="1"
+            aria-label="选择采样时刻"
+            :aria-valuetext="time && formatDate(time)"
+            @input="pausePlayback"
+            @change="saveFocus"
+          />
+        </div>
+
+        <nav v-if="processStages.length > 1" class="stage-pills" aria-label="工序定位">
+          <button
+            v-for="stage in processStages"
+            :key="stage.label"
+            type="button"
+            :aria-pressed="stage.codes.includes(code)"
+            @click="jumpStage(stage.codes)"
+          >
+            {{ stage.label }}
+          </button>
+        </nav>
+
+        <select v-if="incidents.length" class="incident-select" aria-label="定位告警时刻" value="" @change="jumpIncident">
+          <option value="">{{ incidents.length }} 告警</option>
           <option v-for="a in incidents" :key="a.id" :value="a.id">
             {{ formatDate(a.occurredAt).slice(5) }} · {{ a.deviceName }}
           </option>
         </select>
-      </header>
-      <div v-if="times.length" class="trace">
-        <svg viewBox="0 0 600 32" preserveAspectRatio="none" aria-hidden="true">
-          <path
-            :d="trace"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            vector-effect="non-scaling-stroke"
-          />
-        </svg>
-        <input
-          v-model.number="index"
-          type="range"
-          min="0"
-          :max="times.length - 1"
-          step="1"
-          @input="pausePlayback"
-          @change="saveFocus"
-          aria-label="选择采样时刻"
-          :aria-valuetext="time && formatDate(time)"
-        />
       </div>
+
       <div v-if="failures.length" class="load-note" role="status">
         未取得 {{ failures.join("、") }} 采样
-        <button @click="retry++">重新读取</button>
+        <button type="button" @click="retry++">重试</button>
       </div>
-      <div v-else-if="!times.length" role="status">{{ loading ? "正在读取采样…" : "当前授权范围暂无采样" }}</div>
-      <div v-if="times.length" class="axis">
-        <span>{{ formatTick(times[0]) }}</span>
-        <span>{{ metric?.name }} · {{ overview.sampleMinutes }} 分钟 / 点</span>
-        <span>{{ formatTick(times[times.length - 1]) }}</span>
+      <div v-else-if="!times.length && hasReadableHistory" class="dock-empty" role="status">
+        {{ loading ? "正在同步采样…" : "暂无采样" }}
       </div>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ArrowRight } from "@element-plus/icons-vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { getHistory, type Overview, type Point } from "../../api/thesis";
-import { formatDate, formatTick, formatValue, statusText } from "../thesis/format";
-import { evaluatePointStatus, isMetricBreached, isUpperBoundMetric } from "../thesis/metrics";
+import { deviceAllows, getHistory, permission, type Overview, type Point } from "../../api/thesis";
+import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
+import { formatDate, formatValue, statusText } from "../thesis/format";
+import { evaluatePointStatus, isMetricBreached, thresholdLabel } from "../thesis/metrics";
 import WorkshopMap from "./WorkshopMap.vue";
 
 const route = useRoute(),
   router = useRouter();
 const props = defineProps<{ overview: Overview }>();
+const mapRef = ref<InstanceType<typeof WorkshopMap>>();
+const inspectorCollapsed = ref(false);
+
 const code = ref(""),
   metricKey = ref(""),
   index = ref(0),
@@ -134,6 +192,25 @@ const records = shallowRef(new Map<string, Map<number, Point>>());
 const times = shallowRef<number[]>([]);
 const playing = ref(false);
 let playbackTimer: ReturnType<typeof setInterval> | undefined;
+
+const sequence = [
+  { label: "加热", codes: ["RHF-01", "RHF-02", "IDF-01", "IDF-02"] },
+  { label: "输送", codes: ["RLT-01", "HPP-01"] },
+  { label: "粗轧", codes: ["RM-01", "HYD-01"] },
+  { label: "精轧", codes: ["FM-01"] },
+  { label: "冷却", codes: ["CLP-01"] },
+];
+const processStages = computed(() => {
+  const allowed = new Set(props.overview.devices.map((d) => d.code));
+  return sequence
+    .map((s) => ({ ...s, codes: s.codes.filter((id) => allowed.has(id)) }))
+    .filter((s) => s.codes.length);
+});
+
+function jumpStage(codes: string[]) {
+  void mapRef.value?.locateStage(codes);
+}
+
 function pausePlayback() {
   clearInterval(playbackTimer);
   playbackTimer = undefined;
@@ -154,26 +231,41 @@ function togglePlayback() {
       pausePlayback();
       saveFocus();
     }
-  }, 320);
+  }, 280);
 }
 onBeforeUnmount(pausePlayback);
+
 const device = computed(() => props.overview.devices.find((d) => d.code === code.value));
 const metric = computed(() => device.value?.metrics.find((m) => m.key === metricKey.value));
 const timestamp = computed(() => times.value[index.value]);
 const time = computed(() => (timestamp.value === undefined ? "" : new Date(timestamp.value).toISOString()));
-const point = computed(() => records.value.get(code.value)?.get(timestamp.value));
+const hasReadableHistory = computed(() => props.overview.devices.some(d => deviceAllows(d, permission.telemetry)));
+function sampleFor(d: Overview["devices"][number]) {
+  if (!deviceAllows(d, permission.telemetry) || timestamp.value === undefined || !records.value.has(d.code)) return;
+  return records.value.get(d.code)?.get(timestamp.value);
+}
+const currentReading = computed(() => !!device.value && (
+  !deviceAllows(device.value, permission.telemetry) || timestamp.value === undefined || !records.value.has(device.value.code)
+));
+const point = computed(() => {
+  const current = device.value;
+  if (!current) return;
+  if (currentReading.value) return current.updatedAt ? { time: current.updatedAt, values: current.latest } : undefined;
+  return sampleFor(current);
+});
 const readingState = computed(() =>
   device.value && point.value ? evaluatePointStatus(device.value.metrics, point.value.values) : "missing",
 );
 const pastAlerts = computed(() =>
-  props.overview.alerts.filter((a) => Date.parse(a.occurredAt) <= timestamp.value),
+  timestamp.value === undefined ? props.overview.alerts : props.overview.alerts.filter((a) => Date.parse(a.occurredAt) <= timestamp.value),
 );
 const incidents = computed(() =>
   props.overview.alerts.filter((a) => records.value.get(a.deviceCode)?.has(Date.parse(a.occurredAt))),
 );
 const framed = computed(() =>
   props.overview.devices.map((d) => {
-    const sample = records.value.get(d.code)?.get(timestamp.value);
+    if (!deviceAllows(d, permission.telemetry) || timestamp.value === undefined || !records.value.has(d.code)) return d;
+    const sample = sampleFor(d);
     return {
       ...d,
       updatedAt: sample?.time ?? "",
@@ -187,8 +279,9 @@ const breachDetail = computed(() => {
   const value = selected ? point.value?.values[selected.key] : undefined;
   if (!selected || selected.threshold === undefined || value === undefined || !isMetricBreached(selected, value)) return "";
   const delta = formatValue(Math.abs(value - selected.threshold));
-  return `${isUpperBoundMetric(selected.key) ? "超出" : "低于"} ${delta} ${selected.unit}`.trim();
+  return `${selected.direction === "above" ? "超" : "低"} ${delta} ${selected.unit}`.trim();
 });
+
 function chooseDevice(value: string) {
   const found = props.overview.devices.find((d) => d.code === value);
   if (!found) return;
@@ -202,10 +295,6 @@ function saveFocus() {
     query: { ...route.query, code: code.value, metric: metricKey.value, at: time.value },
   });
 }
-function displayReading(key: string) {
-  const value = point.value?.values[key];
-  return value === undefined || !Number.isFinite(value) ? "—" : formatValue(value);
-}
 function jumpIncident(event: Event) {
   pausePlayback();
   const select = event.target as HTMLSelectElement;
@@ -215,12 +304,14 @@ function jumpIncident(event: Event) {
   const position = times.value.indexOf(Date.parse(incident.occurredAt));
   if (position < 0) return;
   chooseDevice(incident.deviceCode);
+  inspectorCollapsed.value = false;
   metricKey.value = incident.metric;
   index.value = position;
   saveFocus();
 }
 const context = computed(() => {
-  if (!point.value || !metric.value) return;
+  if (!device.value || !deviceAllows(device.value, permission.telemetry) || !metric.value) return;
+  if (currentReading.value || !point.value) return { code: code.value, metric: metric.value.key, at: "", from: "", to: "" };
   const radius = 3 * 60 * 60 * 1000;
   const from = Math.max(times.value[0], timestamp.value - radius);
   const to = Math.min(times.value[times.value.length - 1], timestamp.value + radius);
@@ -232,25 +323,24 @@ const context = computed(() => {
     to: new Date(to).toISOString(),
   };
 });
-const analysisPrompt = computed(() => {
+const aiTarget = computed(() => {
   const c = context.value;
-  return c
-    ? "请查询" +
-        device.value?.name +
-        "（" +
-        c.code +
-        "）的" +
-        metric.value?.name +
-        "。采样窗口 " +
-        c.from +
-        " 至 " +
-        c.to +
-        "，关注 " +
-        c.at +
-        " 的读数，说明越限情况并列出需要核查的原因。"
-    : "";
+  if (!c?.at || !metric.value) return {
+    path: "/agent",
+    query: { device: code.value, draft: "1", prompt: "请分析这台设备最近一次授权可见的运行工况。" },
+  };
+  return {
+    path: "/agent",
+    query: {
+      device: code.value,
+      draft: "1",
+      ctxLabel: `${c.code} · ${metric.value.name} · ${formatDate(c.at).slice(5)}`,
+      ctxSpec: `请查询${device.value?.name}（${c.code}）的${metric.value.name}，采样窗口 ${c.from} 至 ${c.to}，关注 ${c.at} 的读数`,
+      prompt: "说明该时刻前后的越限情况并列出待核查原因",
+    },
+  };
 });
-// Keep local peaks visible when reducing a week of readings to a narrow strip.
+
 const trace = computed(() => {
   const samples = records.value.get(code.value),
     key = metricKey.value;
@@ -260,7 +350,7 @@ const trace = computed(() => {
   if (!finite.length) return "";
   const low = Math.min(...finite),
     high = Math.max(...finite);
-  const y = (n: number) => (high === low ? 16 : 30 - ((n - low) / (high - low)) * 28).toFixed(1);
+  const y = (n: number) => (high === low ? 13 : 24 - ((n - low) / (high - low)) * 22).toFixed(1);
   const step = Math.max(1, Math.ceil(readings.length / 300));
   const parts: string[] = [];
   let connected = false;
@@ -276,6 +366,18 @@ const trace = computed(() => {
   }
   return parts.join("");
 });
+
+watch(
+  () => route.query.code,
+  (next) => {
+    if (typeof next === "string" && next && next !== code.value) {
+      chooseDevice(next);
+      inspectorCollapsed.value = false;
+      void mapRef.value?.locateStage([next]);
+    }
+  },
+);
+
 watch(
   [() => props.overview, retry],
   async ([ov, attempt], _previous, cleanup) => {
@@ -288,15 +390,16 @@ watch(
       const linkedMetric = device.value?.metrics.find((m) => m.key === route.query.metric);
       if (linkedMetric) metricKey.value = linkedMetric.key;
     }
+    const readable = ov.devices.filter(d => deviceAllows(d, permission.telemetry));
     const settled = await Promise.allSettled(
-      ov.devices.map((d) => getHistory(d.code, { from: ov.start, to: ov.end }, controller.signal, attempt > 0)),
+      readable.map((d) => getHistory(d.code, { from: ov.start, to: ov.end }, controller.signal, attempt > 0)),
     );
     if (controller.signal.aborted) return;
     const next = new Map<string, Map<number, Point>>(),
       union = new Set<number>(),
       unavailable: string[] = [];
     settled.forEach((result, i) => {
-      const id = ov.devices[i].code;
+      const id = readable[i].code;
       if (result.status === "rejected") {
         unavailable.push(id);
         return;
@@ -325,187 +428,296 @@ watch(
 </script>
 
 <style scoped>
+.reading-source { margin: -2px 0 10px; color: var(--muted); font-size: 11px; }
 .atlas {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(210px, 22%, 290px);
-  grid-template-rows: minmax(0, 1fr) auto;
+  position: relative;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
+
 .scene-pane {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: #e6e9e7;
 }
-.time-dock header,
-.inspector header,
-.limit {
+.scene-pane :deep(.workshop-map) {
+  flex: 1;
+  height: 100%;
+}
+
+/* Single Clean Top-Right Inspector (Continuous Width + Grid-Row Collapse) */
+.inspector {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  width: 238px;
+  max-height: calc(100% - 96px);
+  overflow: hidden;
+  padding: 12px 14px;
+  border-radius: 14px;
+  transition:
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.atlas.inspector-collapsed .inspector {
+  width: 114px;
+  padding: 6px 9px 6px 11px;
+  border-radius: 12px;
+}
+.atlas.inspector-collapsed .inspector.has-state-badge {
+  width: 148px;
+}
+
+.inspector-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
 }
-.inspector-links a,
-.load-note button {
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
-}
-.inspector-links a {
-  padding: 4px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--surface);
-}
-.scene-pane :deep(.workshop-map) {
-  border-radius: 0;
-  flex: 1;
-  height: auto;
-}
-.inspector {
+.inspector-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+}
+.atlas.inspector-collapsed .inspector-id {
+  cursor: pointer;
+}
+
+.inspector-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.atlas.inspector-collapsed .inspector-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-4px);
+}
+.inspector-body-inner {
+  width: 210px;
   min-height: 0;
-  overflow: auto;
-  border-left: 1px solid var(--border);
-  padding: clamp(10px, 1.1vw, 18px);
-  background: linear-gradient(160deg, #f3f6f9, #f7f8f4 76%);
+  overflow: hidden;
 }
-html.dark .scene-pane { background: var(--inset); }
-html.dark .inspector { background: linear-gradient(160deg, var(--surface-raised), var(--surface) 76%); }
-.inspector code,
-.axis,
-.time-dock time,
-.measurements strong,
-.limit b {
-  font-variant-numeric: tabular-nums;
+.state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
 }
+.state-dot.normal { background: var(--status-normal); }
+.state-dot.warning { background: var(--status-warning); }
+.state-dot.critical { background: var(--status-critical); }
+
 .inspector code {
-  color: var(--accent);
-  font:
-    600 12px ui-monospace,
-    monospace;
-  letter-spacing: 0.06em;
-}
-.inspector h2 {
-  font-size: clamp(16px, 1.5vw, 20px);
-  line-height: 1.3;
-  margin: 10px 0 5px;
-}
-.state {
+  color: var(--muted);
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
 }
-.state.normal {
-  color: var(--status-normal);
+.state-text {
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--muted);
 }
-.state.warning {
-  color: var(--status-warning);
+.state-text.warning { color: var(--status-warning); }
+.state-text.critical { color: var(--status-critical); }
+
+.collapse-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms, color 150ms;
 }
-.state.critical {
-  color: var(--status-critical);
+.collapse-btn:hover {
+  background: var(--inset);
+  color: var(--ink);
 }
+.collapse-chevron {
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.atlas.inspector-collapsed .collapse-chevron {
+  transform: rotate(180deg);
+}
+
+.inspector h2 {
+  font-size: 15px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin: 6px 0 9px;
+  color: var(--ink);
+}
+
 .measurements {
   display: grid;
   gap: 5px;
-  margin: 14px 0 10px;
+  margin-bottom: 9px;
 }
 .measurements button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
   border: 1px solid transparent;
-  border-left: 3px solid transparent;
-  padding: 7px 9px;
-  background: transparent;
+  border-left: 2px solid transparent;
+  border-radius: 4px 8px 8px 4px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
-  border-radius: 2px 7px 7px 2px;
-  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+  transition: border-color 150ms, background-color 150ms;
 }
 .measurements button:hover {
-  background: var(--surface-raised);
+  background: var(--surface);
 }
 .measurements button[aria-pressed="true"] {
   border-color: var(--border-strong);
   border-left-color: var(--accent);
   background: var(--surface);
 }
-.measurements button.breached[aria-pressed="true"] { border-left-color: var(--status-critical); background: var(--danger-soft); }
-.measurements span,
-.measurements strong {
-  display: block;
+.measurements button.breached[aria-pressed="true"] {
+  border-left-color: var(--status-critical);
+  background: var(--danger-soft);
 }
-.measurements span,
-.limit {
+.m-label {
   font-size: 11px;
 }
 .measurements strong {
-  font: 700 clamp(19px, 2vw, 28px) "DIN Alternate", "SF Mono", ui-monospace, monospace;
-  white-space: nowrap;
+  font-size: 22px;
+  font-weight: 680;
+  line-height: 1.12;
   color: var(--ink);
+  white-space: nowrap;
 }
-.measurements .breached strong { color: var(--status-critical); }
+.measurements .breached strong {
+  color: var(--status-critical);
+}
 .measurements small {
-  font-size: 12px;
+  margin-left: 3px;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--muted);
 }
+
 .limit {
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  font-size: 11px;
   color: var(--muted);
 }
-.limit strong { color: var(--status-critical); font-weight: 650; }
+.limit b { color: var(--ink); font-weight: 600; }
+.limit strong { color: var(--status-critical); font-weight: 640; }
+
 .inspector-links {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: 9px;
 }
-.time-dock {
-  grid-column: 1/-1;
-  background: var(--surface-raised);
-  border-top: 1px solid var(--border);
-  padding: 10px 18px;
+.inspector-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 29px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
   font-size: 12px;
+  font-weight: 580;
+  transition: border-color 150ms, background-color 150ms, color 150ms;
+}
+.inspector-links a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.inspector-links a.ai-link {
+  border-color: var(--action);
+  background: var(--action);
+  color: #ffffff;
+}
+.inspector-links a.ai-link:hover {
+  background: var(--action-hover);
+}
+
+/* Single-Row Slim Bottom Time Dock */
+.time-dock {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 4;
+  max-width: 720px;
+  margin-inline: auto;
+  padding: 7px 12px;
+  border-radius: 13px;
+  font-size: 12px;
+}
+
+.dock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
 .play-control {
   cursor: pointer;
   display: inline-grid;
   place-items: center;
-  width: 28px;
+  width: 26px;
   height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
   background: var(--surface);
   color: var(--accent);
   font-size: 10px;
-  white-space: nowrap;
+  transition: background-color 150ms, color 150ms;
 }
 .play-control[aria-pressed="true"] {
-  color: #fff;
-  border-color: var(--accent);
+  color: #ffffff;
+  border-color: var(--action);
   background: var(--action);
 }
-.play-control span { font-size: 9px; }
-.time-dock header { justify-content: flex-start; gap: 10px; }
-.time-dock time { color: var(--ink); font-weight: 550; }
-.time-label { color: var(--muted); font-size: 11px; }
-.time-dock select {
-  margin-left: auto;
-  max-width: 30%;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 11.5px;
-  padding: 4px 8px;
+.dock-time {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 640;
+  white-space: nowrap;
 }
+
 .trace {
   position: relative;
-  height: 30px;
-  margin: 6px 0 2px;
-  background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1px), var(--border) calc(12.5% - 1px) 12.5%);
+  flex: 1;
+  min-width: 120px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--inset) 70%, transparent);
   color: var(--accent);
 }
 .trace svg,
@@ -523,102 +735,117 @@ html.dark .inspector { background: linear-gradient(160deg, var(--surface-raised)
 }
 .trace input::-webkit-slider-thumb {
   appearance: none;
-  height: 33px;
-  width: 5px;
+  height: 22px;
+  width: 3.5px;
   border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 0 1px var(--surface);
+  box-shadow: 0 0 0 1.5px var(--surface);
 }
 .trace input::-moz-range-thumb {
-  height: 30px;
-  width: 5px;
+  height: 22px;
+  width: 3.5px;
   border: 0;
+  border-radius: 2px;
   background: var(--accent);
 }
-.axis {
-  display: flex;
-  justify-content: space-between;
-  gap: 4px;
-  color: var(--muted);
-  font-size: 10px;
+
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--inset) 82%, transparent);
+  flex: none;
 }
-.load-note button {
+.stage-pills button {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background-color 140ms, color 140ms;
+}
+.stage-pills button:hover {
+  color: var(--ink);
+}
+.stage-pills button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 640;
+}
+
+.incident-select {
+  flex: none;
+  max-width: 126px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
   cursor: pointer;
 }
-@container (max-width:720px) {
+
+.load-note,
+.dock-empty {
+  font-size: 11px;
+  color: var(--muted);
+}
+.load-note button {
+  margin-left: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 640;
+  cursor: pointer;
+}
+
+@media (max-width: 1040px) {
   .atlas {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) auto auto;
+    display: grid;
+    grid-template-rows: minmax(340px, 1fr) auto auto;
+    gap: 10px;
+    padding: 12px;
   }
-  .inspector {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    padding: 6px 10px;
-    border-left: 0;
-    border-top: 1px solid var(--border);
+  .scene-pane {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
   }
-  .inspector header,
-  .limit {
+  .inspector,
+  .atlas.inspector-collapsed .inspector,
+  .atlas.inspector-collapsed .inspector.has-state-badge,
+  .time-dock {
+    position: static;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 12px 14px;
+  }
+  .atlas.inspector-collapsed .inspector-body {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: none;
+  }
+  .inspector-body-inner {
+    width: 100%;
+  }
+  .collapse-btn {
     display: none;
   }
-  .inspector h2 {
-    font-size: 13px;
-    margin: 0;
-  }
   .measurements {
-    display: flex;
-    margin: 0;
-  }
-  .measurements button {
-    padding: 3px 6px;
-  }
-  .measurements strong {
-    font-size: 15px;
-  }
-  .measurements span {
-    font-size: 10px;
-  }
-  .inspector-links {
-    margin: 0;
-    gap: 4px;
-  }
-  .inspector-links a {
-    font-size: 10px;
-    padding: 3px;
-  }
-  .time-dock {
-    padding: 6px 10px;
-  }
-  .time-dock select {
-    max-width: 26%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container (max-width: 480px) {
-  .time-dock header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 2px 7px;
-  }
-  .time-label {
-    grid-column: 1;
-  }
-  .time-dock header time {
-    grid-column: 1;
-    grid-row: 2;
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  .time-dock .play-control {
-    grid-column: 2;
-    grid-row: 1/3;
-  }
-  .time-dock select {
-    grid-column: 3;
-    grid-row: 1/3;
-    width: 88px;
-    max-width: 100%;
-  }
+
+@media (max-width: 720px) {
+  .stage-pills { display: none; }
+  .measurements { grid-template-columns: 1fr; }
 }
 </style>

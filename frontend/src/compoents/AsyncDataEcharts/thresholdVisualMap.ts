@@ -1,12 +1,13 @@
 import type { VisualMapComponentOption } from "echarts";
+import type { ThresholdDirection } from "../../api/thesis";
 
 export function thresholdVisualMap(
   threshold: number,
   bounds: { min: number; max: number },
-  upperLimit: boolean,
+  direction: ThresholdDirection | undefined,
   colors: { normal: string; breached: string },
 ): VisualMapComponentOption | undefined {
-  if (![threshold, bounds.min, bounds.max].every(Number.isFinite)) return undefined;
+  if (!direction || ![threshold, bounds.min, bounds.max].every(Number.isFinite)) return undefined;
 
   // ECharts 5 needs finite color stops to render a gradient on a line series.
   const min = Math.min(bounds.min, threshold) - 1;
@@ -16,7 +17,7 @@ export function thresholdVisualMap(
     show: false,
     dimension: 1,
     seriesIndex: 0,
-    pieces: upperLimit
+    pieces: direction === "above"
       ? [
         { gte: min, lte: threshold, color: colors.normal },
         { gt: threshold, lte: max, color: colors.breached },

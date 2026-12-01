@@ -188,6 +188,21 @@
         </button>
 
         <div class="chat-composer" :class="{ 'composer-busy': currentTask }">
+          <div v-if="attachedContext" class="composer-context-bar">
+            <span class="context-chip" :title="attachedContext.spec">
+              <el-icon class="context-chip-icon"><Aim /></el-icon>
+              <span class="context-chip-label mono">{{ attachedContext.label }}</span>
+              <button
+                type="button"
+                class="context-chip-remove"
+                aria-label="移除关联工况"
+                @click="attachedContext = undefined"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+
           <el-input
             ref="composerInput"
             v-model="question"
@@ -448,6 +463,7 @@ const memoryOpen = ref(false);
 const memoryLoading = ref(false);
 const memoryError = ref('');
 const memory = ref<ConversationMemory>();
+const attachedContext = ref<{ label: string; spec: string }>();
 
 let memoryController: AbortController | undefined;
 const drafts = new Map<string, string>();
@@ -626,10 +642,15 @@ async function initialize() {
     ready = true;
     const presetPrompt = typeof route.query.prompt === 'string' ? route.query.prompt.trim() : '';
     const presetDevice = typeof route.query.device === 'string' ? route.query.device : '';
+    const presetCtxLabel = typeof route.query.ctxLabel === 'string' ? route.query.ctxLabel.trim() : '';
+    const presetCtxSpec = typeof route.query.ctxSpec === 'string' ? route.query.ctxSpec.trim() : '';
     if (!route.query.conversation && presetPrompt) {
       const draftOnly = route.query.draft === '1';
       if (presetDevice && devices.value.some((d) => d.code === presetDevice)) {
         deviceCode.value = presetDevice;
+      }
+      if (presetCtxLabel && presetCtxSpec) {
+        attachedContext.value = { label: presetCtxLabel, spec: presetCtxSpec };
       }
       question.value = presetPrompt;
       await router.replace({ path: '/agent' });
@@ -659,6 +680,7 @@ async function selectConversation(id: string, navigate = true) {
   panelOpen.value = false;
   selectedId.value = id;
   turns.value = [];
+  attachedContext.value = undefined;
   conversation.value = conversations.value.find((item) => item.id === id);
   deviceCode.value = conversation.value?.deviceCode ?? '';
   question.value = drafts.get(id) || '';
@@ -696,6 +718,7 @@ function newConversation() {
   selectedId.value = '';
   conversation.value = undefined;
   turns.value = [];
+  attachedContext.value = undefined;
   question.value = drafts.get('') || '';
   deviceCode.value = '';
   loading.value = false;
@@ -773,10 +796,14 @@ async function submit() {
       selectedId.value = created.id;
       await updateRoute(created.id);
     }
-    const task = await sendConversationMessage(selectedId.value, text, reasoningLevel.value);
+    const outboundText = attachedContext.value
+      ? `${text}\n\n【工况：${attachedContext.value.label}｜${attachedContext.value.spec}】`
+      : text;
+    const task = await sendConversationMessage(selectedId.value, outboundText, reasoningLevel.value);
     if (stopped) return;
     upsert(task);
     question.value = '';
+    attachedContext.value = undefined;
     drafts.delete(selectedId.value);
     drafts.delete('');
     atBottom.value = true;
@@ -818,6 +845,7 @@ function composerKeydown(event: KeyboardEvent) {
 
 function useSuggestion(prompt: string, scopedDevice?: string) {
   if (sending.value || currentTask.value) return;
+  attachedContext.value = undefined;
   if (scopedDevice && devices.value.some((d) => d.code === scopedDevice)) {
     deviceCode.value = scopedDevice;
   } else if (devices.value.length > 1 && scopedDevice === undefined) {

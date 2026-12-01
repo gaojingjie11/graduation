@@ -2,15 +2,15 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { loadConfig } from './config.js';
-import { IndustrialClient } from './industrial.js';
+import { IndustrialClient, canUseKnowledge } from './industrial.js';
 import { industrialTools } from './tools.js';
 
 const config = await loadConfig();
 const token = process.env.INDUSTRIAL_SESSION_TOKEN;
 if (!token?.startsWith('Bearer ')) throw new Error('MCP 运行需要当前用户的工业平台会话');
 const api = new IndustrialClient(config.industrialApiBaseUrl, token);
-await api.session();
-const tools = industrialTools(api);
+const knowledgeAllowed = canUseKnowledge(await api.session());
+const tools = industrialTools(api).filter((tool) => knowledgeAllowed || tool.name !== 'search_knowledge');
 const server = new Server({ name: 'industrial-operations', version: '0.1.0' }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map((tool) => ({
   name: tool.name, description: tool.description, inputSchema: tool.parameters,

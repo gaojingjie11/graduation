@@ -3,8 +3,8 @@ import type { ConversationContext } from './context.js';
 import type { Overview } from './industrial.js';
 
 const metrics: [string, RegExp][] = [
-  ['pressure', /烟道静压|烟道压力|出口压力|压力|静压|\bpressure\b/gi],
-  ['temperature', /炉温|均热段温度|温度|\btemperature\b/gi],
+  ['pressure', /烟道静压|烟道压力|出口压力|压力|静压|(?:系统)?油压|\bpressure\b/gi],
+  ['temperature', /炉温|均热段温度|温度|(?:液压)?油温|\btemperature\b/gi],
   ['rpm', /转速|\brpm\b/gi], ['current', /电流|\bcurrent\b/gi],
   ['frequency', /频率|\bfrequency\b/gi], ['flow', /流量|\bflow\b/gi],
   ['speed', /带钢速度|输送速度|线速度|速度|\bspeed\b/gi], ['force', /轧制力|\bforce\b/gi],
@@ -21,12 +21,14 @@ export function evidenceRequest(prompt = '') {
 
 interface Mention { code: string; start: number; end: number }
 function deviceMentions(prompt: string): Mention[] {
-  const names = /\b[A-Z]{2,5}-\d{2}\b|(?:[12一二]\s*号\s*)(?:炉\s*)?(?:烟气)?引风机|[12一二]\s*号\s*风机|[12一二]\s*号\s*(?:步进梁)?(?:加热)?炉|(?:出炉)?输送辊道|粗轧(?:机组?)?|精轧(?:机组?)?|(?:层流冷却)?供水泵/gi;
+  const names = /\b[A-Z]{2,5}-\d{2}\b|(?:[12一二]\s*号\s*)(?:炉\s*)?(?:烟气)?引风机|[12一二]\s*号\s*风机|[12一二]\s*号\s*(?:步进梁)?(?:加热)?炉|(?:出炉)?输送辊道|(?:高压)?除鳞泵|(?:粗轧)?液压站|粗轧(?:机组?)?|精轧(?:机组?)?|(?:层流冷却)?供水泵/gi;
   return Array.from(prompt.matchAll(names), (m) => {
     const name = m[0];
     let code = name.toUpperCase();
     if (/号/.test(name)) code = (/风机/.test(name) ? 'IDF-' : 'RHF-') + (/^[1一]/.test(name) ? '01' : '02');
     else if (/辊道/.test(name)) code = 'RLT-01';
+    else if (/除鳞泵/.test(name)) code = 'HPP-01';
+    else if (/液压站/.test(name)) code = 'HYD-01';
     else if (/粗轧/.test(name)) code = 'RM-01';
     else if (/精轧/.test(name)) code = 'FM-01';
     else if (/供水泵/.test(name)) code = 'CLP-01';

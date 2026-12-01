@@ -1,11 +1,9 @@
 <template>
-  <div class="theater" v-loading="loading">
-    <header class="theater-head" :class="{ 'has-focus': ready && focusReading, 'is-breached': leftBreached }">
+  <div class="theater" v-loading="loading" aria-label="产线回放">
+    <header v-if="ready && currentTime" class="theater-head" :class="{ 'has-focus': ready && focusReading, 'is-breached': leftBreached }">
       <div class="theater-top">
-        <h1>产线回放</h1>
-        <div v-if="ready && currentTime" class="theater-clock">
+        <div class="theater-clock">
           <time class="mono" :datetime="currentTime">{{ formatDate(currentTime) }}</time>
-          <span class="clock-zone">UTC+8</span>
           <span v-if="currentAnomalyCount" class="clock-status">{{ currentAnomalyCount }} 台设备越限</span>
           <RouterLink v-if="aiTarget" class="theater-ai-btn" :to="aiTarget">
             <el-icon><MagicStick /></el-icon>
@@ -90,6 +88,8 @@
                 <path d="M 648 200 H 670" class="t-pipe" />
                 <path d="M 648 200 H 670" class="t-flow hot" />
               </template>
+              <path v-if="hasDev('HPP-01') && hasDev('RM-01')" d="M 533 304 V 266 H 547 V 236" class="t-pipe" />
+              <path v-if="hasDev('HYD-01') && hasDev('RM-01')" d="M 683 304 V 266 H 620 V 236" class="t-pipe" />
               <template v-if="hasDev('FM-01') && hasDev('CLP-01')">
                 <path d="M 800 200 H 822" class="t-pipe" />
                 <path d="M 800 200 H 822" class="t-flow cool" :style="{ animationDuration: coolDuration }" />
@@ -250,10 +250,10 @@ import { useRoute } from "vue-router";
 import { ArrowRight, DArrowLeft, DArrowRight, MagicStick, VideoPause, VideoPlay } from "@element-plus/icons-vue";
 import type { EChartsOption, LineSeriesOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
-import { errorMessage, getHistory, getOverview } from "../../api/thesis";
+import { deviceAllows, errorMessage, getHistory, getOverview, permission } from "../../api/thesis";
 import type { Alert, Device, DeviceStatus, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText } from "./format";
-import { evaluatePointStatus, isMetricBreached, isUpperBoundMetric, pearsonCorrelation } from "./metrics";
+import { evaluatePointStatus, isMetricBreached, pearsonCorrelation, thresholdLabel } from "./metrics";
 
 interface ChannelOption {
   id: string;
@@ -290,6 +290,8 @@ const slots = [
   { code: "RM-01", x: 518, y: 164, w: 130, h: 72 },
   { code: "FM-01", x: 670, y: 164, w: 130, h: 72 },
   { code: "CLP-01", x: 822, y: 164, w: 132, h: 72 },
+  { code: "HPP-01", x: 518, y: 304, w: 130, h: 68 },
+  { code: "HYD-01", x: 670, y: 304, w: 130, h: 68 },
 ] as const;
 
 const devices = computed(() => overview.value?.devices ?? []);
@@ -378,10 +380,10 @@ const focusReading = computed(() => {
   const threshold = metric.threshold;
   const hasValue = value !== undefined && Number.isFinite(value);
   const hasThreshold = threshold !== undefined && Number.isFinite(threshold);
-  const upper = isUpperBoundMetric(metric.key);
+  const upper = metric.direction === "above";
   let headline = metric.name;
   if (!hasValue) headline += "暂无读数";
-  else if (hasThreshold) headline += leftBreached.value ? (upper ? "超上限" : "低于下限") : "在阈值内";
+  else if (hasThreshold && metric.direction) headline += leftBreached.value ? (upper ? "超上限" : "低于下限") : "在阈值内";
   const valueWithUnit = (reading: number) => `${formatValue(reading)} ${metric.unit}`.trim();
   const deviation = leftBreached.value && hasValue && hasThreshold
     ? `${upper ? "超出" : "低于下限"} ${valueWithUnit(Math.abs(value - threshold))}`
@@ -392,7 +394,7 @@ const focusReading = computed(() => {
     value: hasValue ? formatValue(value) : "—",
     hasValue,
     unit: metric.unit,
-    limit: hasThreshold ? `${upper ? "上限" : "下限"} ${valueWithUnit(threshold)}` : "",
+    limit: hasThreshold ? `${thresholdLabel(metric.direction)} ${valueWithUnit(threshold)}` : "",
     deviation,
   };
 });
@@ -550,14 +552,17 @@ const aiTarget = computed(() => {
   const from = timeline.value[start];
   const to = timeline.value[end];
   const right = rightChannel.value;
-  const prompt = right
-    ? `请结合回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），联合分析 ${left.device.name}（${left.device.code}）的${left.metric.name}与 ${right.device.name}（${right.device.code}）的${right.metric.name}变化时序与统计相关性（观察到窗口相关系数 r=${windowCorrelation.value ?? "待核算"}），区分已观察到的事实和仍待核查的原因。`
-    : `请结合回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），分析 ${left.device.name}（${left.device.code}）的${left.metric.name}越限演进过程与建议核查项。`;
   return {
     path: "/agent",
     query: {
       ...(devices.value.length === 1 || !right || right.device.code === left.device.code ? { device: left.device.code } : {}),
-      prompt,
+      ctxLabel: right
+        ? `${left.device.code} × ${right.device.code} · ${formatDate(currentTime.value).slice(5)}`
+        : `${left.device.code} · ${left.metric.name} · ${formatDate(currentTime.value).slice(5)}`,
+      ctxSpec: right
+        ? `回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），联合对比 ${left.device.name}（${left.device.code}）的${left.metric.name}与 ${right.device.name}（${right.device.code}）的${right.metric.name}（观察到窗口相关系数 r=${windowCorrelation.value ?? "待核算"}）`
+        : `回放窗口（${from} 至 ${to}，焦点时刻 ${currentTime.value}），设备 ${left.device.name}（${left.device.code}）的${left.metric.name}`,
+      prompt: right ? "联合分析变化时序与统计相关性，区分已观测事实与待核查原因" : "分析越限演进过程与建议核查项",
       draft: "1",
     },
   };
@@ -653,7 +658,10 @@ async function loadAll(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    const ov = await getOverview(force);
+    const result = await getOverview(force);
+    const readable = result.devices.filter(d => deviceAllows(d, permission.telemetry));
+    const codes = new Set(readable.map(d => d.code));
+    const ov = { ...result, devices: readable, alerts: result.alerts.filter(a => codes.has(a.deviceCode)) };
     if (controller.signal.aborted) return;
     overview.value = ov;
     const entries = await Promise.all(
@@ -721,7 +729,7 @@ onUnmounted(() => {
 }
 .theater-head.has-focus {
   --focus-figure: #edf5ff;
-  padding: 13px 19px 16px;
+  padding: 8px 15px 10px;
   border: 1px solid #39536c;
   border-radius: var(--panel-radius);
   background:
@@ -738,11 +746,8 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 5px 16px;
 }
-.theater-head h1 { font-size: 23px; font-weight: 680; letter-spacing: -.02em; }
-.has-focus h1 { font-size: 13px; font-weight: 650; color: #c4d5e5; }
 .theater-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; }
 .theater-clock time { font-weight: 600; }
-.clock-zone { color: #c4d5e5; font-size: 11px; white-space: nowrap; }
 .clock-status {
   margin-inline: 3px;
   padding-inline-start: 9px;
@@ -771,13 +776,13 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 10px 24px;
-  margin-top: 8px;
+  margin-top: 2px;
 }
 .focus-copy p { color: #d1dfec; font-size: 13px; font-weight: 560; }
 .focus-copy p span { margin-inline-start: 5px; color: #becfe0; font-size: 11px; }
 .focus-copy h2 {
   margin-top: 6px;
-  font-size: clamp(23px, 2.9cqw, 34px);
+  font-size: clamp(20px, 2.55cqw, 29px);
   line-height: 1.18;
   font-weight: 750;
   letter-spacing: -.035em;
@@ -786,7 +791,7 @@ onUnmounted(() => {
 .focus-value {
   color: var(--focus-figure);
   font-family: "DIN Alternate", "SF Mono", ui-monospace, monospace;
-  font-size: clamp(31px, 4cqw, 48px);
+  font-size: clamp(27px, 3.4cqw, 41px);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: .98;

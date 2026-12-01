@@ -67,11 +67,14 @@ import {
   House,
   Monitor,
   Search,
+  Setting,
   Tickets,
+  User,
   VideoPlay,
 } from "@element-plus/icons-vue";
 import type { Component } from "vue";
 import type { Alert, Device } from "../api/thesis";
+import { deviceAllows, hasPermission, pagePermission, permission } from "../api/thesis";
 import { formatDate, formatValue, statusText } from "../view/thesis/format";
 
 interface PaletteItem {
@@ -92,24 +95,30 @@ const query = ref("");
 const activeIndex = ref(0);
 
 const pageEntries: PaletteItem[] = [
-  { key: "p-home", title: "运行总览", subtitle: "全产线状态、工艺图与近期重点告警", kind: "工作区", icon: House, to: "/homePage" },
-  { key: "p-replay", title: "产线时空回放剧场", subtitle: "7 天 5 分钟级历史演进播放与因果相关性探测", kind: "剧场", icon: VideoPlay, to: "/replay" },
-  { key: "p-device", title: "设备管理档案", subtitle: "授权设备健康评估、安全裕度与数字孪生入口", kind: "资产", icon: Tickets, to: "/device" },
-  { key: "p-data", title: "数据中心", subtitle: "历史采样查询、跨设备双轴对比与 CSV 导出", kind: "数据", icon: DataLine, to: "/dataCenter" },
-  { key: "p-alerts", title: "告警中心", subtitle: "越限事件详情、同车间时间线与排查引导", kind: "告警", icon: Bell, to: "/alerts" },
-  { key: "p-agent", title: "AI 智能分析工作台", subtitle: "多智能体取证、MCP 采样对齐与知识核查", kind: "AI", icon: Cpu, to: "/agent" },
-  { key: "p-board", title: "可视化生产监测大屏", subtitle: "暗夜全屏三维数字孪生与自动巡检模式", kind: "大屏", icon: DataAnalysis, to: "/visualization" },
+  { key: "p-home", title: "总览", subtitle: "三维产线沙盘、实时状态与近期告警", kind: "工作区", icon: House, to: "/homePage" },
+  { key: "p-replay", title: "产线回放", subtitle: "时序逐帧推演与双通道对照", kind: "回放", icon: VideoPlay, to: "/replay" },
+  { key: "p-device", title: "设备", subtitle: "全线设备工况与数字孪生档案", kind: "资产", icon: Tickets, to: "/device" },
+  { key: "p-data", title: "数据", subtitle: "历史采样查询、叠加对比与导出", kind: "数据", icon: DataLine, to: "/dataCenter" },
+  { key: "p-alerts", title: "告警", subtitle: "越限记录、偏差刻度与排查指引", kind: "告警", icon: Bell, to: "/alerts" },
+  { key: "p-agent", title: "AI 分析", subtitle: "多智能体采样核查与运维取证", kind: "AI", icon: Cpu, to: "/agent" },
+  { key: "p-profile", title: "个人中心", subtitle: "查看本人授权设备、角色范围与修改密码", kind: "账号", icon: User, to: "/profile" },
+  { key: "p-system", title: "系统管理", subtitle: "设备分组、账号与授权", kind: "管理", icon: Setting, to: "/system" },
+  { key: "p-board", title: "可视化大屏", subtitle: "全屏监测与自动巡检", kind: "大屏", icon: DataAnalysis, to: "/visualization" },
 ];
 
 const items = computed<PaletteItem[]>(() => {
   const kw = query.value.trim().toLowerCase();
   const matches = (text: string) => !kw || text.toLowerCase().includes(kw);
 
-  const routes = pageEntries.filter((entry) => matches(`${entry.title} ${entry.subtitle} ${entry.kind}`));
+  const routes = pageEntries.filter((entry) => {
+    if (typeof entry.to !== "string") return false;
+    const req = pagePermission(entry.to);
+    return (!req || hasPermission(req)) && matches(`${entry.title} ${entry.subtitle} ${entry.kind}`);
+  });
 
   const deviceItems: PaletteItem[] = props.devices
     .filter((device) => matches(`${device.name} ${device.code} ${device.area} ${device.type}`))
-    .slice(0, 6)
+    .slice(0, 10)
     .map((device) => {
       const m = device.metrics[0];
       const reading = m ? `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}` : "";
@@ -131,15 +140,17 @@ const items = computed<PaletteItem[]>(() => {
       key: `a-${alert.id}`,
       title: alert.title,
       subtitle: `${alert.deviceName} · ${formatDate(alert.occurredAt)} · 读数 ${formatValue(alert.value)} ${alert.unit}`,
-      kind: "告警复盘",
+      kind: "告警详情",
       tone: alert.severity,
       icon: Bell,
-      to: `/replay?alert=${encodeURIComponent(alert.id)}`,
+      to: `/alerts/${encodeURIComponent(alert.id)}`,
     }));
 
   const combined = [...deviceItems, ...alertItems, ...routes];
-  if (kw.length >= 2) {
-    const scopeHint = props.devices.length === 1 ? `（仅限 ${props.devices[0].name} ${props.devices[0].code}）` : "";
+  if (hasPermission(permission.analysis) && kw.length >= 2) {
+    const analyzable = props.devices.filter(device => deviceAllows(device, permission.analysis));
+    const single = analyzable.length === 1 ? analyzable[0] : undefined;
+    const scopeHint = single ? `（仅限 ${single.name} ${single.code}）` : "";
     combined.push({
       key: "ai-ask",
       title: `向 AI 提问：「${query.value.trim()}」`,
@@ -149,14 +160,14 @@ const items = computed<PaletteItem[]>(() => {
       to: {
         path: "/agent",
         query: {
-          ...(props.devices.length === 1 ? { device: props.devices[0].code } : {}),
+          ...(single ? { device: single.code } : {}),
           prompt: query.value.trim(),
           draft: "1",
         },
       },
     });
   }
-  return combined.slice(0, 12);
+  return combined.slice(0, 18);
 });
 
 watch(() => items.value.length, () => {
@@ -214,11 +225,11 @@ function onKeydown(event: KeyboardEvent) {
   animation: cmdk-fade 150ms ease-out;
 }
 .cmdk-dialog {
-  width: min(620px, 100%);
-  border: 1px solid #cbd7e8;
+  width: min(600px, 100%);
+  border: 1px solid var(--border-strong);
   border-radius: 16px;
   background: var(--surface);
-  box-shadow: 0 28px 70px rgba(12, 20, 34, 0.28);
+  box-shadow: var(--specular-card), var(--floating-shadow);
   overflow: hidden;
   animation: cmdk-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -227,7 +238,7 @@ function onKeydown(event: KeyboardEvent) {
   align-items: center;
   gap: 10px;
   padding: 13px 16px;
-  border-bottom: 1px solid #e4ebf4;
+  border-bottom: 1px solid var(--border);
 }
 .cmdk-search-icon { font-size: 18px; color: var(--accent); }
 .cmdk-input {
@@ -239,10 +250,10 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--ink);
   font-size: 14px;
 }
-.cmdk-input::placeholder { color: #7b8ba1; }
+.cmdk-input::placeholder { color: var(--muted); }
 .cmdk-esc {
   padding: 2px 6px;
-  border: 1px solid #d6e0ec;
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--surface-raised);
   color: var(--muted);
@@ -257,7 +268,7 @@ function onKeydown(event: KeyboardEvent) {
 .cmdk-empty {
   padding: 28px 16px;
   text-align: center;
-  color: #6b7b92;
+  color: var(--muted);
   font-size: 13px;
 }
 .cmdk-item {
@@ -288,9 +299,9 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--accent);
   font-size: 16px;
 }
-.cmdk-item-icon.warning { background: #fef4e6; color: #c26d14; }
-.cmdk-item-icon.critical { background: #fdecec; color: #c83636; }
-.cmdk-item-icon.normal { background: #e8f6ef; color: #1e7a58; }
+.cmdk-item-icon.warning { background: var(--heat-soft); color: var(--heat); }
+.cmdk-item-icon.critical { background: var(--danger-soft); color: var(--status-critical); }
+.cmdk-item-icon.normal { background: color-mix(in srgb, var(--status-normal) 14%, var(--surface)); color: var(--status-normal); }
 .cmdk-item-copy {
   flex: 1;
   min-width: 0;
@@ -327,14 +338,14 @@ function onKeydown(event: KeyboardEvent) {
   flex-wrap: wrap;
   gap: 14px;
   padding: 8px 16px;
-  border-top: 1px solid #e4ebf4;
+  border-top: 1px solid var(--border);
   background: var(--surface-raised);
-  color: #6b7b92;
+  color: var(--muted);
   font-size: 11px;
 }
 .cmdk-footer kbd {
   padding: 1px 5px;
-  border: 1px solid #d4dfec;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--surface);
   font-size: 10px;

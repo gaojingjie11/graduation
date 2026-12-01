@@ -22,38 +22,98 @@ export interface Conversation {
   id: string; title: string; deviceCode: string; createdAt: string; updatedAt: string;
   turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string;
 }
+type StoreConnection = { pool: Pool; lease: PoolClient };
+// SQL columns own identity, authorization, status and timestamps. The JSON
+// document contains the remaining task payload and is expanded at read time.
+const taskMetadata = "'{id,owner,prompt,status,conversationId,createdAt,updatedAt}'::text[]";
+function taskProjection(payload: string): string {
+  return `(${payload}) || jsonb_build_object(
+    'id',t.id,'owner',t.owner,'prompt',t.prompt,'status',t.status,
+    'conversationId',t.conversation_id,'createdAt',t.created_at,'updatedAt',t.updated_at)`;
+}
+const recoveryDelayMs = 2000;
+const leaseKey = 926008093;
+
 export class TaskStore {
-  private pool: Pool;
-  private lease?: PoolClient;
-  available = false;
-  constructor(config: Config) {
-    this.pool = new Pool({ ...config.postgres, max: 5, connectionTimeoutMillis: 5000 });
-    this.pool.on('error', () => { this.available = false; console.error('Agent task database connection interrupted'); });
+  private connection?: StoreConnection;
+  private recovery?: Promise<void>;
+  private retry?: ReturnType<typeof setTimeout>;
+  private closing = false;
+
+  constructor(private readonly config: Config, private readonly onLeaseLost: () => Promise<void>) {}
+
+  get available() { return this.connection !== undefined; }
+
+  private get database(): Pool {
+    if (!this.connection) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
+    return this.connection.pool;
   }
+
   async initialize() {
-    this.lease = await this.pool.connect();
-    const lock = await this.lease.query('SELECT pg_try_advisory_lock(926008093) AS acquired');
-    if (!lock.rows[0].acquired) {
-      this.lease.release();
-      this.lease = undefined;
-      await this.pool.end();
-      throw new Error('已有工业 Agent 服务在使用该任务库');
+    await this.connect(true);
+  }
+
+  private async connect(initialize: boolean) {
+    const pool = new Pool({
+      ...this.config.postgres, max: 5, connectionTimeoutMillis: 5000, statement_timeout: 10000, query_timeout: 12000,
+    });
+    pool.on('error', () => console.error('Agent task database discarded an inactive connection'));
+    let lease: PoolClient | undefined;
+    let lost = false;
+    try {
+      lease = await pool.connect();
+      const connection = { pool, lease };
+      lease.once('error', () => {
+        lost = true;
+        if (this.connection === connection) this.recover(connection);
+      });
+      const lock = await lease.query('SELECT pg_try_advisory_lock($1::bigint) AS acquired', [leaseKey]);
+      if (!lock.rows[0].acquired) throw new Error('已有工业 Agent 服务在使用该任务库');
+      if (initialize) await this.prepareTables(lease);
+      const message = initialize ? '服务重启，任务已中断，请重新发起。' : '数据库连接中断，请重新发起任务。';
+      await lease.query(`UPDATE agent_tasks SET status='interrupted', updated_at=NOW(),
+        document=document || jsonb_build_object('error',$1::text,'thinkingActive',false)
+        WHERE status IN ('running','cancelling')`, [message]);
+      if (lost || this.closing) throw new Error('Agent task database connection no longer available');
+      this.connection = connection;
+    } catch (error) {
+      lease?.release(true);
+      await pool.end();
+      throw error;
     }
-    this.lease.on('error', () => { this.available = false; console.error('Agent task database lease interrupted; restart the service'); });
-    await this.pool.query(`CREATE TABLE IF NOT EXISTS agent_tasks (
-      id UUID PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(username), prompt TEXT NOT NULL,
+  }
+
+  private recover({ pool, lease }: StoreConnection) {
+    this.connection = undefined;
+    lease.release(true);
+    console.error('Agent task database lease interrupted; waiting to recover');
+    // Drain the old pool and tasks before any work can use a new lease.
+    this.recovery = Promise.allSettled([pool.end(), this.onLeaseLost()]).then(() => {
+      this.recovery = undefined;
+      this.scheduleReconnect();
+    });
+  }
+
+  private scheduleReconnect() {
+    if (this.closing) return;
+    this.retry = setTimeout(() => {
+      this.recovery = this.connect(false)
+        .then(() => console.log('Agent task database recovered'))
+        .catch(() => this.scheduleReconnect())
+        .finally(() => { this.recovery = undefined; });
+    }, recoveryDelayMs);
+  }
+
+  private async prepareTables(lease: PoolClient) {
+    await lease.query(`CREATE TABLE IF NOT EXISTS agent_tasks (
+      id UUID PRIMARY KEY, owner TEXT NOT NULL, prompt TEXT NOT NULL,
       status TEXT NOT NULL, document JSONB NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
-    await this.pool.query(`CREATE INDEX IF NOT EXISTS agent_tasks_owner_created ON agent_tasks(owner, created_at DESC)`);
-    await this.migrateConversations();
-    await this.pool.query(`UPDATE agent_tasks SET status='interrupted', updated_at=NOW(),
-      document=document || jsonb_build_object('status','interrupted','error','服务重启，任务已中断，请重新发起。','updatedAt',NOW())
-      WHERE status IN ('running','cancelling')`);
-    this.available = true;
+    await lease.query(`CREATE INDEX IF NOT EXISTS agent_tasks_owner_created ON agent_tasks(owner, created_at DESC)`);
+    await this.migrateConversations(lease);
   }
-  private async migrateConversations() {
-    const client = await this.pool.connect();
+  private async migrateConversations(client: PoolClient) {
     try {
       await client.query('BEGIN');
       await client.query(`CREATE TABLE IF NOT EXISTS agent_conversations (
@@ -64,11 +124,12 @@ export class TaskStore {
       await client.query('ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS conversation_id UUID');
       await client.query('ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
       await client.query('ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS memory JSONB');
+      await client.query("ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS access_tag TEXT NOT NULL DEFAULT ''");
       await client.query(`INSERT INTO agent_conversations(id,owner,title,device_code,created_at,updated_at)
         SELECT id,owner,LEFT(prompt,42),COALESCE(document->>'deviceCode',''),created_at,updated_at
         FROM agent_tasks WHERE conversation_id IS NULL ON CONFLICT(id) DO NOTHING`);
       await client.query(`UPDATE agent_tasks SET conversation_id=id,
-        document=document || jsonb_build_object('conversationId',id,'turn',1) WHERE conversation_id IS NULL`);
+        document=document || jsonb_build_object('turn',1) WHERE conversation_id IS NULL`);
       await client.query(`CREATE INDEX IF NOT EXISTS agent_tasks_conversation ON agent_tasks(conversation_id,created_at)`);
       await client.query(`DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='agent_tasks_conversation_owner_fk' AND conrelid='agent_tasks'::regclass) THEN
@@ -76,43 +137,62 @@ export class TaskStore {
           FOREIGN KEY(conversation_id,owner) REFERENCES agent_conversations(id,owner);
         END IF;
       END $$`);
+      await client.query(`ALTER TABLE agent_tasks ALTER COLUMN conversation_id SET NOT NULL;
+        ALTER TABLE agent_tasks DROP CONSTRAINT IF EXISTS agent_tasks_owner_fkey;
+        UPDATE agent_tasks SET document=document - ${taskMetadata} WHERE document ?| ${taskMetadata};
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='agent_tasks_status_check' AND conrelid='agent_tasks'::regclass) THEN
+            ALTER TABLE agent_tasks ADD CONSTRAINT agent_tasks_status_check
+            CHECK (status IN ('running','cancelling','completed','failed','cancelled','interrupted'));
+          END IF;
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='agent_tasks_payload_check' AND conrelid='agent_tasks'::regclass) THEN
+            ALTER TABLE agent_tasks ADD CONSTRAINT agent_tasks_payload_check
+            CHECK (jsonb_typeof(document)='object' AND NOT(document ?| ${taskMetadata}));
+          END IF;
+        END $$`);
       await client.query('COMMIT');
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
   }
-  async createConversation(id: string, owner: string, deviceCode: string): Promise<Conversation> {
-    await this.pool.query(`INSERT INTO agent_conversations(id,owner,title,device_code) VALUES($1,$2,'新会话',$3)`, [id, owner, deviceCode]);
-    return (await this.conversation(id, owner))!;
+  async createConversation(id: string, owner: string, deviceCode: string, accessTag: string): Promise<Conversation> {
+    await this.database.query(`INSERT INTO agent_conversations(id,owner,title,device_code,access_tag) VALUES($1,$2,'新会话',$3,$4)`, [id, owner, deviceCode, accessTag]);
+    return (await this.conversation(id, owner, [accessTag]))!;
   }
-  async conversations(owner: string, deleted = false): Promise<Conversation[]> {
-    const result = await this.pool.query(`SELECT c.id,c.title,c.device_code AS "deviceCode",c.created_at AS "createdAt",c.updated_at AS "updatedAt",c.deleted_at AS "deletedAt",
+  async conversations(owner: string, tags: string[], deleted = false): Promise<Conversation[]> {
+    const result = await this.database.query(`SELECT c.id,c.title,c.device_code AS "deviceCode",c.created_at AS "createdAt",c.updated_at AS "updatedAt",c.deleted_at AS "deletedAt",
       (SELECT COUNT(*)::int FROM agent_tasks t WHERE t.conversation_id=c.id) AS "turnCount",
       COALESCE(last.prompt,'') AS "lastPrompt",last.status AS "lastStatus"
       FROM agent_conversations c LEFT JOIN LATERAL (
         SELECT prompt,status FROM agent_tasks WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1
-      ) last ON TRUE WHERE c.owner=$1 AND c.deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY c.updated_at DESC LIMIT 100`, [owner]);
+      ) last ON TRUE WHERE c.owner=$1 AND c.access_tag=ANY($2::text[]) AND c.deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY c.updated_at DESC LIMIT 100`, [owner, tags]);
     return result.rows;
   }
-  async conversation(id: string, owner: string, deleted = false): Promise<Conversation | undefined> {
-    const result = await this.pool.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt"
-      FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`, [id, owner]);
+  async conversation(id: string, owner: string, tags: string[], deleted = false): Promise<Conversation | undefined> {
+    const result = await this.database.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt"
+      FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=ANY($3::text[]) AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`, [id, owner, tags]);
     return result.rows[0] ? { ...result.rows[0], turnCount: 0, lastPrompt: '' } : undefined;
   }
   async turns(id: string, owner: string, full = false): Promise<Task[]> {
     const projection = full ? 'document' : `document - 'events' - 'evidence' || jsonb_build_object(
       'events','[]'::jsonb,'evidence','[]'::jsonb,
       'eventCount',jsonb_array_length(document->'events'),'evidenceCount',jsonb_array_length(document->'evidence'))`;
-    const result = await this.pool.query(`SELECT ${projection} AS document FROM agent_tasks
+    const result = await this.database.query(`SELECT ${taskProjection(projection)} AS document FROM agent_tasks t
       WHERE conversation_id=$1 AND owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.deleted_at IS NULL) ORDER BY created_at ASC`, [id, owner]);
     return result.rows.map((row) => row.document as Task);
   }
   async recentTurns(id: string, owner: string): Promise<Task[]> {
-    const result = await this.pool.query(`SELECT document FROM agent_tasks WHERE conversation_id=$1 AND owner=$2
+    const result = await this.database.query(`SELECT ${taskProjection("document")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
       AND status='completed' ORDER BY created_at DESC LIMIT 6`, [id, owner]);
     return result.rows.map((row) => row.document as Task).reverse();
   }
   async createTurn(task: Task): Promise<ContextSeed> {
-    const client = await this.pool.connect();
+    const pool = this.database;
+    const client = await pool.connect();
+    let discardClient = false;
+    const onError = () => { discardClient = true; };
+    client.on('error', onError);
     try {
       await client.query('BEGIN');
       const conversation = await client.query('SELECT id,memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL FOR UPDATE', [task.conversationId, task.owner]);
@@ -121,59 +201,64 @@ export class TaskStore {
       if (busy.rowCount) throw new HttpError(409, '当前会话正在回复，请等待完成或停止生成');
       const count = await client.query('SELECT COUNT(*)::int AS n FROM agent_tasks WHERE conversation_id=$1', [task.conversationId]);
       task.turn = count.rows[0].n + 1;
-      const history = await client.query(`SELECT document FROM agent_tasks WHERE conversation_id=$1 AND owner=$2
+      const history = await client.query(`SELECT ${taskProjection("document")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
         AND status='completed' AND COALESCE((document->>'turn')::int,0)>$3 ORDER BY created_at ASC`, [task.conversationId, task.owner, conversation.rows[0].memory?.throughTurn ?? 0]);
-      await client.query('INSERT INTO agent_tasks(id,owner,prompt,status,document,conversation_id) VALUES($1,$2,$3,$4,$5,$6)',
-        [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId]);
+      await client.query(`INSERT INTO agent_tasks(id,owner,prompt,status,document,conversation_id,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5::jsonb - ${taskMetadata},$6,$7,$8)`,
+        [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId, task.createdAt, task.updatedAt]);
       await client.query(`UPDATE agent_conversations SET title=CASE WHEN $3=1 THEN LEFT($4,42) ELSE title END,
         updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt]);
       await client.query('COMMIT');
+      if (this.connection?.pool !== pool) throw new HttpError(503, '任务数据库连接中断，请稍后重试');
       return { history: history.rows.map((row) => row.document as Task), memory: conversation.rows[0].memory ?? undefined };
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
-  }
-  async create(task: Task) {
-    await this.pool.query('INSERT INTO agent_tasks (id,owner,prompt,status,document) VALUES ($1,$2,$3,$4,$5)',
-      [task.id, task.owner, task.prompt, task.status, JSON.stringify(task)]);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(onError);
+      throw error;
+    } finally {
+      client.off('error', onError);
+      client.release(discardClient);
+    }
   }
   async save(task: Task) {
     task.updatedAt = new Date().toISOString();
-    await this.pool.query('UPDATE agent_tasks SET status=$3,document=$4,updated_at=NOW() WHERE id=$1 AND owner=$2',
-      [task.id, task.owner, task.status, JSON.stringify(task)]);
+    await this.database.query(`UPDATE agent_tasks SET status=$3,document=$4::jsonb - ${taskMetadata},updated_at=$5
+      WHERE id=$1 AND owner=$2`, [task.id, task.owner, task.status, JSON.stringify(task), task.updatedAt]);
   }
-  async find(id: string, owner: string): Promise<Task | undefined> {
-    const result = await this.pool.query('SELECT document FROM agent_tasks t WHERE t.id=$1 AND t.owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$2 AND c.deleted_at IS NULL)', [id, owner]);
+  async find(id: string, owner: string, tags: string[]): Promise<Task | undefined> {
+    const result = await this.database.query(`SELECT ${taskProjection('document')} AS document FROM agent_tasks t WHERE t.id=$1 AND t.owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$2 AND c.access_tag=ANY($3::text[]) AND c.deleted_at IS NULL)`, [id, owner, tags]);
     return result.rows[0]?.document;
   }
-  async list(owner: string) {
-    const result = await this.pool.query(`SELECT document - 'events' - 'evidence' - 'result' AS document
-      FROM agent_tasks t WHERE owner=$1 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$1 AND c.deleted_at IS NULL) ORDER BY created_at DESC LIMIT 30`, [owner]);
+  async list(owner: string, tags: string[]) {
+    const result = await this.database.query(`SELECT ${taskProjection("document - 'events' - 'evidence' - 'result'")} AS document
+      FROM agent_tasks t WHERE owner=$1 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$1 AND c.access_tag=ANY($2::text[]) AND c.deleted_at IS NULL) ORDER BY created_at DESC LIMIT 30`, [owner, tags]);
     return result.rows.map((row) => row.document as Task);
   }
   async deleteConversation(id: string, owner: string) {
-    const result = await this.pool.query('UPDATE agent_conversations SET deleted_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NULL RETURNING id', [id, owner]);
+    const result = await this.database.query('UPDATE agent_conversations SET deleted_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NULL RETURNING id', [id, owner]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
   }
-  async restoreConversation(id: string, owner: string) {
-    const result = await this.pool.query('UPDATE agent_conversations SET deleted_at=NULL,updated_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NOT NULL RETURNING id', [id, owner]);
+  async restoreConversation(id: string, owner: string, tags: string[]) {
+    const result = await this.database.query('UPDATE agent_conversations SET deleted_at=NULL,updated_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NOT NULL RETURNING id', [id, owner]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的已删除会话');
-    return (await this.conversation(id, owner))!;
+    return (await this.conversation(id, owner, tags))!;
   }
   async memory(id: string, owner: string): Promise<ConversationMemory | undefined> {
-    const result = await this.pool.query('SELECT memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner]);
+    const result = await this.database.query('SELECT memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
     return result.rows[0].memory ?? undefined;
   }
   async saveMemory(id: string, owner: string, memory: ConversationMemory) {
-    const result = await this.pool.query('UPDATE agent_conversations SET memory=$3 WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner, JSON.stringify(memory)]);
+    const result = await this.database.query('UPDATE agent_conversations SET memory=$3 WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner, JSON.stringify(memory)]);
     if (!result.rowCount) throw new HttpError(404, '会话已删除，摘要未保存');
   }
   async close() {
-    if (this.lease) {
-      try { await this.lease.query('SELECT pg_advisory_unlock(926008093)'); } catch { /* A lost PostgreSQL connection already releases its advisory lock. */ }
-      this.lease.release();
-      this.lease = undefined;
-    }
-    await this.pool.end();
+    this.closing = true;
+    clearTimeout(this.retry);
+    await this.recovery;
+    const connection = this.connection;
+    this.connection = undefined;
+    if (!connection) return;
+    connection.lease.release(true);
+    await connection.pool.end();
   }
 }

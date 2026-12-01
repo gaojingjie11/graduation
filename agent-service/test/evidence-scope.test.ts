@@ -62,6 +62,21 @@ test('correlation and line speed must come from the requested channels', () => {
   assert.deepEqual(completionIssues(t,'相关系数 0.45 [E2]'),[]);
 });
 
+test('auxiliary equipment names resolve to their own history channels', () => {
+  const t = task('比较高压除鳞泵出口压力和粗轧液压站系统油压的相关系数');
+  t.evidence[0] = record('E1', 'get_overview', {
+    devices: ['HPP-01', 'HYD-01', 'RM-01'].map(code => ({ code, metrics: [{ key: 'pressure' }] })),
+  });
+  const pair = (code: string) => record('E2', 'compare_metrics', {
+    alignedSamples: 288, correlation: 0.45,
+    left: series('HPP-01', 'pressure'), right: series(code, 'pressure'),
+  });
+  t.evidence.push(pair('RM-01'));
+  assert.equal(requiredEvidenceTool(t, history), 'compare_metrics');
+  t.evidence[1] = pair('HYD-01');
+  assert.equal(requiredEvidenceTool(t, history), undefined);
+});
+
 test('worker access is checked on both comparison sides and exposes only selected channel statistics', () => {
   const results=[overview, record('E2','query_metric_history',{ ...series('RHF-02'), token:'opaque', series:[1], minimum:1150 }),
     record('E3','compare_metrics',{left:series('RHF-01'),right:series('RHF-02'),correlation:1}),record('E4','query_alarms',{alerts:['all']})];
