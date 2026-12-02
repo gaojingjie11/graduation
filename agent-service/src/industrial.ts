@@ -1,32 +1,43 @@
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
-export interface Session { username: string; name: string; permissions: string[]; agentScope: string; legacyAgentScope: boolean }
+export interface Session { username: string; name: string; permissions: string[]; agentScope: string; legacyAgentScope: boolean; legacyTaskScope?: string }
 export const canUseKnowledge = (session: Session) => session.permissions?.includes('knowledge.read') === true;
 export type ThresholdDirection = 'above' | 'below';
 export interface Device {
-  code: string; name: string; area: string; type: string; status: string;
+  code: string; name: string; area: string; type: string; status?: string;
+  group?: { id: string; name: string }; permissions?: string[];
   metrics: { key: string; name: string; unit: string; threshold?: number; direction?: ThresholdDirection }[];
-  latest: Record<string, number>;
+  latest?: Record<string, number>;
 }
 export interface Point { time: string; values: Record<string, number> }
 export interface Alert {
   id: string; deviceCode: string; deviceName: string; title: string; occurredAt: string;
-  metric: string; value: number; threshold: number; direction: ThresholdDirection; unit: string; action: string;
+  metric: string; value?: number; threshold?: number; direction: ThresholdDirection; unit?: string; action?: string;
+  dispositionStatus?: string; workorderId?: string; severity?: string;
 }
 export interface Overview {
   workshop: string; start: string; end: string; sampleMinutes: number;
   deviceCount: number; sampleCount: number; devices: Device[]; alerts: Alert[];
 }
+export interface AccessLevel { level: number; groupId: string; telemetry?: boolean }
+export interface Proposal {
+  id: string; actionType: string; deviceCode?: string; title: string; summary: string;
+  payload: Record<string, unknown>; status: string; result?: Record<string,unknown>;
+}
 export class IndustrialClient {
-  constructor(private baseUrl: string, private token: string, private signal?: AbortSignal) {}
-  async get<T>(path: string, params?: Record<string, string>): Promise<T> {
+  constructor(private baseUrl: string, private token: string, private signal?: AbortSignal, private assertion?: string) {}
+  get<T>(path: string, params?: Record<string, string>) { return this.request<T>('GET', path, params); }
+  private async request<T>(method: string, path: string, params?: Record<string, string>, data?: unknown, assertion = this.assertion): Promise<T> {
     const url = new URL(this.baseUrl + path);
     for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, value);
     const signal = this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000);
     let response: Response;
     try {
-      response = await fetch(url, { headers: { Authorization: this.token }, signal });
+      response = await fetch(url, { method, headers: {
+        Authorization: this.token, ...(assertion ? { 'X-Agent-Delegation': assertion } : {}),
+        ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+      }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     } catch (error) {
       if (this.signal?.aborted) throw error;
       throw new HttpError(503, '无法连接本机工业数据服务');
@@ -36,7 +47,18 @@ export class IndustrialClient {
     return body.data;
   }
   session() { return this.get<Session>('/session'); }
+  browserDevices() { return this.get<Device[]>('/devices'); }
+  exchange(assertion: string) { return this.request<{token: string}>('POST','/agent/delegate',undefined,undefined,assertion); }
+  catalog() { return this.get<Omit<Overview,'alerts' | 'sampleCount'>>('/agent/catalog'); }
   overview() { return this.get<Overview>('/agent/overview'); }
+  diagnose(code: string, params: Record<string, string>) {
+    return this.get<Record<string, unknown>>('/agent/diagnose/' + encodeURIComponent(code), params);
+  }
+  knowledgeAccess(codes: string[]) { return this.get<{devices: Record<string,AccessLevel>}>('/agent/knowledge-access', {devices: codes.join(',')}); }
+  records(kind: string) { return this.get<Record<string, unknown>[]>('/agent/records/' + encodeURIComponent(kind)); }
+  propose(actionType: string, payload: Record<string, unknown>) {
+    return this.request<Proposal>('POST','/agent/proposals',undefined,{actionType,payload});
+  }
   history(code: string, from: string, to: string) {
     return this.get<Point[]>('/agent/devices/' + encodeURIComponent(code) + '/history', { from, to });
   }
@@ -49,16 +71,75 @@ export function metricSummary(points: Point[], metric: string, limit?: number, d
   const breaches = limit === undefined ? [] : !direction ? undefined : rows.filter((point) =>
     direction === 'above' ? point.values[metric] > limit : point.values[metric] < limit);
   const first = rows[0], last = rows.at(-1)!;
-  const stride = Math.max(1, Math.ceil(rows.length / 60));
+  const mean = values.reduce((sum,value)=>sum+value,0)/values.length;
+  const elapsed = (Date.parse(last.time)-Date.parse(first.time))/3600000;
+  const stdDev = Math.sqrt(values.reduce((sum,value)=>sum+(value-mean)**2,0)/values.length);
+  let changePoint: {time:string;delta:number} | null = null;
+  const breachWindows: {start:string;end:string;durationMinutes:number;peakValue:number;recovered:boolean}[] = [];
+  let window: typeof breachWindows[number] | undefined;
+  const maximumGap = 300000;
+  rows.forEach((row,index)=>{
+    const value = row.values[metric];
+    const previous = rows[index-1];
+    const contiguous = previous && Date.parse(row.time)-Date.parse(previous.time) === maximumGap;
+    if (contiguous) {
+      const delta = value-previous.values[metric];
+      if (!changePoint || Math.abs(delta)>Math.abs(changePoint.delta)) changePoint={time:row.time,delta};
+    }
+    const breached = limit !== undefined && (direction === 'above' ? value>limit : direction === 'below' && value<limit);
+    if (window && (!contiguous || !breached)) {
+      window.recovered = Boolean(contiguous && !breached);
+      window = undefined;
+    }
+    if (!breached) return;
+    if (!window) {
+      window={start:row.time,end:row.time,durationMinutes:0,peakValue:value,recovered:false};
+      breachWindows.push(window);
+    }
+    window.end=row.time;
+    window.durationMinutes+=maximumGap/60000;
+    window.peakValue=direction==='below' ? Math.min(window.peakValue,value) : Math.max(window.peakValue,value);
+  });
+  const sampled = Math.min(60, rows.length);
+  const stride = sampled === 1 ? 1 : (rows.length-1)/(sampled-1);
   return {
     sampleCount: rows.length, from: first.time, to: last.time,
     minimum: Math.min(...values), maximum: Math.max(...values),
-    average: Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(3)),
+    average: Number(mean.toFixed(3)), stdDev: Number(stdDev.toFixed(4)),
+    slopePerHour: elapsed > 0 ? Number(((last.values[metric]-first.values[metric])/elapsed).toFixed(4)) : null,
+    changePoint, breachWindows,
     firstValue: first.values[metric], lastValue: last.values[metric],
     threshold: limit, thresholdDirection: limit === undefined ? undefined : direction,
     breachCount: breaches?.length, firstBreach: breaches?.[0] ? { time: breaches[0].time, value: breaches[0].values[metric] } : null,
     seriesSampling: { method: 'stride', every: stride, originalCount: rows.length },
-    series: rows.filter((_, index) => index % stride === 0 || index === rows.length - 1)
+    series: Array.from({length:sampled},(_, index)=>rows[Math.round(index*stride)])
       .map((point) => ({ time: point.time, value: point.values[metric] })),
   };
+}
+
+export function correlateWithLag(left: Point[], lm: string, right: Point[], rm: string, minutes = 5) {
+  const values = new Map(right.map(row=>[Date.parse(row.time),row.values[rm]]));
+  function coefficient(lag: number) {
+    let n=0, mx=0, my=0, xx=0, yy=0, xy=0;
+    for (const row of left) {
+      const x = row.values[lm], y = values.get(Date.parse(row.time)+lag*60000);
+      if (!Number.isFinite(x) || y === undefined || !Number.isFinite(y)) continue;
+      n++;
+      const dx=x-mx, dy=y-my;
+      mx+=dx/n; my+=dy/n;
+      xx+=dx*(x-mx); yy+=dy*(y-my); xy+=dx*(y-my);
+    }
+    return { n, r:n>=2 && xx>0 && yy>0 ? Math.max(-1,Math.min(1,xy/Math.sqrt(xx*yy))) : null };
+  }
+  const sync=coefficient(0);
+  let peak=sync.n>=3 ? sync.r : null, lagMinutes=0;
+  for (let step=1;step<=24;step++) {
+    for (const lag of [step*minutes,-step*minutes]) {
+      const item=coefficient(lag);
+      if (item.n<Math.max(3,Math.ceil(sync.n/2)) || item.r===null) continue;
+      if (peak===null || Math.abs(item.r)>Math.abs(peak)+1e-10) { peak=item.r; lagMinutes=lag; }
+    }
+  }
+  return {alignedSamples:sync.n, correlation:sync.r===null ? null : Number(sync.r.toFixed(4)),
+    peakCorrelation:peak===null ? null: Number(peak.toFixed(4)), lagMinutes:peak===null ? null : lagMinutes};
 }

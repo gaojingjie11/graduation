@@ -71,7 +71,7 @@
               <span v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'" class="conversation-running">
                 <i />分析中
               </span>
-              <span v-else class="mono">{{ item.turnCount }} 轮</span>
+              <span v-else>{{ item.readOnly ? '只读' : `${item.turnCount} 轮` }}</span>
             </div>
           </button>
           <button
@@ -88,6 +88,9 @@
       </nav>
 
       <div class="rail-bottom">
+        <button type="button" class="rail-trash-button" @click="recordDrawer = true">
+          <el-icon><Document /></el-icon><span>平台协同记录</span><el-icon class="rail-arrow"><ArrowRight /></el-icon>
+        </button>
         <button type="button" class="rail-trash-button" @click="openTrash">
           <el-icon><Delete /></el-icon>
           <span>最近删除</span>
@@ -96,7 +99,7 @@
       </div>
     </aside>
 
-    <main class="conversation-stage">
+    <main class="conversation-stage" :class="{ 'welcome-stage': showWelcome }">
       <header class="conversation-header">
         <div class="conversation-header-left">
           <button
@@ -176,18 +179,24 @@
             v-for="task in turns"
             :key="task.id"
             :task="task"
+            :read-only="conversation?.readOnly"
             @inspect="(tab, reference) => inspect(task, tab, reference)"
             @retry="retryQuestion(task)"
           />
         </div>
       </div>
 
-      <div class="composer-area">
-        <button v-if="!atBottom && turns.length" type="button" class="latest-message" @click="scrollLatest">
-          <el-icon><Bottom /></el-icon>回到最新消息
+      <div ref="composerArea" class="composer-area">
+        <button v-if="!atBottom && turns.length" type="button" class="latest-message" @click="scrollLatest(true)">
+          <el-icon><Bottom /></el-icon>回到最新
         </button>
 
-        <div class="chat-composer" :class="{ 'composer-busy': currentTask }">
+        <div v-if="conversation?.readOnly" class="chat-composer chat-read-only">
+          <span>此会话保留供查阅。请新建会话，按当前权限继续分析。</span>
+          <button type="button" class="send-message" @click="newConversation">新建会话</button>
+        </div>
+
+        <div v-else class="chat-composer" :class="{ 'composer-busy': currentTask }">
           <div v-if="attachedContext" class="composer-context-bar">
             <span class="context-chip" :title="attachedContext.spec">
               <el-icon class="context-chip-icon"><Aim /></el-icon>
@@ -288,7 +297,7 @@
           </div>
         </div>
 
-        <div class="composer-footnote">
+        <div v-if="!conversation?.readOnly" class="composer-footnote">
           <span>Enter 发送 · Shift + Enter 换行</span>
         </div>
         <p v-if="sendError" class="composer-error" role="alert">{{ sendError }}</p>
@@ -337,6 +346,7 @@
       </div>
     </el-drawer>
 
+    <BusinessRecords v-model:open="recordDrawer" />
     <AgentEvidencePanel
       v-model="panelOpen"
       :docked="dockedEvidence"
@@ -398,12 +408,14 @@ import {
 import { formatValue, statusText } from './format';
 import AgentMessage from './AgentMessage.vue';
 import AgentMemoryPanel from './AgentMemoryPanel.vue';
+import BusinessRecords from './BusinessRecords.vue';
 import AgentEvidencePanel from './AgentEvidencePanel.vue';
 
 const route = useRoute();
 const router = useRouter();
 const viewport = window.matchMedia('(max-width: 900px)');
 const wideMedia = window.matchMedia('(min-width: 1280px)');
+const recordDrawer = ref(false);
 const dockedEvidence = ref(wideMedia.matches);
 
 const conversations = ref<AgentConversation[]>([]);
@@ -479,7 +491,18 @@ let renderFrame = 0;
 
 const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
 const currentTask = computed(() => turns.value.find(active));
-const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.compressed));
+const showWelcome = computed(() => !turns.value.length && !loading.value && !conversation.value?.readOnly);
+const composerArea = ref<HTMLElement>();
+watch(showWelcome, async (welcome, previous) => {
+  if (welcome || !previous || !turns.value.length || !composerArea.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const composer = composerArea.value;
+  const initial = composer.getBoundingClientRect().top;
+  await nextTick();
+  const offset = initial - composer.getBoundingClientRect().top;
+  if (Math.abs(offset) > 8) composer.animate([{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }],
+    { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+});
+const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.archivedTurnCount));
 const abnormalDevices = computed(() => devices.value.filter((device) => device.status !== 'normal'));
 const scopeName = computed(() => {
   const code = conversation.value?.deviceCode || deviceCode.value;
@@ -752,14 +775,28 @@ function listen(id: string) {
   const controller = new AbortController();
   streamController = controller;
   streamError.value = '';
+  let draftFrame=0;
+  let draftText='';
+  const cancelDraft=()=>{
+    cancelAnimationFrame(draftFrame);
+    draftFrame=0;
+  };
+  controller.signal.addEventListener('abort',cancelDraft,{once:true});
   void streamAgentTask(id, controller.signal, (event) => {
     if (stopped || version !== streamVersion) return;
-    if (event.type === 'snapshot') upsert(event.task);
-    else {
-      const task = turns.value.find((item) => item.id === id);
-      if (task) task.draft = event.text;
+    if (event.type === 'snapshot') {
+      cancelDraft();
+      upsert(event.task);
+      scheduleScroll();
+      return;
     }
-    scheduleScroll();
+    draftText=event.text;
+    if (!draftFrame) draftFrame=requestAnimationFrame(()=>{
+      draftFrame=0;
+      const task=turns.value.find(item=>item.id===id);
+      if (task && active(task)) task.draft=draftText;
+      scheduleScroll();
+    });
   })
     .then(() => {
       if (stopped || controller.signal.aborted || version !== streamVersion) return;
@@ -780,7 +817,7 @@ function resumeStream() {
 
 async function submit() {
   const text = question.value.trim();
-  if (sending.value || currentTask.value || text.length < 2) return;
+  if (sending.value || currentTask.value || conversation.value?.readOnly || text.length < 2) return;
   if (!status.value) {
     sendError.value = '分析服务尚未连接成功，请稍候或点击上方重试。';
     return;
@@ -952,14 +989,14 @@ function retryQuestion(task: AgentTask) {
 
 function onScroll() {
   const el = messageViewport.value;
-  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
 }
 
-async function scrollLatest() {
+async function scrollLatest(smooth = false) {
   atBottom.value = true;
   await nextTick();
   const el = messageViewport.value;
-  if (el) el.scrollTop = el.scrollHeight;
+  if (el) el.scrollTo({top:el.scrollHeight, behavior:smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'});
 }
 
 function scheduleScroll() {

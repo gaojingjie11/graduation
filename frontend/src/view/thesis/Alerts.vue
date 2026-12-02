@@ -16,7 +16,7 @@
           <RouterLink :to="'/alerts/' + encodeURIComponent(item.id)" class="alert-row"
             :aria-current="item.id === effectiveID ? 'true' : undefined" @click="openDetail">
             <i class="incident-dot" :class="item.severity" aria-hidden="true" />
-            <span><strong>{{ item.title }}</strong><small>{{ item.deviceName }} · {{ formatTick(Date.parse(item.occurredAt)) }}</small></span>
+            <span><strong>{{ item.title }}</strong><small>{{ item.deviceName }} · {{ formatTick(Date.parse(item.occurredAt)) }} · {{ alertState(item) }}</small></span>
             <span class="event-value mono" :class="item.severity">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></span>
           </RouterLink>
         </li>
@@ -58,6 +58,8 @@
         </section>
         <section class="event-note" aria-label="现场核查">
           <h3>现场核查</h3><p>{{ detail.action }}</p>
+          <p class="event-disposition">{{ alertState(detail) }}<span v-if="detail.workorderId"> · 关联工单 {{ detail.workorderId }}</span></p>
+          <p v-if="detail.dispositionNote">{{ detail.dispositionNote }}</p>
         </section>
       </template>
     </section>
@@ -75,6 +77,9 @@ import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVi
 import { formatDate, formatTick, formatValue } from "./format";
 import { thresholdLabel } from "./metrics";
 
+function alertState(item:Alert) {
+  return item.dispositionStatus==="resolved" ? "已解决" : item.dispositionStatus==="investigating" ? "排查中" : "待研判";
+}
 type Filter = "" | Alert["severity"];
 const filters: { key: Filter; label: string }[] = [{ key: "", label: "全部" }, { key: "critical", label: "严重" }, { key: "warning", label: "预警" }];
 const route = useRoute();

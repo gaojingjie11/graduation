@@ -42,11 +42,12 @@ function publish(entry: Running, event = 'snapshot', data: unknown = snapshot(en
   for (const response of entry.clients) send(response, event, data);
 }
 function brief(task: Task, draft = '') {
-  return { ...task, events: [], evidence: [], eventCount: task.events.length, evidenceCount: task.evidence.length, draft };
+  return { ...task, events: [], evidence: [], actors:[...new Set(task.events.map(event=>event.actor))],
+    eventCount: task.events.length, evidenceCount: task.evidence.length, draft };
 }
 async function verifyDevice(api: IndustrialClient, code: string) {
   if (code.length > 40) throw new HttpError(400, '设备编码过长');
-  if (code && !(await api.overview()).devices.some((device) => device.code === code)) throw new HttpError(403, '当前账号无权分析该设备');
+  if (code && !(await api.browserDevices()).some((device) => device.code === code && device.permissions?.includes('analysis.use'))) throw new HttpError(403, '当前账号无权分析该设备');
 }
 async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium') {
   if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
@@ -55,7 +56,10 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
   const id = randomUUID();
   starting.set(id, owner);
   try {
-    const conversation = await store.conversation(conversationId, owner, tags);
+    const conversation = await store.conversation(conversationId, owner, [tags[0]]);
+    if (!conversation && await store.conversation(conversationId, owner, tags)) {
+      throw new HttpError(409, '此会话来自旧版授权模型，请新建会话后继续分析');
+    }
     if (!conversation) throw new HttpError(404, '未找到该账号的会话');
     await verifyDevice(api, conversation.deviceCode);
     const now = new Date().toISOString();
@@ -64,7 +68,7 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running',
       reasoningLevel: thinking ? reasoningLevel : undefined, thinkingBudget: thinking ? profile.thinkingBudget : undefined,
       model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
-    const history = await store.createTurn(task);
+    const history = await store.createTurn(task, tags[0]);
     if (!store.available) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
     const controller = new AbortController();
     const entry: Running = { task, controller, draft: '', done: Promise.resolve(), clients: new Set() };
@@ -123,7 +127,7 @@ const server = createServer(async (request, response) => {
       throw new HttpError(403, '当前账号没有智能分析权限');
     }
     const owner = session.username;
-    const tags = session.legacyAgentScope ? [session.agentScope, ''] : [session.agentScope];
+    const tags = [session.agentScope, ...(session.legacyTaskScope ? [session.legacyTaskScope] : []), ...(session.legacyAgentScope ? [''] : [])];
     if (path === '/api/agent/status' && request.method === 'GET') {
       json(response, 200, { runtime: 'pi-agent-core 0.87.1', model: config.mainModel.model, workerModel: config.workerModel.model,
         modelConnection: 'configured', mcp: 'stdio', database: 'PostgreSQL', knowledge: canUseKnowledge(session) ? '热轧运维指引' : '未授权', username: owner,
@@ -154,12 +158,12 @@ const server = createServer(async (request, response) => {
       }
       if (request.method === 'POST' && conversationMatch[2] === '/restore') { json(response, 200, await store.restoreConversation(conversation.id, owner, tags)); return; }
       if (request.method === 'GET' && conversationMatch[2] === '/memory') {
-        const memory = await store.memory(conversation.id, owner);
-        json(response, 200, { enabled: true, ...memory, exists: !!memory }); return;
+        const memory = await store.memory(conversation.id, owner, tags);
+        json(response, 200, memory); return;
       }
       if (request.method === 'GET' && !conversationMatch[2]) {
-        const turns = (await store.turns(conversation.id, owner)).map((task) => {
-          const entry = active.get(task.id); return entry ? brief(entry.task, entry.draft) : task;
+        const turns = (await store.turns(conversation.id, owner)).map((task,index) => {
+          const entry = active.get(task.id); return entry ? brief(entry.task, entry.draft) : {...task,turn:task.turn??index+1};
         });
         json(response, 200, { conversation: { ...conversation, turnCount: turns.length }, turns }); return;
       }
@@ -187,6 +191,9 @@ const server = createServer(async (request, response) => {
     if (!task) throw new HttpError(404, '未找到该账号的任务');
     const entry = active.get(task.id);
     if (request.method === 'GET' && match[2] === '/stream') {
+      request.setTimeout(0);
+      response.setTimeout(0);
+      request.socket.setTimeout(0);
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
       response.flushHeaders();

@@ -1,146 +1,93 @@
 <template>
-  <el-drawer
-    :model-value="modelValue"
-    title="会话记忆"
-    size="min(460px, 100vw)"
-    append-to-body
-    @update:model-value="emit('update:modelValue', $event)"
-  >
-    <div v-loading="loading" class="memory-panel">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" class="memory-alert">
+  <el-drawer :model-value="modelValue" title="会话记忆" size="min(500px, 100vw)" append-to-body
+    @update:model-value="emit('update:modelValue', $event)">
+    <div class="memory-panel" :aria-busy="loading">
+      <p v-if="loading" role="status" class="memory-meta">正在读取本会话的记忆…</p>
+      <div v-else-if="error" class="memory-error" role="alert">
+        <span>{{ error }}</span>
         <el-button size="small" @click="emit('retry')">重试</el-button>
-      </el-alert>
-
-      <div class="memory-status">
-        <el-icon><Collection /></el-icon>
-        <div>
-          <strong>持续上下文已启用</strong>
-          <p>摘要随当前会话按账号隔离保存，支持长对话回溯与证据锚定。</p>
-        </div>
-        <span>已启用</span>
       </div>
+      <template v-else>
+        <section class="memory-section" aria-labelledby="memory-working">
+          <header>
+            <div><h3 id="memory-working">短期工作记忆</h3><p>最近 {{ windowSize }} 轮已完成问答随每轮自动生效</p></div>
+            <span class="memory-count">{{ shortTurns.length }} / {{ windowSize }}</span>
+          </header>
+          <p v-if="!shortTurns.length" class="memory-meta">完成第一轮问答后，会在这里看到最近的对话。</p>
+          <ul v-else class="memory-index">
+            <li v-for="item in [...shortTurns].reverse()" :key="item.turn">
+              <small>第 {{ item.turn }} 轮</small>
+              <div><strong>{{ item.question }}</strong>
+                <p v-if="item.deviceCodes.length">{{ item.deviceCodes.map(code => deviceLabel(code)).join('、') }}</p>
+              </div>
+            </li>
+          </ul>
+        </section>
 
-      <div class="memory-flow">
-        <span>近期 4 轮原文</span>
-        <el-icon><Plus /></el-icon>
-        <span>早期轮次滚动摘要</span>
-      </div>
-
-      <section v-if="memory?.exists" class="memory-summary">
-        <header>
-          <h3>滚动记忆摘要</h3>
-          <small class="mono">覆盖至第 {{ memory.throughTurn }} 轮</small>
-        </header>
-        <p>{{ memory.summary }}</p>
-        <div v-if="memory.evidence?.length" class="memory-sources">
-          <button v-for="item in memory.evidence" :key="item.id" type="button" class="mono" @click="emit('reference', item.id)">
-            <el-icon><Document /></el-icon>{{ item.id }} <el-icon><TopRight /></el-icon>
-          </button>
-        </div>
-        <time v-if="memory.updatedAt" class="mono">更新于 {{ formatDate(memory.updatedAt) }}</time>
-      </section>
-
-      <section v-else-if="!loading && !error" class="memory-empty">
-        <el-icon><ChatLineSquare /></el-icon>
-        <h3>当前直接保留近期对话</h3>
-        <p>当会话超过 6 轮或接近上下文预算时，系统会自动整理早期轮次的关键设备、发现与证据编号。</p>
-      </section>
-
-      <p class="memory-caption">原始问答与采样证据仍完整保存于历史记录中，跨会话不会自动共享记忆。</p>
+        <section class="memory-section" aria-labelledby="memory-archive">
+          <header>
+            <div><h3 id="memory-archive">本会话长期归档</h3><p>提到早期轮次或回顾全会话时按需调取</p></div>
+            <span class="memory-count">{{ archive?.archivedTurnCount ?? 0 }} 轮</span>
+          </header>
+          <p v-if="!archive?.archivedTurnCount" class="memory-meta">超过最近 {{ windowSize }} 轮的记录会进入此处。</p>
+          <template v-else>
+            <div v-if="archive.summary" class="memory-summary">
+              <div><strong>归档摘要</strong><small>覆盖至第 {{ archive.throughTurn }} 轮</small></div>
+              <p>{{ archive.summary }}</p>
+              <div v-if="archive.evidenceIds.length" class="memory-sources">
+                <button v-for="id in archive.evidenceIds" :key="id" type="button" @click="emit('reference', id)">{{ id }}</button>
+              </div>
+              <time v-if="archive.updatedAt" class="memory-meta">更新于 {{ formatDate(archive.updatedAt) }}</time>
+            </div>
+            <ul class="memory-index">
+              <li v-for="item in archive.turns" :key="item.turn">
+                <small>第 {{ item.turn }} 轮</small>
+                <div><strong>{{ item.question }}</strong>
+                  <p v-if="item.deviceCodes.length">{{ item.deviceCodes.map(code => deviceLabel(code)).join('、') }}</p>
+                  <div v-if="item.evidenceIds.length" class="memory-sources">
+                    <button v-for="id in item.evidenceIds" :key="id" type="button" @click="emit('reference', id)">{{ id }}</button>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </template>
+        </section>
+      </template>
     </div>
   </el-drawer>
 </template>
 
 <script setup lang="ts">
-import { ChatLineSquare, Collection, Document, Plus, TopRight } from "@element-plus/icons-vue";
+import { computed } from "vue";
 import type { ConversationMemory } from "../../api/thesis/agent";
+import { deviceLabel } from "./displayLabels";
 import { formatDate } from "./format";
 
-defineProps<{ modelValue: boolean; memory?: ConversationMemory; loading: boolean; error: string }>();
-const emit = defineEmits<{ "update:modelValue": [value: boolean]; reference: [id: string]; retry: [] }>();
+const props=defineProps<{ modelValue:boolean; memory?:ConversationMemory; loading:boolean; error:string }>();
+const emit=defineEmits<{ "update:modelValue":[value:boolean]; reference:[id:string]; retry:[] }>();
+const shortTurns=computed(()=>props.memory?.shortTerm.turns??[]);
+const windowSize=computed(()=>props.memory?.shortTerm.windowSize??5);
+const archive=computed(()=>props.memory?.longTerm);
 </script>
 
 <style scoped>
-.memory-panel { min-height: 220px; color: var(--ink); }
-.memory-alert { margin-bottom: 12px; }
-.memory-status {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid #c9d7ef;
-  border-radius: 12px;
-  background: var(--surface-raised);
-}
-.memory-status > .el-icon { font-size: 22px; color: var(--accent); margin-top: 2px; }
-.memory-status > div { flex: 1; }
-.memory-status strong { font-size: 14px; }
-.memory-status p { font-size: 12px; line-height: 1.7; color: var(--muted); margin-top: 4px; }
-.memory-status > span {
-  font-size: 11px;
-  font-weight: 600;
-  background: #e7f4ee;
-  border: 1px solid #bce0ce;
-  border-radius: 5px;
-  padding: 2px 7px;
-  color: var(--status-normal);
-  flex: none;
-}
-
-.memory-flow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 18px 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.memory-flow span {
-  border: 1px solid var(--border);
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: var(--surface-raised);
-  font-weight: 550;
-}
-
-.memory-summary {
-  border: 1px solid var(--border);
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: 0 2px 6px #15213208;
-}
-.memory-summary header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-.memory-summary h3, .memory-empty h3 { font-size: 14px; color: var(--ink); }
-.memory-summary small { font-size: 11px; color: var(--muted); }
-.memory-summary > p { white-space: pre-wrap; font-size: 13px; line-height: 1.8; margin-top: 12px; color: var(--el-text-color-regular); }
-.memory-summary time { display: block; color: var(--muted); font-size: 11px; margin-top: 14px; }
-
-.memory-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.memory-sources button {
-  border: 1px solid #bfd1f1;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  color: var(--accent);
-  cursor: pointer;
-}
-.memory-sources button:hover { background: var(--rail-raised); }
-
-.memory-empty {
-  border: 1px dashed #c7d5e8;
-  border-radius: 12px;
-  padding: 26px 20px;
-  text-align: center;
-  background: var(--surface-raised);
-}
-.memory-empty > .el-icon { font-size: 26px; color: var(--accent); margin-bottom: 10px; }
-.memory-empty p { font-size: 12.5px; line-height: 1.75; color: var(--muted); margin-top: 8px; }
-.memory-caption { font-size: 11.5px; line-height: 1.7; color: var(--muted); margin: 14px 4px 0; }
+.memory-panel { color:var(--ink); }
+.memory-section { padding:15px 0 18px; border-block-start:1px solid var(--border); }
+.memory-section + .memory-section { margin-top:8px; }
+.memory-section header { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.memory-section h3 { margin:0; font-size:16px; font-weight:650; }
+.memory-section header p,.memory-meta { margin:5px 0; font-size:13px; color:var(--muted); }
+.memory-count { font-size:13px; color:var(--accent); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.memory-index { margin:12px 0 0; padding:0; list-style:none; }
+.memory-index li { display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; padding:9px 0; border-block-start:1px solid var(--border); }
+.memory-index small,.memory-summary small { font-size:13px; color:var(--muted); }
+.memory-index strong,.memory-summary strong { font-size:14px; font-weight:610; overflow-wrap:anywhere; }
+.memory-index p { margin:3px 0 0; color:var(--muted); font-size:13px; }
+.memory-summary { background:var(--surface-raised); border:1px solid var(--border); border-radius:9px; padding:12px; margin-block:12px; }
+.memory-summary > div:first-child { display:flex; flex-wrap:wrap; gap:5px 10px; justify-content:space-between; }
+.memory-summary p { font-size:14px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
+.memory-sources { display:flex; gap:5px 8px; flex-wrap:wrap; margin:5px 0; }
+.memory-sources button { color:var(--accent); border:1px solid var(--border); border-radius:5px; background:var(--surface); padding:3px 6px; font:inherit; font-size:13px; cursor:pointer; }
+.memory-sources button:hover { background:var(--accent-soft); }
+.memory-error { display:flex; gap:8px; align-items:center; color:var(--status-critical); font-size:14px; }
 </style>

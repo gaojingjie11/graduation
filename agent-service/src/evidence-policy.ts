@@ -70,7 +70,7 @@ function requestedChannels(task: Task): Channel[] {
 }
 
 function overviewFor(task: Task) {
-  return task.evidence.find(e => e.tool === 'get_overview')?.data as Partial<Overview> | undefined;
+  return task.evidence.find(e => (e.tool === 'get_overview' || e.tool === 'get_catalog'))?.data as Partial<Overview> | undefined;
 }
 function requestedWindow(task: Task): { start: number; end: number } | undefined {
   const prompt = task.prompt ?? '';
@@ -95,21 +95,21 @@ function requestedWindow(task: Task): { start: number; end: number } | undefined
 }
 
 interface Series { deviceCode?: string; metric?: string; sampleCount?: number; from?: string; to?: string }
-interface Comparison { left?: Series; right?: Series; alignedSamples?: number }
+interface Comparison { left?: Series; right?: Series; alignedSamples?: number; redacted?: boolean }
 function supports(task: Task, item: Evidence, channel: Channel): boolean {
   const minimum = evidenceRequest(task.prompt).trend ? 2 : 1;
   const data = item.data as Series & Comparison;
   const window = requestedWindow(task);
   const cadence = (overviewFor(task)?.sampleMinutes ?? 5) * 60000;
   const series = item.tool === 'query_metric_history' ? [data] :
-    item.tool === 'compare_metrics' && (data.alignedSamples ?? 0) >= minimum ? [data.left, data.right] : [];
+    item.tool === 'compare_metrics' && ((data.alignedSamples ?? 0) >= minimum || data.redacted) ? [data.left, data.right] : [];
   return series.some(s => {
-    if (!s || s.metric !== channel.metric || (channel.code && s.deviceCode !== channel.code) || (s.sampleCount ?? 0) < minimum) return false;
+    if (!s || s.metric !== channel.metric || (channel.code && s.deviceCode !== channel.code) || (!data.redacted && (s.sampleCount ?? 0) < minimum)) return false;
     if (!window) return true;
     const overview = overviewFor(task);
     const start = overview?.start ? Math.max(window.start, Date.parse(overview.start)) : window.start;
     const end = overview?.end ? Math.min(window.end, Date.parse(overview.end)) : window.end;
-    const first = Date.parse(s.from ?? '') - start, last = end - Date.parse(s.to ?? '');
+    const first = Date.parse(s.from ?? (data.redacted ? data.from ?? '' : '')) - start, last = end - Date.parse(s.to ?? (data.redacted ? data.to ?? '' : ''));
     return first >= 0 && first < cadence && last >= 0 && last < cadence;
   });
 }
@@ -171,14 +171,37 @@ function requestsMaintenance(prompt = '') {
     /(?:委派|请|调用|交给|让)(?:专业)?运维\s*(?:Agent|智能体)|调用\s*consult_maintenance/i.test(prompt);
 }
 
+export function requestedRecordKinds(prompt = '') {
+  if (/(?:新建|创建|生成|发布|提交|更新|填写|关闭|撤销|批准|拒绝)(?:一个|一份|一条|这条|本次)?\s*(?:检修工单|工单|班次通报|交接班通报|协查申请|权限申请)/.test(prompt)) return [];
+  if (!/最近|有(?:哪些|什么|没有)|有哪些|查看|查(?:询|一下|下)|列出|待审批|待处理|进度|状态|内容|详情/.test(prompt)) return [];
+  const kinds = [];
+  if (/协查申请|权限申请/.test(prompt)) kinds.push('access_requests');
+  if (/通报/.test(prompt)) kinds.push('notices');
+  if (/工单/.test(prompt)) kinds.push('workorders');
+  return kinds;
+}
+
+export function matchingPlatformRecords(records: Evidence[], kind: string) {
+  return records.some(item => item.tool === 'query_platform_records' &&
+    (item.data as { recordType?: string } | null)?.recordType === kind);
+}
+
 export function requiredEvidenceTool(task: Task, history: ConversationContext): string | undefined {
+  const records = requestedRecordKinds(task.prompt);
+  if (records.some(kind => !matchingPlatformRecords(task.evidence, kind))) return 'query_platform_records';
+  if (records.length && !requestNeedsDeviceEvidence(task.prompt)) return;
   const request = evidenceRequest(task.prompt);
   if (request.contextOnly && history.evidence.length) return;
-  if (!task.evidence.some(e => e.tool === 'get_overview')) return 'get_overview';
+  if (!task.evidence.some(e => (e.tool === 'get_overview' || e.tool === 'get_catalog'))) return 'get_overview';
   const unavailable = unavailableScope(task);
   if (request.correlation && !unavailable.outside && !unavailable.channels.length && !matchingComparison(task, task.evidence).length) return 'compare_metrics';
   if (missingChannels(task, task.evidence).length) return 'query_metric_history';
   if (requestsMaintenance(task.prompt) && !unavailable.outside && !unavailable.channels.length &&
       task.evidence.some(e => e.tool === 'query_metric_history' || e.tool === 'compare_metrics') &&
-      !task.events?.some(event => event.type === 'delegate_end')) return 'consult_maintenance';
+      !task.events?.some(event => event.type === 'delegate_end' && event.actor === 'maintenance')) return 'consult_maintenance';
+}
+
+function requestNeedsDeviceEvidence(prompt: string) {
+  const request = evidenceRequest(prompt);
+  return request.correlation || request.metrics.length > 0 || requestsMaintenance(prompt);
 }

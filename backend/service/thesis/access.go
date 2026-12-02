@@ -17,12 +17,15 @@ import (
 )
 
 const (
-	ReadAssets    = "assets.read"
-	ReadTelemetry = "telemetry.read"
-	ReadAlarms    = "alarms.read"
-	UseAnalysis   = "analysis.use"
-	ReadKnowledge = "knowledge.read"
-	ManageAccess  = "access.manage"
+	ReadAssets       = "assets.read"
+	ReadTelemetry    = "telemetry.read"
+	ReadAlarms       = "alarms.read"
+	UseAnalysis      = "analysis.use"
+	ReadKnowledge    = "knowledge.read"
+	ReadKnowledgeL2  = "knowledge.l2"
+	ReadKnowledgeL3  = "knowledge.l3"
+	ManageWorkorders = "workorder.manage"
+	ManageAccess     = "access.manage"
 
 	adminRole = "administrator"
 )
@@ -113,15 +116,35 @@ type Access struct {
 	Devices     map[string]DeviceAccess
 }
 
-func builtInRole(id string) bool { return id == adminRole || id == "operator" || id == "viewer" }
+func builtInRole(id string) bool {
+	return id == adminRole || id == "operator" || id == "viewer" || id == "chief_engineer"
+}
 
 func (a Access) Allows(code string, action string) bool {
 	return slices.Contains(a.Devices[code].Permissions, action)
 }
 
 // AgentScope identifies the data an account can use in a persisted Agent conversation.
-func (a Access) AgentScope() string {
+func (a Access) AgentScope() string { return a.agentScope(true) }
+
+// LegacyAgentScope matches historical records produced before per-device clearance.
+func (a Access) LegacyAgentScope() string { return a.agentScope(false) }
+
+func (a Access) CanReadLegacyAgent() bool {
+	for code := range a.Devices {
+		if a.Allows(code, UseAnalysis) && (!a.Allows(code, ReadTelemetry) ||
+			(slices.Contains(a.Permissions, ReadKnowledge) && !a.Allows(code, ReadKnowledge))) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a Access) agentScope(scoped bool) string {
 	var entries []string
+	if scoped {
+		entries = append(entries, "gateway:v3")
+	}
 	if !slices.Contains(a.Permissions, ReadKnowledge) {
 		entries = append(entries, "knowledge:unavailable")
 	}
@@ -129,6 +152,13 @@ func (a Access) AgentScope() string {
 		allowed := a.Allows(code, UseAnalysis) && a.Allows(code, ReadAssets)
 		if allowed {
 			entries = append(entries, code)
+			if scoped {
+				for _, permission := range []string{ReadKnowledge, ReadKnowledgeL2, ReadKnowledgeL3, ManageWorkorders} {
+					if a.Allows(code, permission) {
+						entries = append(entries, code+":"+permission)
+					}
+				}
+			}
 			if a.Allows(code, ReadTelemetry) {
 				entries = append(entries, code+":telemetry")
 			}
@@ -136,6 +166,9 @@ func (a Access) AgentScope() string {
 				entries = append(entries, code+":alarms")
 			}
 		}
+	}
+	if scoped && slices.Contains(a.Permissions, ManageAccess) {
+		entries = append(entries, "platform:access.manage")
 	}
 	slices.Sort(entries)
 	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
@@ -155,8 +188,14 @@ func DefaultGroup(code string) string {
 
 // ResolveAccess resolves actions per device on a single PostgreSQL snapshot.
 func (a *Accounts) ResolveAccess(ctx context.Context, username string) (Access, error) {
+	return resolveAccess(ctx, a.pool, username)
+}
+
+func resolveAccess(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, username string) (Access, error) {
 	access := Access{Permissions: []string{}, Devices: make(map[string]DeviceAccess)}
-	rows, err := a.pool.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		WITH grants AS (
 			SELECT g.group_id, g.device_code, rp.permission_id FROM access_grants g
 			JOIN access_role_permissions rp ON rp.role_id=g.role_id
@@ -356,7 +395,9 @@ func (a *Accounts) MoveDevice(ctx context.Context, code, groupID string) error {
 func (a *Accounts) SaveRole(ctx context.Context, role AccessRole, create bool) error {
 	if !identifier.MatchString(role.ID) || role.ID == adminRole || !validName(role.Name) ||
 		!slices.Contains(role.Permissions, ReadAssets) ||
-		(slices.Contains(role.Permissions, ReadKnowledge) && !slices.Contains(role.Permissions, UseAnalysis)) {
+		(slices.Contains(role.Permissions, ReadKnowledge) && !slices.Contains(role.Permissions, UseAnalysis)) ||
+		(slices.Contains(role.Permissions, ReadKnowledgeL2) && !slices.Contains(role.Permissions, ReadKnowledge)) ||
+		(slices.Contains(role.Permissions, ReadKnowledgeL3) && !slices.Contains(role.Permissions, ReadKnowledgeL2)) {
 		return ErrInvalidAccess
 	}
 	return a.changeAccess(ctx, func(tx pgx.Tx) error {

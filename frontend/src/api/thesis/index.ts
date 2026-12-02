@@ -45,6 +45,9 @@ export interface Alert {
   unit: string;
   direction: ThresholdDirection;
   action: string;
+  dispositionStatus?: "unacknowledged" | "investigating" | "resolved";
+  dispositionNote?: string;
+  workorderId?: string;
 }
 
 export interface Overview {
@@ -83,6 +86,9 @@ export const permission = {
   alarms: "alarms.read",
   analysis: "analysis.use",
   knowledge: "knowledge.read",
+  knowledgeL2: "knowledge.l2",
+  knowledgeL3: "knowledge.l3",
+  workorders: "workorder.manage",
   manage: "access.manage",
 } as const;
 

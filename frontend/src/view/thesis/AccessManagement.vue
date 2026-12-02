@@ -46,7 +46,27 @@
       <button type="button" class="sys-btn" @click="load">重试</button>
     </div>
 
-    <div v-else-if="settings" class="admin-body">
+    <section v-if="pendingRequests.length || requestError" class="request-strip" aria-label="协查待办">
+      <button v-if="pendingRequests.length" class="request-heading" type="button" :aria-expanded="requestsOpen" @click="requestsOpen = !requestsOpen">
+        <strong>协查权限申请</strong>
+        <span>{{ pendingRequests.length }} 项待审批</span>
+        <el-icon :class="{ turned:requestsOpen }"><ArrowDown /></el-icon>
+      </button>
+      <p v-if="requestError" role="alert">{{ requestError }} <button type="button" @click="loadRequests">重试</button></p>
+      <div v-if="requestsOpen" class="request-list">
+        <article v-for="item in pendingRequests" :key="item.id">
+          <div><strong>{{ item.requester }} 申请 {{ item.roleName || roleNameById(item.roleId ?? '') }}</strong>
+            <small>{{ item.deviceCode ? deviceLabel(item.deviceCode, settings?.deviceNames[item.deviceCode]) : item.groupId ? groupLabel(item.groupId, item.groupName) : '产线范围' }} · #{{ item.id }}</small>
+            <p>{{ item.reason }}</p>
+          </div>
+          <div class="request-actions">
+            <el-button :disabled="!!reviewing" size="small" @click="reviewRequest(item.id, 'rejected')">拒绝</el-button>
+            <el-button :loading="reviewing === item.id" :disabled="!!reviewing" size="small" type="primary" @click="reviewRequest(item.id, 'approved')">批准</el-button>
+          </div>
+        </article>
+      </div>
+    </section>
+    <div v-if="settings && !error" class="admin-body">
       <Transition name="view-swap" mode="out-in">
         <!-- ==================== SUBVIEW 1: ACCOUNTS & MERGED GRANTS ==================== -->
         <div v-if="tab === 'users'" key="users" class="surface-sheet">
@@ -212,85 +232,58 @@
           <div v-if="!filteredGroups.length" class="surface-sheet empty-cell">没有匹配的设备分组</div>
         </div>
 
-        <!-- ==================== SUBVIEW 3: 2D ROLE CAPABILITY MATRIX ==================== -->
-        <div v-else key="roles" class="surface-sheet">
-          <table class="full-ledger matrix-ledger">
+        <div v-else key="roles" class="surface-sheet role-matrix">
+          <table class="full-ledger role-ledger">
             <thead>
               <tr>
-                <th scope="col" class="col-role">角色</th>
-                <th
-                  v-for="cap in devicePermissions"
-                  :key="cap.id"
-                  scope="col"
-                  class="col-cap"
-                  :title="cap.description"
-                >
-                  {{ shortCapName(cap.name) }}
+                <th scope="col" class="role-column">角色</th>
+                <th v-for="cap in devicePermissions" :key="cap.id" scope="col" class="role-capability" :title="cap.description">
+                  {{ capabilityTitles[cap.id] ?? cap.name }}
                 </th>
-                <th scope="col" class="col-ref num">关联账号</th>
-                <th scope="col" class="col-role-act num">操作</th>
+                <th scope="col" class="role-narrow">功能权限</th>
+                <th scope="col" class="role-count">关联账号</th>
+                <th scope="col" class="role-actions">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="role in filteredRoles" :key="role.id">
-                <td class="col-role">
+                <td>
                   <div class="role-title-cell">
                     <strong>{{ role.name }}</strong>
                     <em v-if="role.builtIn" class="builtin-tag">内置</em>
-                    <em v-if="isRoleDirty(role.id)" class="dirty-tag">未保存</em>
                   </div>
                 </td>
-
-                <td v-if="role.id === 'administrator'" :colspan="devicePermissions.length" class="platform-span-cell">
-                  全平台系统管理权限（负责账号启停、设备分组与角色权限配置）
+                <td v-if="role.id === 'administrator'" :colspan="devicePermissions.length" class="role-capability platform-role">
+                  账号、分组及角色管理
                 </td>
-
                 <template v-else>
-                  <td v-for="cap in devicePermissions" :key="cap.id" class="col-cap">
-                    <el-switch
-                      v-if="roleDrafts[role.id]"
-                      :model-value="roleDrafts[role.id].permissions.includes(cap.id)"
-                      :disabled="
-                        saving ||
-                        cap.id === permission.assets ||
-                        (cap.id === permission.knowledge && !roleDrafts[role.id].permissions.includes(permission.analysis))
-                      "
-                      :aria-label="`${role.name} - ${cap.name}`"
-                      @change="(val: string | number | boolean) => toggleMatrixPerm(role.id, cap.id, Boolean(val))"
-                    />
+                  <td v-for="cap in devicePermissions" :key="cap.id" class="role-capability">
+                    <span v-if="role.permissions.includes(cap.id)" class="capability-enabled" :aria-label="'已启用 '+cap.name">
+                      <el-icon><Check /></el-icon>
+                    </span>
+                    <span v-else class="capability-disabled" :aria-label="'未启用 '+cap.name">–</span>
                   </td>
                 </template>
-
-                <td class="col-ref num mono">{{ roleUsers.get(role.id) ?? 0 }} 个</td>
-
-                <td class="col-role-act num">
+                <td class="role-capabilities role-narrow">
+                  <span v-if="role.id === 'administrator'">账号、分组及角色管理</span>
+                  <template v-else>
+                    <span v-for="cap in enabledRoleCapabilities(role)" :key="cap.id">{{ cap.name }}</span>
+                  </template>
+                </td>
+                <td class="role-count mono">{{ roleUsers.get(role.id) ?? 0 }}</td>
+                <td class="role-actions">
                   <div v-if="role.id !== 'administrator'" class="row-actions">
-                    <button
-                      v-if="isRoleDirty(role.id)"
-                      type="button"
-                      class="sys-btn primary compact-btn"
-                      :disabled="saving"
-                      @click="saveMatrixRole(role)"
-                    >
-                      保存变更
-                    </button>
-                    <button type="button" class="link-btn" @click="openRenameRole(role)">重命名</button>
-                    <button
-                      v-if="!role.builtIn"
-                      type="button"
-                      class="link-btn danger"
+                    <button type="button" class="link-btn" @click="openEditRole(role)">配置权限</button>
+                    <button v-if="!role.builtIn" type="button" class="link-btn danger"
                       :disabled="!!roleUsers.get(role.id)"
                       :title="roleUsers.get(role.id) ? '请先移除引用该角色的账号授权' : '删除角色'"
-                      @click="openDeleteRole(role)"
-                    >
-                      删除
-                    </button>
+                      @click="openDeleteRole(role)">删除</button>
                   </div>
                   <span v-else class="muted-text">内置锁定</span>
                 </td>
               </tr>
               <tr v-if="!filteredRoles.length">
-                <td :colspan="devicePermissions.length + 3" class="empty-cell">没有匹配的角色记录</td>
+                <td :colspan="devicePermissions.length + 4" class="empty-cell">没有匹配的角色记录</td>
               </tr>
             </tbody>
           </table>
@@ -435,7 +428,7 @@
             <el-input id="r-id" v-model.trim="modal.id" :disabled="!modal.create" placeholder="如：flue_reader" />
           </div>
 
-          <div v-if="modal.create" class="drawer-section">
+          <div class="drawer-section">
             <div class="drawer-sec-head">
               <div>
                 <strong>功能权限</strong>
@@ -448,9 +441,10 @@
               </div>
               <el-switch
                 :model-value="modal.permissions.includes(cap.id)"
+                :aria-label="cap.name"
                 :disabled="
                   cap.id === permission.assets ||
-                  (cap.id === permission.knowledge && !modal.permissions.includes(permission.analysis))
+                  permissionBlocked(modal.permissions,cap.id)
                 "
                 @change="(val: string | number | boolean) => togglePermList(modal!.kind === 'role' ? modal!.permissions : [], cap.id, Boolean(val))"
               />
@@ -505,9 +499,11 @@
 </template>
 
 <script setup lang="ts">
-import { Plus, Refresh, Search } from "@element-plus/icons-vue";
+import { ArrowDown, Check, Plus, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { deviceLabel, groupLabel, roleLabel } from "./displayLabels";
+import { getBusinessRecords, reviewAccessRequest, type BusinessRecord } from "../../api/thesis/actions";
 import {
   activeSession,
   deleteAccessGroup,
@@ -547,11 +543,31 @@ const idPattern = /^[a-z][a-z0-9_-]{1,39}$/;
 const tab = ref<TabKey>("users");
 const keyword = ref("");
 const settings = ref<AccessSettings>();
+const pendingRequests = ref<BusinessRecord[]>([]);
+const requestsOpen = ref(false);
+const requestError = ref("");
+const reviewing = ref("");
+async function loadRequests() {
+  requestError.value="";
+  try {pendingRequests.value=(await getBusinessRecords("access-requests")).filter(item=>item.status==="pending");}
+  catch (cause) {requestError.value=errorMessage(cause);}
+}
+async function reviewRequest(id:string,decision:"approved"|"rejected") {
+  if (reviewing.value) return;
+  reviewing.value=id;
+  requestError.value="";
+  try {
+    await reviewAccessRequest(id,decision);
+    pendingRequests.value=pendingRequests.value.filter(item=>item.id!==id);
+    await refreshAll();
+  } catch (cause) {requestError.value=errorMessage(cause);}
+  finally {reviewing.value="";}
+}
+
 const loading = ref(false);
 const saving = ref(false);
 const error = ref("");
 
-const roleDrafts = reactive<Record<string, { permissions: string[] }>>({});
 
 const drawerOpen = ref(false);
 const modal = ref<ModalState>();
@@ -561,6 +577,11 @@ const copyHint = ref("");
 
 const groups = computed(() => settings.value?.groups ?? []);
 const totalDeviceCount = computed(() => settings.value?.devices.length ?? 0);
+const capabilityTitles:Record<string,string> = {
+  [permission.assets]:"设备档案", [permission.telemetry]:"历史采样", [permission.alarms]:"告警研判",
+  [permission.analysis]:"AI 分析", [permission.knowledge]:"规程 L1", [permission.knowledgeL2]:"联锁 L2",
+  [permission.knowledgeL3]:"工艺 L3", [permission.workorders]:"派单通报",
+};
 const devicePermissions = computed(() => settings.value?.permissions.filter((p) => p.scope === "device") ?? []);
 const assignableRoles = computed(() => settings.value?.roles.filter((r) => r.id !== "administrator") ?? []);
 const defaultScopeOption = computed(() =>
@@ -651,7 +672,7 @@ const drawerTitle = computed(() => {
   switch (m.kind) {
     case "user": return m.create ? "新增平台账号" : `配置账号授权 · ${m.name}`;
     case "group": return m.create ? "新建设备分组" : "修改分组名称";
-    case "role": return m.create ? "新增自定义角色" : "修改角色名称";
+    case "role": return m.create ? "新增自定义角色" : `配置角色权限 · ${m.name}`;
     case "reset-password": return "重置临时密码";
     case "delete-role": return "删除角色";
     case "delete-group": return "删除空分组";
@@ -667,16 +688,16 @@ const modalSubmitLabel = computed(() => {
   return "保存";
 });
 
-function shortCapName(name: string): string {
-  return name.replace("与工况", "").replace("与回放", "");
+function enabledRoleCapabilities(role: AccessRole) {
+  return devicePermissions.value.filter((cap) => role.permissions.includes(cap.id));
 }
 
 function roleNameById(roleId: string): string {
-  return settings.value?.roles.find((r) => r.id === roleId)?.name ?? roleId;
+  return roleLabel(roleId, settings.value?.roles.find((r) => r.id === roleId)?.name);
 }
 
 function groupNameById(groupId: string): string {
-  return groups.value.find((g) => g.id === groupId)?.name ?? groupId;
+  return groupLabel(groupId, groups.value.find((g) => g.id === groupId)?.name);
 }
 
 function scopeLabel(g: RoleGrant): string {
@@ -761,52 +782,19 @@ function userStateText(u: AccessUser): string {
   return "正常";
 }
 
-function syncRoleDrafts(rolesList: AccessRole[]) {
-  for (const key of Object.keys(roleDrafts)) delete roleDrafts[key];
-  for (const r of rolesList) {
-    if (r.id !== "administrator") {
-      roleDrafts[r.id] = { permissions: [...r.permissions] };
-    }
-  }
+const knowledgeChain=[permission.analysis,permission.knowledge,permission.knowledgeL2,permission.knowledgeL3] as string[];
+function permissionBlocked(list:string[],id:string):boolean {
+  const index=knowledgeChain.indexOf(id);
+  return index>0 && !list.includes(knowledgeChain[index-1]);
 }
-
-function isRoleDirty(roleId: string): boolean {
-  const orig = settings.value?.roles.find((r) => r.id === roleId);
-  const draft = roleDrafts[roleId];
-  if (!orig || !draft) return false;
-  if (orig.permissions.length !== draft.permissions.length) return true;
-  const set = new Set(orig.permissions);
-  return draft.permissions.some((p) => !set.has(p));
-}
-
 function togglePermList(list: string[], id: string, checked: boolean) {
   if (checked) {
-    if (!list.includes(id)) list.push(id);
+    if (!list.includes(id) && !permissionBlocked(list,id)) list.push(id);
   } else {
-    const removeSet = new Set([id, ...(id === permission.analysis ? [permission.knowledge] : [])]);
+    const index=knowledgeChain.indexOf(id);
+    const removeSet = new Set(index<0 ? [id] : knowledgeChain.slice(index));
     const next = list.filter((item) => !removeSet.has(item));
     list.splice(0, list.length, ...next);
-  }
-}
-
-function toggleMatrixPerm(roleId: string, capId: string, checked: boolean) {
-  const draft = roleDrafts[roleId];
-  if (!draft) return;
-  togglePermList(draft.permissions, capId, checked);
-}
-
-async function saveMatrixRole(role: AccessRole) {
-  const draft = roleDrafts[role.id];
-  if (!draft || saving.value) return;
-  saving.value = true;
-  try {
-    await saveAccessRole({ id: role.id, name: role.name, permissions: draft.permissions, builtIn: role.builtIn }, false);
-    await refreshAll();
-    ElMessage.success(`角色「${role.name}」权限已更新`);
-  } catch (cause) {
-    ElMessage.error(errorMessage(cause));
-  } finally {
-    saving.value = false;
   }
 }
 
@@ -830,7 +818,6 @@ async function load() {
   try {
     const data = await getAccessSettings();
     settings.value = data;
-    syncRoleDrafts(data.roles);
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {
@@ -893,14 +880,14 @@ function openEditGroup(group: { id: string; name: string }) {
   drawerOpen.value = true;
 }
 
-function openRenameRole(role: AccessRole) {
+function openEditRole(role: AccessRole) {
   modalError.value = "";
   modal.value = {
     kind: "role",
     create: false,
     id: role.id,
     name: role.name,
-    permissions: [...(roleDrafts[role.id]?.permissions ?? role.permissions)],
+    permissions: [...role.permissions],
     builtIn: role.builtIn,
   };
   drawerOpen.value = true;
@@ -991,7 +978,7 @@ async function submitModal() {
         return;
       }
       await saveAccessRole({ id: m.id, name: m.name, permissions: m.permissions, builtIn: m.builtIn }, m.create);
-      ElMessage.success(m.create ? "自定义角色已创建" : "角色名称已更新");
+      ElMessage.success(m.create ? "自定义角色已创建" : "角色权限已更新");
     } else if (m.kind === "delete-group") {
       await deleteAccessGroup(m.id);
       ElMessage.success("空分组已删除");
@@ -1008,10 +995,28 @@ async function submitModal() {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  void loadRequests();
+  window.addEventListener("thesis-business-updated",loadRequests);
+});
+onUnmounted(() => window.removeEventListener("thesis-business-updated",loadRequests));
 </script>
 
 <style scoped>
+.request-strip { margin: 4px 0 12px; padding: 9px 15px; border:1px solid var(--border); border-inline-start:3px solid var(--accent); background:var(--surface); border-radius:7px; font-size:14px; }
+.request-strip > button,.request-strip > p button { border:0; padding:3px 0; background:none; color:var(--accent); cursor:pointer; font:inherit; }
+ .request-strip p { margin:4px 0; }
+.request-heading { display:flex; width:100%; align-items:center; gap:10px; text-align:left; }
+.request-heading span { margin-left:auto; font-size:13.5px; }
+.request-heading .turned { transform:rotate(180deg); }
+.request-list small { font-size:13px; }
+.request-list p { font-size:14px; line-height:1.65; }
+.request-list article { border-top:1px solid var(--border); padding:10px 0; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.request-list small { margin-inline-start:8px; color:var(--muted); }
+.request-list p { overflow-wrap:anywhere; }
+.request-actions { flex-shrink:0; }
+
 .admin-page {
   display: flex;
   flex-direction: column;
@@ -1076,7 +1081,7 @@ onMounted(load);
 
 .admin-switch button em {
   font-style: normal;
-  font-size: 12px;
+  font-size: 13px;
   opacity: 0.78;
 }
 
@@ -1139,7 +1144,7 @@ onMounted(load);
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 620;
   text-align: left;
   white-space: nowrap;
@@ -1202,15 +1207,14 @@ onMounted(load);
 .user-login {
   display: block;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
 .self-tag,
-.builtin-tag,
-.dirty-tag {
+.builtin-tag {
   font-style: normal;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 5px;
@@ -1221,11 +1225,6 @@ onMounted(load);
   background: var(--inset);
   color: var(--muted);
 }
-.dirty-tag {
-  background: var(--heat-soft);
-  color: var(--status-warning);
-}
-
 .state-signal {
   display: inline-flex;
   align-items: center;
@@ -1288,7 +1287,7 @@ onMounted(load);
 .cov-hint {
   display: block;
   margin-top: 3px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--status-warning);
 }
 
@@ -1357,7 +1356,7 @@ onMounted(load);
   border-radius: 8px;
   background: var(--heat-soft);
   color: var(--status-warning);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -1399,7 +1398,7 @@ onMounted(load);
 }
 .dev-code-tag {
   flex: none;
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .dev-group-select {
@@ -1421,24 +1420,30 @@ onMounted(load);
   width: 100%;
 }
 
-/* ==================== 2D Role Capability Matrix ==================== */
-.matrix-ledger .col-role { width: 22%; min-width: 180px; }
-.matrix-ledger .col-cap { text-align: center; width: 11.5%; min-width: 104px; }
-.matrix-ledger .col-ref { width: 10%; min-width: 90px; white-space: nowrap; font-size: 14px; }
-.matrix-ledger .col-role-act { width: 13%; min-width: 150px; white-space: nowrap; }
+.role-matrix { container-type:inline-size; }
+.role-ledger { table-layout: fixed; }
+.role-ledger .role-column { width: 17%; }
+.role-ledger :is(th,td).role-capability { text-align:center; padding-inline:4px; white-space:normal; overflow-wrap:anywhere; font-size:13px; }
+.role-ledger .role-capability.platform-role { color:var(--muted); }
+.role-ledger .role-narrow { display:none; }
+.capability-enabled { color:var(--status-normal); font-size:16px; }
+.capability-disabled { color:var(--muted); }
+@container (max-width: 730px) {
+  .role-ledger :is(th,td).role-capability { display:none; }
+  .role-ledger .role-narrow { display:table-cell; }
+}
+.role-ledger .role-count { width: 84px; text-align: center; }
+.role-ledger .role-actions { width: 106px; text-align: right; }
+.role-ledger .role-actions .row-actions { flex-wrap: wrap; row-gap: 4px; }
+.role-title-cell { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.role-title-cell strong { font-size: 15px; font-weight: 660; overflow-wrap: anywhere; }
+.role-capabilities { color: var(--muted); line-height: 1.65; }
+.role-capabilities span { display: inline-block; margin-inline-end: 12px; }
 
-.role-title-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.role-title-cell strong {
-  font-size: 15px;
-  font-weight: 660;
-}
-.platform-span-cell {
-  color: var(--muted);
-  font-size: 13.5px;
+@media (max-width: 620px) {
+  .role-ledger th, .role-ledger td { padding-inline: 8px !important; }
+  .role-ledger .role-count { width: 58px; }
+  .role-ledger .role-actions { width: 78px; }
 }
 
 /* ==================== Shared Buttons & Drawer ==================== */
@@ -1464,7 +1469,7 @@ onMounted(load);
 .sys-btn.compact-btn {
   height: 31px;
   padding: 0 11px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .sys-btn:hover:not(:disabled) {
   border-color: var(--accent);
@@ -1549,7 +1554,7 @@ onMounted(load);
   color: var(--ink);
 }
 .field-hint {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -1580,7 +1585,7 @@ onMounted(load);
 .drawer-sec-head small {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .drawer-grant-list {
@@ -1610,7 +1615,7 @@ onMounted(load);
 }
 .dup-msg {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--status-critical);
 }
 .drawer-cap-row {
@@ -1628,7 +1633,7 @@ onMounted(load);
 .drawer-cap-row small {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .drawer-notice {
@@ -1645,7 +1650,7 @@ onMounted(load);
   background: var(--surface-raised);
 }
 .temp-pwd-label {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .temp-pwd-row {
@@ -1661,7 +1666,7 @@ onMounted(load);
 }
 .temp-pwd-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--status-normal);
 }
 .drawer-footer {

@@ -661,7 +661,16 @@ async function loadAll(force = false) {
     const result = await getOverview(force);
     const readable = result.devices.filter(d => deviceAllows(d, permission.telemetry));
     const codes = new Set(readable.map(d => d.code));
-    const ov = { ...result, devices: readable, alerts: result.alerts.filter(a => codes.has(a.deviceCode)) };
+    const from = typeof route.query.from === "string" ? Date.parse(route.query.from) : NaN;
+    const to = typeof route.query.to === "string" ? Date.parse(route.query.to) : NaN;
+    const lower = Math.max(Date.parse(result.start),Number.isFinite(from) ? from : Date.parse(result.start));
+    const upper = Math.min(Date.parse(result.end),Number.isFinite(to) ? to : Date.parse(result.end));
+    if (lower > upper) {
+      error.value = "导航时间窗超出当前产线数据范围";
+      return;
+    }
+    const ov = { ...result, start:new Date(lower).toISOString(),end:new Date(upper).toISOString(),devices: readable,
+      alerts: result.alerts.filter(a => codes.has(a.deviceCode) && Date.parse(a.occurredAt)>=lower && Date.parse(a.occurredAt)<=upper) };
     if (controller.signal.aborted) return;
     overview.value = ov;
     const entries = await Promise.all(
@@ -691,11 +700,18 @@ async function loadAll(force = false) {
 
     const initial = ov.devices.find(d => d.code === selectedCode.value);
     if (initial) {
-      const focusMetric = targetAlert?.deviceCode === initial.code ? targetAlert.metric : initial.metrics[0]?.key;
+      const focusMetric = initial.metrics.find(metric=>metric.key===route.query.metric)?.key ??
+        (targetAlert?.deviceCode === initial.code ? targetAlert.metric : initial.metrics[0]?.key);
       leftChannelId.value = initial.code + ':' + (focusMetric ?? '');
       const counterpart = initial.code === 'RHF-01' ? 'IDF-01:rpm' : initial.code === 'IDF-01' ? 'RHF-01:temperature' : '';
       const other = initial.metrics.find(m => m.key !== focusMetric);
-      rightChannelId.value = counterpart && hasDev(counterpart.split(':')[0]) ? counterpart : other ? initial.code + ':' + other.key : '';
+      const comparison = typeof route.query.compare === "string" ? channelOptions.value.find(item=>item.id===route.query.compare)?.id : undefined;
+      rightChannelId.value = comparison ?? (counterpart && hasDev(counterpart.split(':')[0]) ? counterpart : other ? initial.code + ':' + other.key : '');
+    }
+    const jumpTo = typeof route.query.at === "string" ? Date.parse(route.query.at) : from;
+    if (Number.isFinite(jumpTo)) {
+      const target=timeline.value.findIndex(value=>Date.parse(value)>=jumpTo);
+      frameIndex.value=target<0 ? Math.max(0,timeline.value.length-1) : target;
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause);

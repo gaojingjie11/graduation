@@ -1,3 +1,4 @@
+import type { NavigationCard } from './actions';
 import { isAxiosError } from 'axios';
 import { createRequest } from '../../utils/httpClient';
 import { readToken, clearToken } from './index';
@@ -6,7 +7,7 @@ export type ReasoningLevel = 'low' | 'medium' | 'high';
 
 export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export interface AgentEvent {
-  id: number; at: string; actor: 'coordinator' | 'maintenance'; type: string;
+  id: number; at: string; actor: 'coordinator' | 'data' | 'maintenance'; type: string;
   title: string; summary?: string; tool?: string; durationMs?: number;
 }
 export interface AgentEvidence { id: string; actor: string; tool: string; title: string; source: string; summary: string; url?: string; data: unknown }
@@ -14,16 +15,21 @@ export interface AgentTask {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; eventCount?: number; evidenceCount?: number;
   reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { compressed: boolean; throughTurn: number; recentTurns: number; characters: number; updatedAt?: string; error?: string };
+  context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   model: string; result: string; error: string; draft?: string;
-  events: AgentEvent[]; evidence: AgentEvidence[]; usage: { input: number; output: number };
+  proposals?: string[]; navigation?: NavigationCard[];
+  events: AgentEvent[]; evidence: AgentEvidence[]; actors?: AgentEvent['actor'][]; usage: { input: number; output: number };
   createdAt: string; updatedAt: string;
 }
 export interface AgentConversation {
   id: string; title: string; deviceCode: string; createdAt: string; updatedAt: string;
-  turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string;
+  turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string; readOnly: boolean;
 }
-export interface ConversationMemory { exists: boolean; enabled: boolean; summary?: string; throughTurn?: number; sourceTurns?: number; updatedAt?: string; evidence?: AgentEvidence[] }
+export interface MemoryTurn { turn:number; question:string; deviceCodes:string[]; evidenceIds:string[] }
+export interface ConversationMemory {
+  shortTerm:{windowSize:number; turns:MemoryTurn[]; deviceCodes:string[]};
+  longTerm:{archivedTurnCount:number; turns:MemoryTurn[]; summary?:string; throughTurn?:number; evidenceIds:string[]; updatedAt?:string};
+}
 export interface ConversationDetail { conversation: AgentConversation; turns: AgentTask[] }
 export interface AgentStatus {
   runtime: string; model: string; workerModel: string; modelConnection: string;
@@ -76,7 +82,7 @@ export const getDeletedConversations = async () => (await request.get<Response<A
 export const restoreConversation = async (id: string) => (await request.post<Response<AgentConversation>>(`/conversations/${id}/restore`)).data.data;
 export const getConversationMemory = async (id: string, signal?: AbortSignal) => {
   const data=(await request.get<Response<ConversationMemory>>(`/conversations/${id}/memory`,{signal})).data.data;
-  return { ...data,summary:productText(data.summary || ''), evidence:data.evidence?.map((item)=>({...item,title:productText(item.title),summary:productText(item.summary),source:productText(item.source)})) };
+  return { ...data,longTerm:{...data.longTerm,summary:productText(data.longTerm.summary || '')} };
 };
 
 export type AgentStreamEvent = { type: 'snapshot'; task: AgentTask } | { type: 'draft'; text: string };

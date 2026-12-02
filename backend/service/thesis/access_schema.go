@@ -91,7 +91,12 @@ func (a *Accounts) InitializeAccess(ctx context.Context, devices []Device) error
 				CREATE INDEX IF NOT EXISTS access_grants_group_idx ON access_grants(group_id);
 				CREATE INDEX IF NOT EXISTS asset_group_members_group_idx ON asset_group_members(group_id);
 				UPDATE access_state SET schema_version=2 WHERE singleton`)
-			return err
+			if err != nil {
+				return err
+			}
+		}
+		if version < 3 {
+			return migrateAgentActions(ctx, tx)
 		}
 		return nil
 	})
@@ -168,7 +173,7 @@ func migrateLegacyAccounts(ctx context.Context, tx pgx.Tx, devices []Device) err
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET legacy_agent_scope=CASE role WHEN 'operator' THEN $1::text ELSE $2::text END`,
-		full.AgentScope(), restricted.AgentScope()); err != nil {
+		full.LegacyAgentScope(), restricted.LegacyAgentScope()); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `ALTER TABLE users DROP COLUMN role, DROP COLUMN access_initialized`)

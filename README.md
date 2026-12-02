@@ -20,6 +20,8 @@ go run .
 
 后端读取 `backend/config/accounts.local.yaml` 中的 PostgreSQL 连接。该本机文件权限为 0600，已加入 Git 忽略。更换本机数据库时可参考 `backend/config/accounts.example.yaml`。
 
+Go 后端启动时在原库内以事务升级结构。版本 3 增加工单、告警研判、交接班通报、协查申请和 AI 动作提案五张表，扩展运维权限目录。Agent 服务随后在同一库中补齐提案与任务的关联约束。
+
 ```sh
 cd frontend
 npm ci --legacy-peer-deps
@@ -32,9 +34,9 @@ npm run dev
 
 ### 当前后台运行方式
 
-2026-11-14 恢复服务后，三个应用已通过本机 `launchctl submit` 独立运行，任务标签为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用既有 Vite thesis 配置，Agent 使用 `dist/server.js`。更新源码后需重建并重启对应进程。
+本机可通过 `launchctl submit` 独立运行三个应用，任务标签为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用 Vite thesis 配置，Agent 使用 `dist/server.js`。更新 Go 或 Agent 源码后需重建并重启对应进程。
 
-这些任务属于当前登录会话，未安装开机自启。停止独立后台任务可执行 `launchctl remove <任务标签>`，随后可按上面的命令手动启动。恢复时已验证三个服务 HTTP 200、admin 登录、8 台授权设备及原有会话结果。
+这些任务属于当前登录会话。停止独立后台任务可执行 `launchctl remove <任务标签>`，随后可按上面的命令手动启动。
 
 ## Pi 智能分析
 
@@ -47,11 +49,11 @@ npm run build
 npm start
 ```
 
-主控复用 Pi Agent Core，可直接查询工业数据，也可委派专业运维知识分析 Agent。现有工具通过本机 MCP stdio 调用，返回带来源的采样统计、首次越限、对齐相关系数和知识片段。任务、执行事件和证据保存到本机 PG 的 `agent_tasks` 表，并按登录账号隔离。页面支持发起、查看、取消、刷新恢复和来源跳转。
+主控复用 Pi Agent Core 做任务调度、证据汇总和提案生成。数据专家与运维专家分别通过本机 MCP stdio 获取授权范围内的采样证据和手册依据。分析、执行事件和证据按账号保存。业务提案由用户在对话卡片中确认，协查申请由平台管理员审批后生效。
 
-智能分析页支持连续追问、会话切换、停止生成、低／中／高思考强度、删除恢复及会话记忆面板。会话保存在 `agent_conversations`，每轮问题与回复仍保存在关联任务中；原分析记录已保留为独立会话。消息通过鉴权 SSE 流式展示，点击当前或历史证据编号可打开出处、执行过程和采样趋势图。会话、任务、删除记录及摘要均按账号隔离；长对话自动合并早期摘要并保留近期原文，跨会话不共享记忆。产品文案与动态来源显示已规范，原始采样数值和用户输入保留。
+智能分析页支持连续追问、会话切换、停止生成、低／中／高思考强度、删除恢复及会话记忆面板。会话保存在 `agent_conversations`，每轮问题与回复仍保存在关联任务中；原分析记录已保留为独立会话。消息通过鉴权 SSE 流式展示，点击当前或历史证据编号可打开出处、执行过程和采样趋势图。会话、任务、删除记录及摘要均按账号隔离；模型默认使用本会话最近五轮，早期记录通过归档工具按需查阅。每个会话的记忆同时受账号与权限指纹约束。产品文案与动态来源显示已规范，原始采样数值和用户输入保留。
 
-当前主控和专业 Agent 使用百炼 `qwen-flash`，模型密钥位于被 Git 忽略、权限为 0600 的私有配置。知识来源为明确标注的项目演示排查指引，采用本地关键词检索。设备采样仍由原 Go 回放提供。详细配置、接口及已实现范围见 [Agent 服务说明](agent-service/README.md)。
+模型密钥位于被 Git 忽略、权限为 0600 的私有配置。热轧手册按设备和 L1–L3 分级，采用 BM25 检索。设备采样由 Go 回放提供。配置和接口见 [Agent 服务说明](agent-service/README.md)。
 
 ## 数据与环境
 
@@ -88,7 +90,8 @@ npm start
 | `telemetry.read` | 采样分析、回放与 `/devices/:code/history`。AI 取历史数据时也需要该设备的此项权限 |
 | `alarms.read` | 告警列表与详情、总览和 AI 返回中的告警 |
 | `analysis.use` | Agent 工作台、`/api/agent/*` 和受设备范围约束的 `/agent/*` 数据接口 |
-| `knowledge.read` | MCP 运维手册检索、运维 Agent 分析 |
+| `knowledge.read`、`knowledge.l2`、`knowledge.l3` | 逐级开放当前设备范围的运维手册 |
+| `workorder.manage` | 在授权设备范围内提议并确认工单和告警研判 |
 | `access.manage` | 系统管理，限内置管理员 |
 
 | 方法 | 相对 `/api/thesis` 的路径 | 输入或行为 |

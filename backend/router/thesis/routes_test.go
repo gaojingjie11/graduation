@@ -24,7 +24,7 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 		}
 		users[role] = data.User{Username: role, Name: role, PasswordHash: hash}
 	}
-	engine, err := NewEngine(users)
+	engine, err := testEngine(users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestLoginRejectsInvalidCredentialsAndDatabaseFailure(t *testing.T) {
 		{name: "database unavailable", store: failingAccounts{}, body: `{"username":"admin","password":"test-admin-password"}`, status: http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			engine, err := NewEngine(tc.store)
+			engine, err := testEngine(tc.store)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -206,7 +206,7 @@ func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
 			},
 		},
 	}
-	engine, err := NewEngine(accounts)
+	engine, err := testEngine(accounts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +220,42 @@ func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
 		t.Fatalf("login status %d (%v)", login.Code, err)
 	}
 
+	coordinatorToken, coordinatorAssertion := testDelegation(t, engine, response.Data.Token, "mixed", "coordinator")
+	dataToken, dataAssertion := testDelegation(t, engine, response.Data.Token, "mixed", "data")
+	for _, tc := range []struct {
+		path, token, assertion string
+		status                 int
+	}{
+		{"/agent/catalog", coordinatorToken, coordinatorAssertion, http.StatusOK},
+		{"/agent/overview", coordinatorToken, coordinatorAssertion, http.StatusForbidden},
+		{"/agent/catalog", response.Data.Token, "", http.StatusForbidden},
+		{"/agent/devices/IDF-01/history", dataToken, coordinatorAssertion, http.StatusForbidden},
+		{"/agent/devices/IDF-01/history", dataToken, dataAssertion + "A", http.StatusForbidden},
+		{"/devices", dataToken, "", http.StatusUnauthorized},
+		{"/devices", dataToken, dataAssertion, http.StatusForbidden},
+	} {
+		res := scopedRequest(engine, http.MethodGet, tc.path, tc.token, tc.assertion)
+		if res.Code != tc.status {
+			t.Errorf("%s got %d, want %d", tc.path, res.Code, tc.status)
+		}
+	}
+	diagnostic := scopedRequest(engine, http.MethodGet, "/agent/diagnose/CLP-01", dataToken, dataAssertion)
+	if diagnostic.Code != http.StatusOK {
+		t.Fatalf("diagnose %d: %s", diagnostic.Code, diagnostic.Body.String())
+	}
+	var envelope struct{ Data map[string]any }
+	if err := json.Unmarshal(diagnostic.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data["redacted"] != true {
+		t.Fatal("expected redacted diagnostic")
+	}
+	for key, value := range envelope.Data {
+		switch value.(type) {
+		case float64, []any, map[string]any:
+			t.Errorf("unexpected raw field %s", key)
+		}
+	}
 	for _, tc := range []struct {
 		path   string
 		status int
@@ -231,6 +267,10 @@ func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/api/thesis"+tc.path, nil)
 		r.Header.Set("Authorization", "Bearer "+response.Data.Token)
+		if strings.HasPrefix(tc.path, "/agent/") {
+			r.Header.Set("Authorization", "Bearer "+dataToken)
+			r.Header.Set(delegationHeader, dataAssertion)
+		}
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, r)
 		if w.Code != tc.status {
@@ -293,7 +333,7 @@ func TestPersonalProfileAndPasswordUpdateRevokesOldSession(t *testing.T) {
 			Devices:     map[string]data.DeviceAccess{"RHF-02": {Permissions: []string{data.ReadAssets}}},
 		},
 	}
-	engine, err := NewEngine(store)
+	engine, err := testEngine(store)
 	if err != nil {
 		t.Fatal(err)
 	}

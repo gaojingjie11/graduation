@@ -1,0 +1,97 @@
+import { Type } from 'typebox';
+import type { IndustrialClient, Device } from './industrial.js';
+import { metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
+import { defineTool } from './tools.js';
+import type { MemoryFilter } from './memory.js';
+
+const text= (maxLength:number) => Type.String({minLength:1,maxLength});
+const status=Type.Union([Type.Literal('open'),Type.Literal('in_progress'),Type.Literal('resolved'),Type.Literal('closed')]);
+const action = Type.Union([
+  Type.Object({actionType:Type.Literal('create_workorder'),payload:Type.Object({
+    deviceCode:workstationCode,alertId:Type.Optional(text(80)),title:text(100),summary:text(800),
+    priority:Type.Union([Type.Literal('low'),Type.Literal('medium'),Type.Literal('high'),Type.Literal('urgent')]),
+    checklist:Type.Optional(Type.Array(text(120),{maxItems:12})),
+  },strict)},strict),
+  Type.Object({actionType:Type.Literal('update_workorder'),payload:Type.Object({
+    deviceCode:workstationCode,workorderId:text(64),status,
+  },strict)},strict),
+  Type.Object({actionType:Type.Literal('acknowledge_alert'),payload:Type.Object({
+    deviceCode:workstationCode,alertId:text(80),status:Type.Union([Type.Literal('investigating'),Type.Literal('resolved')]),
+    note:text(800),workorderId:Type.Optional(text(64)),
+  },strict)},strict),
+  Type.Object({actionType:Type.Literal('publish_notice'),payload:Type.Object({
+    deviceCode:Type.Optional(workstationCode),groupId:Type.Optional(text(40)),title:text(100),content:text(1200),
+    severity:Type.Union([Type.Literal('info'),Type.Literal('warning'),Type.Literal('important')]),
+  },strict)},strict),
+  Type.Object({actionType:Type.Literal('request_access'),payload:Type.Object({
+    deviceCode:Type.Optional(workstationCode),groupId:Type.Optional(text(40)),roleId:text(40),reason:text(800),
+  },strict)},strict),
+  Type.Object({actionType:Type.Literal('approve_access_request'),payload:Type.Object({
+    requestId:Type.String({pattern:'^[1-9][0-9]{0,17}$'}),decision:Type.Union([Type.Literal('approved'),Type.Literal('rejected')]),
+  },strict)},strict),
+]);
+
+export interface NavigationCard { title:string; path:string; query:Record<string,string> }
+
+export function recallMemoryTool(recall:(filter:MemoryFilter)=>Promise<unknown>) {
+  return defineTool('recall_memory','回溯本会话早期记录',
+    '调取同一会话的早期轮次和证据。可指定轮次号或关键词。全会话总结时可不传参数。',
+    Type.Object({query:Type.Optional(Type.String({minLength:1,maxLength:160})),
+      turns:Type.Optional(Type.Array(Type.Integer({minimum:1}),{minItems:1,maxItems:6,uniqueItems:true}))},strict), recall);
+}
+
+export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Device[]>,
+  onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void) {
+  return [
+    defineTool('get_catalog','读取授权目录','获取账号允许分析的设备、指标定义与回放边界。',
+      Type.Object({},strict),async ()=>{
+        const result = await api.catalog();
+        return {kind:'overview',title:'授权设备目录',source:'工业平台',summary:`当前可分析 ${result.deviceCount} 台设备`,...result};
+      }),
+    defineTool('query_platform_records','查询业务记录','查阅授权范围内近期工单、通报或协查申请，包括标题与内容。',
+      Type.Object({kind:Type.Union([Type.Literal('workorders'),Type.Literal('notices'),Type.Literal('access_requests')])},strict),
+      async ({kind})=>{
+        const records = await api.records(kind);
+        const recent = records.slice(0, 8);
+        return {kind:'platform_records',recordType:kind,title:'平台业务记录',source:'业务网关',
+          summary:`返回 ${recent.length} 条授权记录`,records:recent,hasMore:records.length > recent.length};
+      }),
+    defineTool('propose_action','生成待确认动作','仅生成待用户确认的动作，只有用户会话可以执行。',
+      action,async ({actionType,payload})=>{
+        const proposal=await api.propose(actionType,payload);
+        onProposal(proposal.id);
+        return {kind:'proposal',title:proposal.title,source:'审批网关',summary:'等待用户确认执行',id:proposal.id};
+      }),
+    defineTool('propose_navigation','生成联动导航','根据授权目录生成站内导航，填写设备、指标和时间窗口。',
+      Type.Object({target:Type.Union([Type.Literal('replay'),Type.Literal('trends'),Type.Literal('device'),Type.Literal('scene')]),
+        deviceCode:workstationCode,metric:Type.Optional(metricKey),peerCode:Type.Optional(workstationCode),
+        peerMetric:Type.Optional(metricKey),...windowFields},strict),async (input)=>{
+        const permitted=await devices();
+        const device=permitted.find(d=>d.code===input.deviceCode);
+        const peer=input.peerCode ? permitted.find(d=>d.code===input.peerCode) : undefined;
+        if (!device || (input.peerCode && !peer) || (input.metric && !device.metrics.some(m=>m.key===input.metric)) ||
+          (input.peerMetric && !peer?.metrics.some(m=>m.key===input.peerMetric))) throw new Error('导航使用了未授权的设备或指标');
+        const usesHistory=input.target==='trends' || input.target==='replay';
+        if (usesHistory && (!device.permissions?.includes('telemetry.read') || (peer && !peer.permissions?.includes('telemetry.read')))) {
+          throw new Error('历史趋势和回放链接需要对应设备的采样权限');
+        }
+        if ([input.from,input.to].some(value=>value!==undefined && !Number.isFinite(Date.parse(value))) ||
+          (input.from && input.to && Date.parse(input.from)>Date.parse(input.to))) throw new Error('导航时间窗口无效');
+        const target={
+          replay:{path:'/replay',title:'时空回放'}, trends:{path:'/dataCenter',title:peer ? '双设备对照趋势' : '设备趋势'},
+          device:{path:'/device/'+device.code,title:'设备档案'}, scene:{path:'/homePage',title:'三维产线定位'},
+        }[input.target];
+        const query:Record<string,string> = input.target==='replay' ? { device:device.code } : {code:device.code};
+        if (input.metric) query.metric=input.metric;
+        if (input.from) query.from=input.from;
+        if (input.to) query.to=input.to;
+        if (input.from && input.target==='replay') query.at=input.from;
+        if (peer && usesHistory) {
+          const chosen=input.peerMetric??peer.metrics[0]?.key;
+          if (chosen) query.compare=peer.code+':'+chosen;
+        }
+        onNavigation({...target,query});
+        return {kind:'navigation',title:target.title,summary:device.name,source:'工作台导航'};
+      }),
+  ];
+}

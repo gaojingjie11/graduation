@@ -1,11 +1,13 @@
 import { Pool, type PoolClient } from 'pg';
 import type { Config } from './config.js';
-import type { ContextSeed, ConversationMemory } from './memory.js';
+import { memoryState, type ArchiveIndex, type ContextSeed, type ConversationMemory, type MemoryTurn } from './memory.js';
+import { SHORT_TERM_TURNS } from './context.js';
+import type { NavigationCard } from './coordinator-tools.js';
 import type { ReasoningLevel } from './reasoning.js';
 import { HttpError } from './industrial.js';
 
 export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
-export type Actor = 'coordinator' | 'maintenance';
+export type Actor = 'coordinator' | 'data' | 'maintenance';
 export interface TaskEvent {
   id: number; at: string; actor: Actor; type: 'start' | 'tool_start' | 'tool_end' | 'tool_error' | 'delegate_start' | 'delegate_end' | 'finish' | 'memory_start' | 'memory_end' | 'thinking_start' | 'thinking_end';
   title: string; summary?: string; tool?: string; durationMs?: number;
@@ -14,13 +16,14 @@ export interface Evidence { id: string; actor: Actor; tool: string; title: strin
 export interface Task {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { compressed: boolean; throughTurn: number; recentTurns: number; characters: number; updatedAt?: string; error?: string };
-  model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[];
+  context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  proposals?: string[]; navigation?: NavigationCard[];
+  model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;
 }
 export interface Conversation {
   id: string; title: string; deviceCode: string; createdAt: string; updatedAt: string;
-  turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string;
+  turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string; readOnly: boolean;
 }
 type StoreConnection = { pool: Pool; lease: PoolClient };
 // SQL columns own identity, authorization, status and timestamps. The JSON
@@ -150,6 +153,15 @@ export class TaskStore {
             CHECK (jsonb_typeof(document)='object' AND NOT(document ?| ${taskMetadata}));
           END IF;
         END $$`);
+      await client.query(`DO $$ BEGIN
+        IF to_regclass('agent_action_proposals') IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname='agent_proposal_task_owner_fk' AND conrelid=to_regclass('agent_action_proposals')
+        ) THEN
+          CREATE UNIQUE INDEX IF NOT EXISTS agent_tasks_action_identity_idx ON agent_tasks(id,owner,conversation_id);
+          ALTER TABLE agent_action_proposals ADD CONSTRAINT agent_proposal_task_owner_fk
+            FOREIGN KEY(task_id,owner,conversation_id) REFERENCES agent_tasks(id,owner,conversation_id);
+        END IF;
+      END $$`);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
@@ -162,6 +174,7 @@ export class TaskStore {
   }
   async conversations(owner: string, tags: string[], deleted = false): Promise<Conversation[]> {
     const result = await this.database.query(`SELECT c.id,c.title,c.device_code AS "deviceCode",c.created_at AS "createdAt",c.updated_at AS "updatedAt",c.deleted_at AS "deletedAt",
+      c.access_tag <> ($2::text[])[1] AS "readOnly",
       (SELECT COUNT(*)::int FROM agent_tasks t WHERE t.conversation_id=c.id) AS "turnCount",
       COALESCE(last.prompt,'') AS "lastPrompt",last.status AS "lastStatus"
       FROM agent_conversations c LEFT JOIN LATERAL (
@@ -170,24 +183,21 @@ export class TaskStore {
     return result.rows;
   }
   async conversation(id: string, owner: string, tags: string[], deleted = false): Promise<Conversation | undefined> {
-    const result = await this.database.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt"
+    const result = await this.database.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt",
+      access_tag <> ($3::text[])[1] AS "readOnly"
       FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=ANY($3::text[]) AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`, [id, owner, tags]);
     return result.rows[0] ? { ...result.rows[0], turnCount: 0, lastPrompt: '' } : undefined;
   }
   async turns(id: string, owner: string, full = false): Promise<Task[]> {
     const projection = full ? 'document' : `document - 'events' - 'evidence' || jsonb_build_object(
       'events','[]'::jsonb,'evidence','[]'::jsonb,
-      'eventCount',jsonb_array_length(document->'events'),'evidenceCount',jsonb_array_length(document->'evidence'))`;
+      'eventCount',jsonb_array_length(document->'events'),'evidenceCount',jsonb_array_length(document->'evidence'),
+      'actors',(SELECT COALESCE(jsonb_agg(DISTINCT e->>'actor'),'[]') FROM jsonb_array_elements(COALESCE(document->'events','[]')) e))`;
     const result = await this.database.query(`SELECT ${taskProjection(projection)} AS document FROM agent_tasks t
-      WHERE conversation_id=$1 AND owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.deleted_at IS NULL) ORDER BY created_at ASC`, [id, owner]);
+      WHERE conversation_id=$1 AND owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.deleted_at IS NULL) ORDER BY created_at ASC,id`, [id, owner]);
     return result.rows.map((row) => row.document as Task);
   }
-  async recentTurns(id: string, owner: string): Promise<Task[]> {
-    const result = await this.database.query(`SELECT ${taskProjection("document")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
-      AND status='completed' ORDER BY created_at DESC LIMIT 6`, [id, owner]);
-    return result.rows.map((row) => row.document as Task).reverse();
-  }
-  async createTurn(task: Task): Promise<ContextSeed> {
+  async createTurn(task: Task, accessTag: string): Promise<ContextSeed> {
     const pool = this.database;
     const client = await pool.connect();
     let discardClient = false;
@@ -195,14 +205,29 @@ export class TaskStore {
     client.on('error', onError);
     try {
       await client.query('BEGIN');
-      const conversation = await client.query('SELECT id,memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL FOR UPDATE', [task.conversationId, task.owner]);
+      const conversation = await client.query('SELECT id,memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=$3 AND deleted_at IS NULL FOR UPDATE',
+        [task.conversationId, task.owner, accessTag]);
       if (!conversation.rowCount) throw new HttpError(404, '未找到该账号的会话');
       const busy = await client.query(`SELECT id FROM agent_tasks WHERE conversation_id=$1 AND status IN ('running','cancelling') LIMIT 1`, [task.conversationId]);
       if (busy.rowCount) throw new HttpError(409, '当前会话正在回复，请等待完成或停止生成');
       const count = await client.query('SELECT COUNT(*)::int AS n FROM agent_tasks WHERE conversation_id=$1', [task.conversationId]);
       task.turn = count.rows[0].n + 1;
       const history = await client.query(`SELECT ${taskProjection("document")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
-        AND status='completed' AND COALESCE((document->>'turn')::int,0)>$3 ORDER BY created_at ASC`, [task.conversationId, task.owner, conversation.rows[0].memory?.throughTurn ?? 0]);
+        AND status='completed' ORDER BY (document->>'turn')::int DESC NULLS LAST, created_at DESC LIMIT $3`,
+        [task.conversationId, task.owner, SHORT_TERM_TURNS]);
+      const recent = history.rows.map((row) => row.document as Task).reverse();
+      let memory: ConversationMemory | undefined = conversation.rows[0].memory ?? undefined;
+      let archive: ArchiveIndex | undefined;
+      if (recent.length === SHORT_TERM_TURNS && recent[0].turn) {
+        const metadata = await client.query<ArchiveIndex>(`SELECT COUNT(*)::int AS count, MIN(turn) AS "firstTurn", MAX(turn) AS "lastTurn",
+          COALESCE(array_agg(DISTINCT device) FILTER (WHERE device <> ''), '{}') AS "deviceCodes",
+          COUNT(*) FILTER (WHERE turn>$4)::int AS pending
+          FROM (SELECT (document->>'turn')::int AS turn, document->>'deviceCode' AS device FROM agent_tasks
+            WHERE conversation_id=$1 AND owner=$2 AND status='completed' AND (document->>'turn')::int<$3) old`,
+          [task.conversationId, task.owner, recent[0].turn, memory?.throughTurn ?? 0]);
+        if (metadata.rows[0].count) archive = metadata.rows[0];
+        if (!archive || (memory && memory.throughTurn > archive.lastTurn)) memory = undefined;
+      }
       await client.query(`INSERT INTO agent_tasks(id,owner,prompt,status,document,conversation_id,created_at,updated_at)
         VALUES($1,$2,$3,$4,$5::jsonb - ${taskMetadata},$6,$7,$8)`,
         [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId, task.createdAt, task.updatedAt]);
@@ -210,7 +235,7 @@ export class TaskStore {
         updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt]);
       await client.query('COMMIT');
       if (this.connection?.pool !== pool) throw new HttpError(503, '任务数据库连接中断，请稍后重试');
-      return { history: history.rows.map((row) => row.document as Task), memory: conversation.rows[0].memory ?? undefined };
+      return { history: recent, memory, archive, accessTag };
     } catch (error) {
       await client.query('ROLLBACK').catch(onError);
       throw error;
@@ -242,13 +267,37 @@ export class TaskStore {
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的已删除会话');
     return (await this.conversation(id, owner, tags))!;
   }
-  async memory(id: string, owner: string): Promise<ConversationMemory | undefined> {
-    const result = await this.database.query('SELECT memory FROM agent_conversations WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner]);
+  async memory(id: string, owner: string, tags: string[]) {
+    const result = await this.database.query<{memory:ConversationMemory|null; turns:MemoryTurn[]}>(`
+      SELECT c.memory, COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'turn', a.turn, 'question', LEFT(a.prompt,180),
+        'deviceCodes', ARRAY(SELECT DISTINCT code FROM (
+          SELECT a.document->>'deviceCode' AS code
+          UNION ALL SELECT e->'data'->>'deviceCode' FROM jsonb_array_elements(COALESCE(a.document->'evidence','[]')) e
+          UNION ALL SELECT e->'data'->'left'->>'deviceCode' FROM jsonb_array_elements(COALESCE(a.document->'evidence','[]')) e
+          UNION ALL SELECT e->'data'->'right'->>'deviceCode' FROM jsonb_array_elements(COALESCE(a.document->'evidence','[]')) e
+        ) devices WHERE code <> '' ORDER BY code),
+        'evidenceIds', ARRAY(SELECT 'H'||a.turn||(e->>'id') FROM jsonb_array_elements(COALESCE(a.document->'evidence','[]')) e
+          WHERE e->>'id' ~ '^E[0-9]+$' LIMIT 12)
+      ) ORDER BY a.turn) FROM (
+        SELECT t.status,t.prompt,t.document,COALESCE((t.document->>'turn')::int, row_number() OVER (ORDER BY t.created_at,t.id)::int) AS turn
+        FROM agent_tasks t WHERE t.conversation_id=c.id AND t.owner=c.owner
+      ) a WHERE a.status='completed'),'[]') AS turns
+      FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.access_tag=ANY($3::text[]) AND c.deleted_at IS NULL`, [id, owner, tags]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
-    return result.rows[0].memory ?? undefined;
+    return memoryState(result.rows[0].turns, result.rows[0].memory ?? undefined);
   }
-  async saveMemory(id: string, owner: string, memory: ConversationMemory) {
-    const result = await this.database.query('UPDATE agent_conversations SET memory=$3 WHERE id=$1 AND owner=$2 AND deleted_at IS NULL', [id, owner, JSON.stringify(memory)]);
+  async archiveTurns(id:string, owner:string, accessTag:string, throughTurn:number, afterTurn=0, limit?:number):Promise<Task[]> {
+    const result=await this.database.query(`SELECT ${taskProjection("document - 'events'")} AS document FROM agent_tasks t
+      JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
+      WHERE c.id=$1 AND c.owner=$2 AND c.access_tag=$3 AND c.deleted_at IS NULL AND t.status='completed'
+      AND (t.document->>'turn')::int BETWEEN ($4::int+1) AND $5::int ORDER BY (t.document->>'turn')::int LIMIT $6`,
+      [id,owner,accessTag,afterTurn,throughTurn,limit ?? null]);
+    return result.rows.map(row=>row.document as Task);
+  }
+  async saveMemory(id: string, owner: string, accessTag:string, memory: ConversationMemory) {
+    const result = await this.database.query('UPDATE agent_conversations SET memory=$4 WHERE id=$1 AND owner=$2 AND access_tag=$3 AND deleted_at IS NULL',
+      [id, owner, accessTag, JSON.stringify(memory)]);
     if (!result.rowCount) throw new HttpError(404, '会话已删除，摘要未保存');
   }
   async close() {

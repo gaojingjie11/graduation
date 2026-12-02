@@ -68,6 +68,7 @@ func (a *Accounts) CreateInitial(ctx context.Context, username, password, role, 
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO access_grants(username,role_id,group_id,device_code)
 			SELECT $1,'administrator',NULL,NULL WHERE $1='admin'
+			UNION ALL SELECT $1,'chief_engineer',g.id,NULL FROM asset_groups g WHERE $1='admin'
 			UNION ALL SELECT $1,access_roles.id,g.id,NULL FROM access_roles CROSS JOIN asset_groups g
 				WHERE access_roles.id=$2 AND $2='operator' AND g.id IN ('hsm1-production','hsm1-flue','hsm1-utilities')
 			UNION ALL SELECT $1,id,NULL,'RHF-02' FROM access_roles WHERE id=$2 AND $2='viewer'`, username, role)

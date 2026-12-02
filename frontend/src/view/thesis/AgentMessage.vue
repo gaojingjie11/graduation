@@ -25,7 +25,7 @@
           </span>
         </header>
 
-        <div v-if="active || task.events.length" class="thought-chain" :class="{ expanded: chainOpen }">
+        <div v-if="active || (task.eventCount ?? task.events.length)" class="thought-chain" :class="{ expanded: chainOpen }">
           <button
             type="button"
             class="thought-summary"
@@ -36,36 +36,35 @@
             <el-icon v-else class="chain-done-icon" :class="task.status">
               <component :is="task.status === 'completed' ? CircleCheck : Warning" />
             </el-icon>
-            <span class="chain-headline">{{ chainHeadline }}</span>
+            <span v-if="active" class="chain-role">{{ actorLabel(activeActor) }}</span>
+            <span class="chain-headline">{{ active ? chainHeadline : completedHeadline }}</span>
             <span class="chain-meta mono">
-              <template v-if="totalDurationLabel">{{ totalDurationLabel }} · </template>
-              {{ task.events.length }} 步
+              {{ active ? `${task.events.length} 步` : totalDurationLabel }}
             </span>
             <el-icon class="chain-chevron"><ArrowDown /></el-icon>
           </button>
 
-          <ol v-if="chainOpen" class="thought-steps">
-            <li v-for="(event, index) in task.events" :key="event.id" :class="[event.type, { latest: active && index === task.events.length - 1 }]">
+          <Transition name="chain-reveal">
+          <ol v-if="chainOpen && stepEvents.length" class="thought-steps">
+            <li v-for="(event, index) in stepEvents" :key="event.id" :class="[event.type, { latest: active && index === stepEvents.length - 1 }]">
               <span class="step-dot" />
               <div class="step-content">
                 <div class="step-head">
                   <strong>{{ event.title }}</strong>
-                  <span class="step-actor">{{ event.actor === 'maintenance' ? '运维专家' : '主控' }}</span>
+                  <span class="step-actor">{{ actorLabel(event.actor) }}</span>
                   <span v-if="event.durationMs !== undefined" class="step-dur mono">{{ (event.durationMs / 1000).toFixed(1) }}s</span>
                 </div>
                 <p v-if="event.summary" class="step-detail">{{ event.summary }}</p>
               </div>
             </li>
           </ol>
+          </Transition>
+          <p v-if="chainOpen && chainLoading" class="step-detail" role="status">正在加载协同过程…</p>
+          <p v-else-if="chainOpen && chainError" class="step-detail" role="alert">{{ chainError }}</p>
         </div>
 
-        <div
-          v-if="task.result || task.draft"
-          class="chat-markdown"
-          :class="{ streaming: active }"
-          v-html="rendered"
-          @click="referenceClick"
-        />
+        <div v-if="task.result || task.draft" class="chat-markdown" :class="{ streaming: active && !!task.draft }"
+          v-html="rendered" @click="referenceClick" />
         <div v-else-if="active" class="reply-skeleton" aria-label="正在生成分析结果">
           <span style="width: 78%" />
           <span style="width: 92%" />
@@ -73,6 +72,10 @@
         </div>
         <p v-else-if="!task.error" class="message-note">这一轮没有生成最终回复。</p>
 
+        <p v-if="protectedEvidence" class="protected-evidence">
+          <el-icon><Lock /></el-icon>{{ protectedEvidence }}
+        </p>
+        <AgentActionCards v-if="task.status === 'completed'" :ids="task.proposals ?? []" :navigation="task.navigation ?? []" />
         <!-- Inline Interactive Evidence Preview Card -->
         <div v-if="chartableEvidence.length" class="inline-evidence-wrap">
           <div class="inline-evidence-head">
@@ -107,7 +110,7 @@
         </div>
 
         <footer v-if="!active || task.evidence.length" class="message-actions">
-          <button v-if="['failed', 'cancelled', 'interrupted'].includes(task.status)" type="button" @click="emit('retry')">
+          <button v-if="!readOnly && ['failed', 'cancelled', 'interrupted'].includes(task.status)" type="button" @click="emit('retry')">
             <el-icon><Refresh /></el-icon>重新提问
           </button>
           <button type="button" @click="emit('inspect', 'sources')">
@@ -138,9 +141,11 @@ import {
   DataLine,
   DocumentCopy,
   Refresh,
+  Lock,
   Warning,
 } from '@element-plus/icons-vue';
-import type { AgentTask, TaskStatus } from '../../api/thesis/agent';
+import { getAgentTask, type AgentEvent, type AgentTask, type TaskStatus } from '../../api/thesis/agent';
+import AgentActionCards from './AgentActionCards.vue';
 import ChartCanvas from '../../compoents/AsyncDataEcharts/ChartCanvas.vue';
 import { extractChartableEvidence } from './evidenceChart';
 
@@ -163,7 +168,7 @@ markdown.inline.ruler.before('link', 'evidence', (state, silent) => {
   return true;
 });
 
-const props = defineProps<{ task: AgentTask }>();
+const props = defineProps<{ task: AgentTask; readOnly?: boolean }>();
 const emit = defineEmits<{ inspect: [tab: 'sources' | 'process', reference?: string]; retry: [] }>();
 
 const labels: Record<TaskStatus, string> = {
@@ -183,11 +188,42 @@ const parsedPrompt = computed(() => {
   if (!match) return { question: raw, contextLabel: '' };
   return { question: match[1].trim(), contextLabel: match[2].trim() };
 });
+function actorLabel(actor:string) { return actor==='data' ? '数据专家' : actor==='maintenance' ? '运维专家' : '主控调度'; }
+const latestEvent=computed(()=>props.task.events[props.task.events.length-1]);
+const activeActor=computed(()=>latestEvent.value?.actor??'coordinator');
+const completedHeadline=computed(()=>{
+  const included=new Set([...props.task.actors??[], ...stepEvents.value.map(item=>item.actor)]);
+  const actors=['coordinator','data','maintenance'].filter(actor=>included.has(actor as AgentEvent['actor'])).map(actorLabel);
+  return props.task.status==='completed' && actors.length ? `已协同 ${actors.join(' · ')}` : labels[props.task.status];
+});
+const protectedEvidence=computed(()=>{
+  const evidence=(props.task.evidence??[]).map(item=>item.data as {redacted?:boolean;lockedHighClearanceCount?:number} | undefined);
+  const restrictedSamples=evidence.some(item=>item?.redacted);
+  const locked=evidence.reduce((sum,item)=>sum+(item?.lockedHighClearanceCount??0),0);
+  return [restrictedSamples?'部分诊断仅展示定性结果':'',locked?`${locked} 个规程章节受密级限制`:''].filter(Boolean).join(' · ');
+});
 const chainOpen = ref(false);
+const chainLoading=ref(false);
+const chainError=ref('');
+const loadedEvents=ref<AgentEvent[]>([]);
+const stepEvents=computed(()=>props.task.events.length ? props.task.events : loadedEvents.value);
+let chainController:AbortController|undefined;
 const inlineChartsOpen = ref(false);
 
-function chainToggle() {
+async function chainToggle() {
   chainOpen.value = !chainOpen.value;
+  if (!chainOpen.value || stepEvents.value.length || active.value || chainLoading.value) return;
+  const controller=new AbortController();
+  chainController=controller;
+  chainLoading.value=true;
+  chainError.value='';
+  try {
+    loadedEvents.value=(await getAgentTask(props.task.id,controller.signal)).events;
+  } catch {
+    if (!controller.signal.aborted) chainError.value='协同过程暂时无法读取，收起后可重试。';
+  } finally {
+    if (!controller.signal.aborted) chainLoading.value=false;
+  }
 }
 
 const chartableEvidence = computed(() => extractChartableEvidence(props.task.evidence ?? []).slice(0, 2));
@@ -211,7 +247,9 @@ const chainHeadline = computed(() => {
 });
 
 const totalDurationLabel = computed(() => {
-  const ms = props.task.events.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
+  const first = props.task.events[0]?.at;
+  const last = latestEvent.value?.at;
+  const ms = Date.parse(last ?? '') - Date.parse(first ?? '');
   if (ms > 0) return `${(ms / 1000).toFixed(1)}s`;
   const diff = Date.parse(props.task.updatedAt) - Date.parse(props.task.createdAt);
   return diff > 0 && !active.value ? `${(diff / 1000).toFixed(1)}s` : '';
@@ -250,11 +288,14 @@ async function copy() {
 }
 
 onBeforeUnmount(() => {
+  chainController?.abort();
   if (copyTimer) clearTimeout(copyTimer);
 });
 </script>
 
 <style scoped>
+.protected-evidence { display:flex; align-items:center; gap:6px; padding:6px 8px; border-inline-start:2px solid var(--accent); background:var(--inset); font-size:13px; color:var(--muted); }
+
 .chat-turn { animation: message-arrive 0.24s var(--ease-out); }
 .chat-turn + .chat-turn { margin-top: 24px; }
 
@@ -262,7 +303,7 @@ onBeforeUnmount(() => {
 .user-message {
   display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(82%, 640px); padding: 11px 16px;
   background: var(--accent); border: 1px solid var(--accent-hover); border-radius: 16px 16px 4px 16px;
-  color: #f8fbff; font-size: 13.5px; line-height: 1.7; box-shadow: 0 4px 12px #2254b824;
+  color: var(--on-accent, white); font-size: 14px; line-height: 1.7; box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .user-context-pill {
   display: inline-flex;
@@ -271,7 +312,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.16);
   color: rgba(255, 255, 255, 0.94);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.6;
 }
 .user-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -283,27 +324,26 @@ onBeforeUnmount(() => {
 }
 .assistant-mark.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 
-.assistant-body {
-  flex: 1; min-width: 0; padding: 15px 18px 11px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 4px 16px 16px 16px;
-  box-shadow: var(--specular-card), var(--elevation);
-}
+.assistant-body { flex: 1; min-width: 0; padding: 3px 0 10px; }
 .assistant-label {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .assistant-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .assistant-title strong { font-size: 13.5px; font-weight: 700; color: var(--ink); }
-.reasoning-badge { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; }
-.message-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--accent); }
+.reasoning-badge { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.message-state { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: var(--accent); }
 .message-state i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .message-state.failed, .message-state.interrupted { color: var(--status-critical); }
 .message-state.cancelled { color: var(--muted); }
 
-.thought-chain { margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); overflow: hidden; }
+.thought-chain { margin-bottom: 14px; }
+.chain-role { flex:none; max-width:37%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:99px; padding:1px 7px; background:var(--accent-soft); color:var(--accent); font-weight:650; }
+.chain-reveal-enter-active,.chain-reveal-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.chain-reveal-enter-from,.chain-reveal-leave-to { opacity:0; transform:translateY(-4px); }
 .thought-summary {
-  width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  width: fit-content; max-width:100%; display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border:1px solid var(--border); border-radius:999px; background:var(--surface-raised); color:var(--ink); font:inherit; font-size:13px; text-align: left; cursor: pointer;
   transition: background 0.15s;
 }
 .thought-summary:hover { background: var(--accent-soft); }
@@ -313,29 +353,30 @@ onBeforeUnmount(() => {
 .chain-done-icon.failed, .chain-done-icon.interrupted { color: var(--status-critical); }
 .chain-done-icon.cancelled { color: var(--muted); }
 .chain-headline { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chain-meta { font-size: 11px; color: var(--muted); flex: none; }
-.chain-chevron { font-size: 12px; color: var(--muted); transition: transform 0.18s ease; }
+.chain-meta { font-size: 13px; color: var(--muted); flex: none; }
+.chain-chevron { font-size: 13px; color: var(--muted); transition: transform 0.18s ease; }
 .thought-chain.expanded .chain-chevron { transform: rotate(180deg); }
 
-.thought-steps { list-style: none; margin: 0; padding: 6px 12px 10px 18px; border-top: 1px solid var(--border); display: grid; gap: 8px; }
+.thought-steps { list-style: none; margin: 0; padding: 10px 8px 4px 13px; display: grid; gap: 8px; }
 .thought-steps li { position: relative; display: flex; align-items: flex-start; gap: 10px; padding-left: 4px; }
 .thought-steps li:not(:last-child)::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: -10px; width: 1px; background: var(--border-strong); }
 .step-dot { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--accent); flex: none; z-index: 1; }
 .thought-steps li.tool_error .step-dot { background: var(--status-critical); }
 .thought-steps li.delegate_start .step-dot, .thought-steps li.delegate_end .step-dot { background: var(--heat); }
-.thought-steps li.latest .step-dot { box-shadow: 0 0 0 3px #2254b828; }
+.thought-steps li.latest .step-dot { box-shadow: 0 0 0 3px var(--accent-soft); }
 .step-content { flex: 1; min-width: 0; }
-.step-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
+.step-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 13px; }
 .step-head strong { font-weight: 600; color: var(--ink); }
-.step-actor { padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 600; }
-.step-dur { margin-left: auto; font-size: 11px; color: var(--muted); }
-.step-detail { margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-actor { padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.step-dur { margin-left: auto; font-size: 13px; color: var(--muted); }
+.step-detail { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Markdown Typography */
-.chat-markdown { color: var(--ink); font-size: 14px; line-height: 1.78; overflow-wrap: anywhere; }
-.chat-markdown.streaming::after {
+.chat-markdown { color: var(--ink); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.chat-markdown.streaming > :deep(:last-child:is(p,h1,h2,h3,h4,li,blockquote)::after),
+.chat-markdown.streaming:not(:has(> :last-child:is(p,h1,h2,h3,h4,li,blockquote)))::after {
   content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -2px;
-  background: var(--accent); animation: cursor-blink 0.9s steps(2) infinite;
+  background: var(--accent); animation: cursor-blink 1.3s ease-in-out infinite;
 }
 .chat-markdown :deep(p) { margin: 0 0 12px; }
 .chat-markdown :deep(p:last-child) { margin-bottom: 0; }
@@ -345,17 +386,17 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(h1:first-child), .chat-markdown :deep(h2:first-child), .chat-markdown :deep(h3:first-child) { margin-top: 2px; }
 .chat-markdown :deep(ul), .chat-markdown :deep(ol) { padding-left: 20px; margin: 8px 0 14px; }
 .chat-markdown :deep(li) { margin: 5px 0; }
-.chat-markdown :deep(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; font-size: 12.5px; }
+.chat-markdown :deep(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
 .chat-markdown :deep(th), .chat-markdown :deep(td) { border: 1px solid var(--border); padding: 8px 12px; min-width: 72px; text-align: left; }
 .chat-markdown :deep(th) { background: var(--surface-raised); color: var(--ink); font-weight: 650; }
-.chat-markdown :deep(pre) { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.6; }
+.chat-markdown :deep(pre) { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 13px; line-height: 1.6; }
 .chat-markdown :deep(code) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(--inset); }
 .chat-markdown :deep(pre code) { padding: 0; background: none; }
 .chat-markdown :deep(blockquote) { border-left: 3px solid var(--accent); margin: 12px 0; padding: 4px 0 4px 14px; color: var(--muted); background: var(--surface-raised); }
 .chat-markdown :deep(a) { color: var(--accent); }
 .chat-markdown :deep(.evidence-reference) {
   display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 0 5px; margin: 0 2px;
-  font: 600 11px/1.65 ui-monospace, monospace; vertical-align: 1px; border-radius: 4px;
+  font: 600 13px/1.65 ui-monospace, monospace; vertical-align: 1px; border-radius: 4px;
   border: 1px solid var(--border-strong); background: var(--accent-soft); color: var(--accent); text-decoration: none;
   transition: background 0.15s, border-color 0.15s, transform 0.12s;
 }
@@ -366,47 +407,49 @@ onBeforeUnmount(() => {
 .inline-evidence-head { border-bottom: 1px solid transparent; }
 .inline-toggle {
   width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 12px;
-  border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 620; cursor: pointer;
+  border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 620; cursor: pointer;
 }
 .inline-toggle:hover { background: var(--inset); }
-.corr-tag { padding: 1px 7px; border-radius: 999px; background: var(--heat-soft); color: var(--heat); font-size: 11px; }
+.corr-tag { padding: 1px 7px; border-radius: 999px; background: var(--heat-soft); color: var(--heat); font-size: 13px; }
 .toggle-arrow { margin-left: auto; color: var(--muted); transition: transform .18s; }
 .toggle-arrow.open { transform: rotate(180deg); }
 .inline-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; padding: 0 10px 10px; }
 .inline-chart-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 9px 10px; }
-.ic-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: 12px; }
-.ic-id { padding: 1px 6px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; cursor: pointer; }
+.ic-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: 13px; }
+.ic-id { padding: 1px 6px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; cursor: pointer; }
 .ic-head strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
-.ic-more { border: 0; background: transparent; color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
+.ic-more { border: 0; background: transparent; color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; }
 .ic-canvas { height: 165px; }
 
 .reply-skeleton { display: grid; gap: 10px; padding: 8px 0 14px; }
 .reply-skeleton span { display: block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, var(--inset) 25%, var(--border) 50%, var(--inset) 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite; }
-.message-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--status-critical) 35%, var(--border)); border-radius: 8px; background: var(--danger-soft); color: var(--status-critical); font-size: 12.5px; line-height: 1.6; }
+.message-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--status-critical) 35%, var(--border)); border-radius: 8px; background: var(--danger-soft); color: var(--status-critical); font-size: 13px; line-height: 1.6; }
 .message-error.cancelled { color: var(--muted); background: var(--surface-raised); border-color: var(--border); }
 .message-error .el-icon { margin-top: 3px; }
-.message-note { color: var(--muted); font-size: 12.5px; }
+.message-note { color: var(--muted); font-size: 13px; }
 
 .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
 .message-actions button {
   display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px;
   border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--el-text-color-regular);
-  font: inherit; font-size: 11.5px; font-weight: 550; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 550; cursor: pointer;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
 .message-actions button:hover { border-color: var(--border-strong); background: var(--accent-soft); color: var(--accent); }
-.message-actions time { margin-left: auto; color: var(--muted); font-size: 11px; }
+.message-actions time { margin-left: auto; color: var(--muted); font-size: 13px; }
 
 @keyframes message-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
-@keyframes cursor-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes cursor-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 @keyframes skeleton-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 @media (max-width: 600px) {
   .assistant-message-row { gap: 8px; }
   .assistant-mark { width: 26px; height: 26px; border-radius: 6px; }
-  .assistant-body { padding: 12px 13px 9px; }
-  .user-message { max-width: 92%; font-size: 13px; padding: 10px 13px; }
-  .chat-markdown { font-size: 13.5px; }
-  .message-actions button { padding: 5px 7px; font-size: 11px; }
+  .user-message { max-width: 92%; font-size: 14px; padding: 10px 13px; }
+  .message-actions button { padding: 5px 7px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-turn,.chain-spinner,.reply-skeleton span,.chat-markdown.streaming::after,.chat-markdown.streaming > :deep(*::after) { animation: none; }
+  .chain-reveal-enter-active,.chain-reveal-leave-active { transition: none; }
 }
 </style>

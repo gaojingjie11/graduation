@@ -15,21 +15,22 @@ test('conversation keeps bounded recent successful turns with namespaced evidenc
   const history = Array.from({ length: 10 }, (_, index) => turn(index + 1));
   history.push({ ...turn(11), status: 'failed' });
   const context = conversationContext(history);
-  assert.equal(context.evidence.length, 6);
-  assert.equal(context.evidence[0].id, 'H5E1');
+  assert.equal(context.evidence.length, 5);
+  assert.equal(context.evidence[0].id, 'H6E1');
   assert.equal(context.evidence.at(-1)?.id, 'H10E1');
   assert.ok(context.text.includes('[H10E1]'));
-  assert.equal((context.evidence[0].data as { evidenceId: string }).evidenceId, 'H5E1');
+  assert.equal((context.evidence[0].data as { evidenceId: string }).evidenceId, 'H6E1');
   assert.ok(!context.text.includes('series') && !context.text.includes('private'));
-  assert.ok(context.text.length <= 16000);
+  assert.ok(context.text.length <= 10000);
 });
-test('oversized history omits whole turns and cannot create an accepted phantom citation', () => {
+test('oversized evidence is abbreviated and cannot create an accepted phantom citation', () => {
   const huge = turn(1); huge.evidence[0].data = { text: 'x'.repeat(20000) };
   const context = conversationContext([huge, turn(2)]);
-  assert.deepEqual(context.evidence.map((item) => item.id), ['H2E1']);
+  assert.deepEqual(context.evidence.map((item) => item.id), ['H1E1','H2E1']);
+  assert.ok(!context.text.includes('x'.repeat(700)));
   const task = turn(3);
   assert.deepEqual(completionIssues(task, '上一轮炉温见 [H2E1]，当前授权范围见 [E1]。', context), []);
-  assert.ok(completionIssues(task, '见 [H1E1]', context).some((item) => item.includes('不存在')));
+  assert.ok(completionIssues(task, '见 [H1E2]', context).some((item) => item.includes('不存在')));
 });
 test('a summary can cite stored history without redundant tools, but cannot invent current-turn references', () => {
   const context = conversationContext([turn(1)]);

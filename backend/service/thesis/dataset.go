@@ -85,18 +85,21 @@ type Point struct {
 
 // Alert records a threshold breach and the sample that triggered it.
 type Alert struct {
-	ID         string             `json:"id"`
-	DeviceCode string             `json:"deviceCode"`
-	DeviceName string             `json:"deviceName"`
-	Title      string             `json:"title"`
-	Severity   string             `json:"severity"`
-	OccurredAt time.Time          `json:"occurredAt"`
-	Metric     string             `json:"metric"`
-	Value      float64            `json:"value"`
-	Threshold  float64            `json:"threshold"`
-	Unit       string             `json:"unit"`
-	Direction  ThresholdDirection `json:"direction"`
-	Action     string             `json:"action"`
+	DispositionStatus string             `json:"dispositionStatus,omitempty"`
+	DispositionNote   string             `json:"dispositionNote,omitempty"`
+	WorkorderID       string             `json:"workorderId,omitempty"`
+	ID                string             `json:"id"`
+	DeviceCode        string             `json:"deviceCode"`
+	DeviceName        string             `json:"deviceName"`
+	Title             string             `json:"title"`
+	Severity          string             `json:"severity"`
+	OccurredAt        time.Time          `json:"occurredAt"`
+	Metric            string             `json:"metric"`
+	Value             float64            `json:"value"`
+	Threshold         float64            `json:"threshold"`
+	Unit              string             `json:"unit"`
+	Direction         ThresholdDirection `json:"direction"`
+	Action            string             `json:"action"`
 }
 
 // Dataset owns the immutable workshop replay.

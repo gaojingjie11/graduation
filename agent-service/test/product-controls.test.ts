@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reasoningPayload, reasoningProfiles, isReasoningLevel } from '../src/reasoning.js';
-import { prepareMemory, memoryPlan } from '../src/memory.js';
+import { memoryState, recallMemory, updateMemory, archiveQuestion } from '../src/memory.js';
+import { conversationContext } from '../src/context.js';
+import { completionIssues } from '../src/runtime.js';
 import type { Task } from '../src/store.js';
 const model = { model: 'qwen-flash', api_key: 'not-used', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' };
 const turn = (n: number): Task => ({ id: String(n), owner: 'owner-a', conversationId: 'conv-a', turn: n, prompt: `第${n}轮关注1号炉，回复简洁`,
@@ -29,22 +31,39 @@ test('a chat-only model receives no provider thinking parameters', () => {
   assert.deepEqual(payload, { messages: [], max_tokens: reasoningProfiles.medium.maxTokens });
 });
 
-test('rolling compression retains recent turns, durable earlier goals and traceable evidence without raw samples', async () => {
-  const history = Array.from({ length: 7 }, (_, i) => turn(i+1));
-  assert.equal(memoryPlan({history:history.slice(0,6)}).older.length, 0);
-  const first = await prepareMemory({history}, async input => { assert.ok(input.includes('回复简洁')); return '用户关注1号炉，要求简洁。温度首次越限1253.9°C [H1E1]，仍需核查压力。'; });
-  assert.equal(first.memory?.throughTurn, 3); assert.equal(first.recentTurns, 4); assert.equal(first.changed, true);
-  assert.ok(first.context.text.includes('用户关注1号炉')); assert.ok(first.context.text.includes('"turn":7'));
-  assert.deepEqual(first.memory?.evidence.map(e=>e.id), ['H1E1']); assert.ok(!JSON.stringify(first.memory).includes('series'));
-  const second = await prepareMemory({history:Array.from({length:7},(_,i)=>turn(i+4)),memory:first.memory}, async input => {
-    assert.ok(input.includes('用户关注1号炉')); return '继续关注1号炉并保持简洁，温度证据 [H1E1]、[H4E1]，待核查压力。';
-  });
-  assert.equal(second.memory?.throughTurn, 6); assert.equal(second.memory?.sourceTurns,6);
-  assert.deepEqual(second.memory?.evidence.map(e=>e.id),['H1E1','H4E1']);
+test('memory index reports the same five turns as the default coordinator context', () => {
+  const history = Array.from({length:9},(_,i)=>turn(i+1));
+  const archive = history.slice(0,4);
+  const memory=updateMemory(undefined,archive);
+  const index=history.map(task=>({turn:task.turn!,question:task.prompt,deviceCodes:[task.deviceCode],evidenceIds:[`H${task.turn}E1`]}));
+  const state=memoryState(index,memory);
+  assert.equal(state.shortTerm.windowSize,5);
+  assert.deepEqual(state.shortTerm.turns.map(item=>item.turn),[5,6,7,8,9]);
+  assert.equal(state.longTerm.archivedTurnCount,4);
+  assert.equal(state.longTerm.throughTurn,4);
+  assert.match(state.longTerm.summary??'',/H1E1/);
+  const context=conversationContext(history);
+  assert.equal(context.evidence.length,5);
+  assert.ok(!context.text.includes('H1E1') && !context.text.includes('series'));
 });
 
-test('compression rejects fabricated sources and propagates provider failure instead of storing fake memory', async () => {
-  const history=Array.from({length:7},(_,i)=>turn(i+1));
-  await assert.rejects(prepareMemory({history},async()=> '温度异常 [H99E1]'),/未记录/);
-  await assert.rejects(prepareMemory({history},async()=>{throw new Error('provider offline');}),/provider offline/);
+test('archive summary batches four records and recall adds only retrieved evidence anchors', () => {
+  const history=Array.from({length:12},(_,i)=>turn(i+1));
+  const archived=history.slice(0,7);
+  assert.equal(updateMemory(undefined,archived.slice(0,3)),undefined);
+  const memory=updateMemory(undefined,archived.slice(0,4));
+  assert.equal(memory?.throughTurn,4);
+  assert.equal(updateMemory(memory,archived.slice(4)),memory);
+  const filter=archiveQuestion('回顾第 1 轮和第 3 轮的早期证据',{count:7,firstTurn:1,lastTurn:7,deviceCodes:['RHF-01'],pending:3});
+  assert.deepEqual(filter,{turns:[1,3]});
+  const recalled=recallMemory(archived,memory,filter!);
+  assert.deepEqual(recalled.references.map(item=>item.id),['H1E1','H3E1']);
+  assert.ok(!JSON.stringify(recalled).includes('series'));
+  assert.deepEqual(recallMemory(archived,memory,{turns:[8]}).missing,[8]);
+  assert.ok(recallMemory(archived,memory,{query:'关注1号炉'}).turns.length>0);
+  const context=conversationContext(history);
+  context.evidence.push(...recalled.references);
+  const task={...turn(13),prompt:'回顾第1轮早期证据',evidence:[]};
+  assert.deepEqual(completionIssues(task,'早期证据 [H1E1]',context,true),[]);
+  assert.ok(completionIssues(task,'无对应证据 [H2E1]',context,true).some(item=>item.includes('不存在')));
 });

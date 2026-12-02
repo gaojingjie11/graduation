@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { IndustrialClient, metricSummary } from '../src/industrial.js';
-import { industrialTools } from '../src/tools.js';
-import { searchKnowledge } from '../src/knowledge.js';
+import { industrialTools, maintenanceTools } from '../src/tools.js';
+import { searchMaintenanceKnowledge, searchScopedKnowledge } from '../src/knowledge.js';
 
 test('history statistics use full samples and retain exact first breach', () => {
   const points = Array.from({ length: 2016 }, (_, index) => ({ time: new Date(1700000000000 + index * 300000).toISOString(), values: { value: index } }));
@@ -21,7 +21,7 @@ test('MCP history uses the metric’s lower limit without a prior alarm', async 
   const points = [12, 10, 8].map((value, index) => ({ time: `2026-11-08T00:0${index}:00Z`, values: { rpm: value } }));
   const server = createServer((request, response) => {
     const overview = { start: points[0].time, end: points[2].time, alerts: [], devices: [
-      { code: 'IDF-01', name: '引风机', metrics: [{ key: 'rpm', name: '转速', unit: 'rpm', threshold: 10, direction: 'below' }] },
+      { code: 'IDF-01', name: '引风机', permissions:['telemetry.read'], metrics: [{ key: 'rpm', name: '转速', unit: 'rpm', threshold: 10, direction: 'below' }] },
     ] };
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify({ data: request.url === '/agent/overview' ? overview : points }));
@@ -64,29 +64,67 @@ test('tools refuse unauthorized equipment before history request and keep bearer
   } finally { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
 
-test('knowledge retrieval returns traceable matching sections and honest empty results', async () => {
-  const sections = await searchKnowledge('引风机转速下降和炉温升高');
-  assert.ok(sections.some((item) => item.title.includes('加热炉')));
-  assert.ok(sections.every((item) => item.source === '热轧产线回放分析指引' && item.id.includes('#')));
-  assert.deepEqual(await searchKnowledge('nonexistentxyz'), []);
+test('BM25 returns authorized sections and does not disclose higher clearance content', async () => {
+  const access = {'RHF-01':{level:1,groupId:'hsm1-production'},'IDF-01':{level:3,groupId:'hsm1-flue'}};
+  const codes=Object.keys(access);
+  const result=await searchScopedKnowledge('RHF-01 IDF-01 引风机转速下降 炉温升高 联锁',codes,access);
+  assert.ok(result.chunks.some(item=>item.title.includes('加热炉')));
+  assert.ok(result.chunks.every(item=>item.id.includes('#')&&!item.source.includes('复盘档案')));
+  assert.ok(result.lockedHighClearanceCount>0);
+  assert.deepEqual((await searchScopedKnowledge('nonexistentxyz',codes,access)).chunks,[]);
+  access['RHF-01'].level=3;
+  const high=await searchScopedKnowledge('RHF-01 IDF-01 烟气侧连锁事件',codes,access);
+  assert.ok(high.chunks.some(item=>item.source.includes('复盘档案')));
 });
 
-test('MCP manual search rechecks the current account permissions before reading knowledge', async () => {
+test('MCP manual search checks current scoped clearance every time', async () => {
   class AccountClient extends IndustrialClient {
-    permissions = ['analysis.use'];
-    override async session() {
-      return { username: 'operator', name: '运维员', permissions: this.permissions, agentScope: 'scope', legacyAgentScope: false };
-    }
+    level = 0;
+    override async knowledgeAccess(_devices:string[]) { return {devices:{'RHF-01':{level:this.level,groupId:'hsm1-production'}}}; }
   }
   const api = new AccountClient('http://127.0.0.1', 'Bearer test-operator');
-  const tool = industrialTools(api).find((item) => item.name === 'search_knowledge')!;
-  const input = { query: '引风机转速下降和炉温升高' };
-  await assert.rejects(tool.execute('test', input), /没有运维手册检索权限/);
-  api.permissions.push('knowledge.read');
-  const result = await tool.execute('test', input);
-  assert.match(JSON.stringify(result.details), /热轧产线回放分析指引/);
-  api.permissions.pop();
-  await assert.rejects(tool.execute('test', input), /没有运维手册检索权限/);
+  const tool=maintenanceTools(api)[0];
+  const input={focus:'现场SOP' as const,deviceCodes:['RHF-01']};
+  assert.ok(!JSON.stringify((await tool.execute('test',input)).details).includes('核对均热段'));
+  api.level=1;
+  const result=JSON.stringify((await tool.execute('test',input)).details);
+  assert.match(result,/通用巡检与交接记录/);
+  api.level=0;
+  assert.ok(!JSON.stringify((await tool.execute('test',input)).details).includes('核对均热段'));
+});
+
+test('quantitative handbook sections require telemetry permission on every named device', async () => {
+  const access = {
+    'RHF-01':{level:3,groupId:'hsm1-production',telemetry:true},
+    'IDF-01':{level:3,groupId:'hsm1-flue',telemetry:false},
+  };
+  const devices = Object.keys(access);
+  const search = () => searchScopedKnowledge('炉温与转速回放越限判定表',devices,access);
+  assert.ok(!(await search()).chunks.some(chunk=>chunk.content.includes('1240 °C')));
+  access['IDF-01'].telemetry=true;
+  assert.ok((await search()).chunks.some(chunk=>chunk.content.includes('1240 °C')));
+});
+
+test('BM25 recalls all six authored manuals and excludes restricted text', async () => {
+  const queries: [string,string[],string,number][] = [
+    ['点检周期与测点有效性',['RHF-01'],'general-inspection',1],
+    ['辊道监测正常带',['RLT-01'],'auxiliary-sop',1],
+    ['变频风门 耦合传导判据与交叉验证',['RHF-01','IDF-01'],'furnace-flue-interlock',2],
+    ['咬钢节拍与液压联锁复核',['RM-01','HYD-01'],'rolling-fault-tree',2],
+    ['高强带钢集管编组控制与校核',['FM-01','CLP-01'],'laminar-cooling-recipes',3],
+    ['变频散热降额的核证路径',['RHF-01','IDF-01'],'cascade-postmortems',3],
+  ];
+  for (const [query,codes,doc,level] of queries) {
+    const access=Object.fromEntries(codes.map(code=>[code,{level,groupId:'scope',telemetry:true}]));
+    assert.ok((await searchScopedKnowledge(query,codes,access)).chunks.some(chunk=>chunk.id.startsWith(doc+'#')),doc);
+    if (level===1) continue;
+    access[codes[0]].level=level-1;
+    const limited=await searchScopedKnowledge(query,codes,access);
+    assert.ok(limited.lockedHighClearanceCount>0);
+    assert.ok(limited.chunks.every(chunk=>!chunk.id.startsWith(doc+'#')));
+  }
+  const sop=await searchMaintenanceKnowledge('现场SOP',['RHF-01'],{'RHF-01':{level:1,groupId:'scope'}});
+  assert.ok(sop.chunks.some(chunk=>chunk.title==='通用巡检与交接记录'));
 });
 
 test('unsupported correlation and fabricated evidence references fail completion checks', async () => {

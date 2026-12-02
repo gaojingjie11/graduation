@@ -44,18 +44,27 @@ type accountStore interface {
 }
 
 type api struct {
-	dataset  thesis.Dataset
-	accounts accountStore
-	key      []byte
+	dataset       thesis.Dataset
+	accounts      accountStore
+	key           []byte
+	delegationKey []byte
 }
 
 // NewEngine builds the replay API using persisted platform accounts.
 func NewEngine(accounts accountStore) (*gin.Engine, error) {
+	delegationKey, err := LoadDelegationKey()
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(accounts, delegationKey)
+}
+
+func newEngine(accounts accountStore, delegationKey []byte) (*gin.Engine, error) {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	a := api{dataset: thesis.NewDataset(), accounts: accounts, key: key}
+	a := api{dataset: thesis.NewDataset(), accounts: accounts, key: key, delegationKey: delegationKey}
 	engine := gin.New()
 	if err := engine.SetTrustedProxies(nil); err != nil {
 		return nil, err
@@ -65,7 +74,8 @@ func NewEngine(accounts accountStore) (*gin.Engine, error) {
 	routes.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	routes.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
 	routes.POST("/login", a.login)
-	authenticated := routes.Group("", a.requireSession)
+	routes.POST("/agent/delegate", a.requireSession, requirePersonalPassword, requirePermission(thesis.UseAnalysis), a.exchangeDelegation)
+	authenticated := routes.Group("", rejectDelegation, a.requireSession)
 	authenticated.GET("/session", a.session)
 	authenticated.PUT("/session/password", a.changePassword)
 	secure := authenticated.Group("", requirePersonalPassword)
@@ -76,9 +86,13 @@ func NewEngine(accounts accountStore) (*gin.Engine, error) {
 	secure.GET("/devices/:code/history", requirePermission(thesis.ReadTelemetry), a.history)
 	secure.GET("/alerts", requirePermission(thesis.ReadAlarms), a.alerts)
 	secure.GET("/alerts/:id", requirePermission(thesis.ReadAlarms), a.alert)
-	agent := secure.Group("/agent", requirePermission(thesis.UseAnalysis))
-	agent.GET("/overview", func(c *gin.Context) { a.writeOverview(c, true) })
-	agent.GET("/devices/:code/history", func(c *gin.Context) { a.writeHistory(c, true) })
+	agent := routes.Group("/agent", a.requireDelegation)
+	agent.GET("/overview", agentRole("data"), a.agentOverview)
+	agent.GET("/catalog", agentRole("coordinator", "data"), a.agentCatalog)
+	agent.GET("/devices/:code/history", agentRole("data"), func(c *gin.Context) { a.writeHistory(c, true) })
+	agent.GET("/diagnose/:code", agentRole("data"), a.diagnose)
+	agent.GET("/knowledge-access", agentRole("maintenance"), a.knowledgeAccess)
+	registerActions(secure, agent, &a)
 	registerAccessAdministration(secure, accounts, a.dataset.Devices)
 	return engine, nil
 }
@@ -127,7 +141,7 @@ func (a *api) requireSession(c *gin.Context) {
 		parsed, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
 			return a.key, nil
 		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-		if err == nil && parsed.Valid && claims.ExpiresAt != nil && claims.VerifyIssuer(issuer, true) {
+		if err == nil && parsed.Valid && claims.ExpiresAt != nil && len(claims.Audience) == 0 && claims.VerifyIssuer(issuer, true) {
 			user, lookupErr := a.accounts.Find(c.Request.Context(), claims.Subject)
 			if lookupErr == nil {
 				if claims.CredentialVersion != user.CredentialVersion {
@@ -174,9 +188,13 @@ func (a *api) session(c *gin.Context) {
 	if slices.Contains(access.Permissions, thesis.UseAnalysis) {
 		scope = access.AgentScope()
 	}
+	legacy := ""
+	if scope != "" && access.CanReadLegacyAgent() {
+		legacy = access.LegacyAgentScope()
+	}
 	ok(c, gin.H{"username": user.Username, "name": user.Name, "mustChangePassword": user.MustChangePassword,
 		"permissions": access.Permissions, "accessRevision": access.Revision, "agentScope": scope,
-		"legacyAgentScope": scope != "" && scope == user.LegacyAgentScope})
+		"legacyTaskScope": legacy, "legacyAgentScope": legacy != "" && legacy == user.LegacyAgentScope})
 }
 
 func (a *api) changePassword(c *gin.Context) {
@@ -309,24 +327,8 @@ func (a *api) writeHistory(c *gin.Context, agent bool) {
 		fail(c, http.StatusForbidden, "当前账号无权读取该设备")
 		return
 	}
-	start, end := a.dataset.Start, a.dataset.End
-	for _, bound := range []struct {
-		name string
-		dest *time.Time
-	}{
-		{name: "from", dest: &start}, {name: "to", dest: &end},
-	} {
-		if raw := c.Query(bound.name); raw != "" {
-			value, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				fail(c, http.StatusBadRequest, "时间参数必须使用 RFC3339 格式")
-				return
-			}
-			*bound.dest = value
-		}
-	}
-	if start.After(end) {
-		fail(c, http.StatusBadRequest, "起始时间必须早于或等于结束时间")
+	start, end, valid := a.historyBounds(c)
+	if !valid {
 		return
 	}
 	points := make([]thesis.Point, 0)
@@ -339,7 +341,26 @@ func (a *api) writeHistory(c *gin.Context, agent bool) {
 }
 
 func (a *api) alerts(c *gin.Context) {
-	ok(c, a.visibleAlerts(currentAccess(c), false))
+	alerts := a.visibleAlerts(currentAccess(c), false)
+	ids := make([]string, len(alerts))
+	for i := range alerts {
+		ids[i] = alerts[i].ID
+	}
+	states, valid := a.dispositions(c, ids)
+	if !valid {
+		return
+	}
+	for i := range alerts {
+		applyDisposition(&alerts[i], states[alerts[i].ID])
+	}
+	ok(c, alerts)
+}
+
+func applyDisposition(alert *thesis.Alert, state thesis.AlertDisposition) {
+	alert.DispositionStatus = "unacknowledged"
+	if state.Status != "" {
+		alert.DispositionStatus, alert.DispositionNote, alert.WorkorderID = state.Status, state.Note, state.WorkorderID
+	}
 }
 
 func (a *api) alert(c *gin.Context) {
@@ -351,6 +372,11 @@ func (a *api) alert(c *gin.Context) {
 			fail(c, http.StatusForbidden, "当前账号无权读取该告警")
 			return
 		}
+		states, valid := a.dispositions(c, []string{alert.ID})
+		if !valid {
+			return
+		}
+		applyDisposition(&alert, states[alert.ID])
 		ok(c, alert)
 		return
 	}

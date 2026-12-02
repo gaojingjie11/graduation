@@ -1,7 +1,8 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
-import { IndustrialClient, HttpError, canUseKnowledge, metricSummary } from './industrial.js';
-import { searchKnowledge } from './knowledge.js';
+import { IndustrialClient, HttpError, correlateWithLag, metricSummary, type Device } from './industrial.js';
+import { searchMaintenanceKnowledge } from './knowledge.js';
+import { focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
 
 export function defineTool<P extends TSchema>(name: string, label: string, description: string, parameters: P,
   execute: (args: Static<P>, signal?: AbortSignal) => Promise<unknown>): AgentTool<P> {
@@ -15,76 +16,115 @@ export function defineTool<P extends TSchema>(name: string, label: string, descr
 }
 
 export function industrialTools(api: IndustrialClient) {
-  const codeSchema = Type.String({ minLength: 1, maxLength: 40, description: '从 get_overview 返回的授权设备编码中选择' });
-  const timeSchema = Type.Optional(Type.String({ description: 'RFC3339 时间，省略时使用完整回放区间' }));
-  async function deviceContext(code: string, from?: string, to?: string) {
-    const overview = await api.overview();
-    const device = overview.devices.find((item) => item.code === code);
-    if (!device) throw new HttpError(403, '当前账号无权读取该设备');
-    const start = from ?? overview.start, end = to ?? overview.end;
-    if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(start) > Date.parse(end)) {
+  function bounds(from: string, to: string) {
+    if (!Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to)) || Date.parse(from)>Date.parse(to)) {
       throw new Error('时间范围无效，请使用 RFC3339 时间');
     }
-    const points = await api.history(code, start, end);
-    return { device, points };
+    return {from,to};
   }
+  function deviceFor(devices: Device[], code: string) {
+    const device = devices.find(item=>item.code===code);
+    if (!device) throw new HttpError(403,'当前账号无权读取该设备');
+    return device;
+  }
+  function metricFor(device: Device,key: string) {
+    const metric=device.metrics.find(item=>item.key===key);
+    if (!metric) throw new Error('指标编码无效，请读取目录中的指标列表');
+    return metric;
+  }
+  // Production devices always include permissions. A catalog missing policy is fail-closed.
+  const raw = (device: Device) => device.permissions?.includes('telemetry.read') === true;
+  const record = (device: Device, metric: string, window: {from:string;to:string}) =>
+    api.diagnose(device.code,{metric,...window});
+
   return [
-    defineTool('get_overview', '读取产线总览', '先获取授权设备、指标、历史回放时间范围。解释“最近”时以回放结束时间为准。', Type.Object({}), async () => {
-      const data = await api.overview();
-      return { kind: 'overview', title: '授权产线与采样范围', source: '工业平台运行总览', url: '/homePage',
-        summary: `${data.workshop}，${data.deviceCount} 台授权设备，${data.sampleCount} 个采样点`, ...data };
-    }),
-    defineTool('query_alarms', '查询设备告警', '获取授权范围内的历史告警，包括准确触发时间、读数、阈值与方向。',
-      Type.Object({ deviceCode: Type.Optional(codeSchema) }), async ({ deviceCode }) => {
-        const overview = await api.overview();
-        if (deviceCode && !overview.devices.some((device) => device.code === deviceCode)) throw new HttpError(403, '当前账号无权读取该设备');
-        const alerts = overview.alerts.filter((alert) => !deviceCode || alert.deviceCode === deviceCode);
-        return { kind: 'alarms', title: deviceCode ? `${deviceCode} 告警记录` : '授权设备告警记录', source: '工业平台告警中心', url: '/alerts',
-          summary: `共 ${alerts.length} 条历史告警`, alerts };
+    defineTool('query_alarms','查询设备告警','查询授权告警和业务研判状态。',
+      Type.Object({deviceCode:Type.Optional(workstationCode),...windowFields},strict),async ({deviceCode,from,to})=>{
+        const overview=await api.overview();
+        const window=bounds(from??overview.start,to??overview.end);
+        if (deviceCode) {
+          const device=deviceFor(overview.devices,deviceCode);
+          if (!device.permissions?.includes('alarms.read')) throw new HttpError(403,'当前账号无该设备告警权限');
+        } else if (!overview.devices.some(device=>device.permissions?.includes('alarms.read'))) {
+          throw new HttpError(403,'当前账号无告警权限');
+        }
+        const alerts=overview.alerts.filter(alert=>(!deviceCode || alert.deviceCode===deviceCode) &&
+          Date.parse(alert.occurredAt)>=Date.parse(window.from) && Date.parse(alert.occurredAt)<=Date.parse(window.to));
+        return {kind:'alarms',title:'授权告警记录',source:'工业平台告警中心',url:'/alerts',
+          summary:`共 ${alerts.length} 条授权告警`,alerts,redacted:alerts.some(alert=>alert.value===undefined)};
       }),
-    defineTool('query_metric_history', '分析指标采样', '查询一个设备指标的时间序列，返回完整采样统计、首次越限与最多约 60 个绘图采样。选择指标前读取总览。',
-      Type.Object({ deviceCode: codeSchema, metric: Type.String({ minLength: 1, maxLength: 40 }), from: timeSchema, to: timeSchema }),
-      async ({ deviceCode, metric, from, to }) => {
-        const { device, points } = await deviceContext(deviceCode, from, to);
-        const spec = device.metrics.find((item) => item.key === metric);
-        if (!spec) throw new Error('设备没有该指标，请按总览返回的指标编码查询');
-        const stats = metricSummary(points, metric, spec.threshold, spec.direction);
-        const thresholdSummary = stats.thresholdDirection ? `，首次越限 ${stats.firstBreach?.time ?? '无'}`
-          : stats.threshold !== undefined ? '，缺少阈值方向，无法判断越限' : '';
-        return { kind: 'history', title: `${device.name} · ${spec.name}`, source: '工业平台历史采样', url: '/dataCenter?code=' + encodeURIComponent(deviceCode),
-          summary: `${stats.sampleCount} 个采样，范围 ${stats.minimum}–${stats.maximum} ${spec.unit}${thresholdSummary}`,
-          deviceCode, metric, unit: spec.unit, ...stats };
+    defineTool('query_metric_history','分析指标采样','计算区间统计、连续越限和变化速率。受限设备返回定性诊断。',
+      Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields},strict),async ({deviceCode,metric,from,to})=>{
+        const overview=await api.overview();
+        const device=deviceFor(overview.devices,deviceCode);
+        const window=bounds(from??overview.start,to??overview.end);
+        const spec=metricFor(device,metric);
+        if (!raw(device)) return {
+          kind:'diagnostic',title:`${device.name} · ${spec.name}`,source:'Go 受控诊断',
+          summary:'已完成受控定性诊断',...await record(device,metric,window),...window,
+        };
+        const stats=metricSummary(await api.history(deviceCode,window.from,window.to),metric,spec.threshold,spec.direction);
+        return {kind:'history',title:`${device.name} · ${spec.name}`,source:'工业平台历史采样',
+          url:'/dataCenter?code='+encodeURIComponent(deviceCode),summary:`${stats.sampleCount} 个采样，范围 ${stats.minimum}–${stats.maximum} ${spec.unit}`,
+          deviceCode,metric,unit:spec.unit,...stats};
       }),
-    defineTool('compare_metrics', '对齐比较指标', '对齐两个设备指标的时间序列并计算皮尔逊相关系数及各自首次越限时刻。相关系数用于关联分析。',
-      Type.Object({ leftCode: codeSchema, leftMetric: Type.String(), rightCode: codeSchema, rightMetric: Type.String(), from: timeSchema, to: timeSchema }),
-      async ({ leftCode, leftMetric, rightCode, rightMetric, from, to }) => {
-        const [left, right] = await Promise.all([deviceContext(leftCode, from, to), deviceContext(rightCode, from, to)]);
-        const ls = left.device.metrics.find((item) => item.key === leftMetric);
-        const rs = right.device.metrics.find((item) => item.key === rightMetric);
-        if (!ls || !rs) throw new Error('指标编码无效，请读取总览中的指标列表');
-        const rightValues = new Map(right.points.map((point) => [point.time, point.values[rightMetric]]));
-        const pairs = left.points.flatMap((point) => {
-          const x = point.values[leftMetric], y = rightValues.get(point.time);
-          return Number.isFinite(x) && y !== undefined && Number.isFinite(y) ? [[x, y]] : [];
-        });
-        if (pairs.length < 2) throw new Error('重叠时间范围内的有效采样不足');
-        const n = pairs.length;
-        const mx = pairs.reduce((sum, row) => sum + row[0], 0) / n;
-        const my = pairs.reduce((sum, row) => sum + row[1], 0) / n;
-        let xx = 0, yy = 0, xy = 0;
-        for (const [x, y] of pairs) { xx += (x - mx) ** 2; yy += (y - my) ** 2; xy += (x - mx) * (y - my); }
-        const correlation = xx && yy ? Number((xy / Math.sqrt(xx * yy)).toFixed(4)) : null;
-        return { kind: 'comparison', title: `${leftCode} ${ls.name} / ${rightCode} ${rs.name}`, source: '工业平台对齐采样统计',
-          summary: `${n} 个对齐采样，相关系数 ${correlation ?? '无定义（恒定序列）'}`, alignedSamples: n, correlation,
-          left: { deviceCode: leftCode, metric: leftMetric, unit: ls.unit, ...metricSummary(left.points, leftMetric, ls.threshold, ls.direction) },
-          right: { deviceCode: rightCode, metric: rightMetric, unit: rs.unit, ...metricSummary(right.points, rightMetric, rs.threshold, rs.direction) } };
+    defineTool('compare_metrics','对齐比较指标','计算同步相关与正负两小时的时滞相关。受限通道仅作先后顺序判断。',
+      Type.Object({leftCode:workstationCode,leftMetric:metricKey,rightCode:workstationCode,rightMetric:metricKey,...windowFields},strict),
+      async ({leftCode,leftMetric,rightCode,rightMetric,from,to})=>{
+        const overview=await api.overview();
+        const left=deviceFor(overview.devices,leftCode),right=deviceFor(overview.devices,rightCode);
+        const lm=metricFor(left,leftMetric),rm=metricFor(right,rightMetric);
+        const window=bounds(from??overview.start,to??overview.end);
+        const title=`${leftCode} ${lm.name} / ${rightCode} ${rm.name}`;
+        if (!raw(left) || !raw(right)) {
+          const result=await api.diagnose(leftCode,{metric:leftMetric,peerCode:rightCode,peerMetric:rightMetric,...window});
+          return {kind:'diagnostic',title,source:'Go 受控诊断',summary:'已比较两通道越限先后',...result,...window};
+        }
+        const [l,r]=await Promise.all([api.history(leftCode,window.from,window.to),api.history(rightCode,window.from,window.to)]);
+        const leftStats=metricSummary(l,leftMetric,lm.threshold,lm.direction),rightStats=metricSummary(r,rightMetric,rm.threshold,rm.direction);
+        const timing=correlateWithLag(l,leftMetric,r,rightMetric);
+        if (timing.alignedSamples<2) throw new Error('重叠时间范围内的有效采样不足');
+        const breachLeadMinutes=leftStats.firstBreach && rightStats.firstBreach
+          ? (Date.parse(rightStats.firstBreach.time)-Date.parse(leftStats.firstBreach.time))/60000 : null;
+        return {kind:'comparison',title,source:'工业平台对齐采样统计',
+          summary:`${timing.alignedSamples} 个对齐采样，相关系数 ${timing.correlation??'无定义（恒定序列）'}`,
+          ...timing,breachLeadMinutes,
+          left:{deviceCode:leftCode,metric:leftMetric,unit:lm.unit,...leftStats},
+          right:{deviceCode:rightCode,metric:rightMetric,unit:rm.unit,...rightStats}};
       }),
-    defineTool('search_knowledge', '检索运维知识', '检索本项目热轧排查指引。返回带文档与章节来源的知识片段，作为建议依据。',
-      Type.Object({ query: Type.String({ minLength: 2, maxLength: 500 }) }), async ({ query }) => {
-        if (!canUseKnowledge(await api.session())) throw new HttpError(403, '当前账号没有运维手册检索权限');
-        const chunks = await searchKnowledge(query);
-        return { kind: 'knowledge', title: '运维知识检索', source: '热轧产线回放分析指引',
-          summary: `${chunks.length ? '命中 ' + chunks.length + ' 个相关章节' : '项目知识库中没有匹配章节'}`, chunks };
+    defineTool('scan_workshop_anomalies','巡检产线异常','按授权设备巡检异常，返回越限区间及恢复状态。',
+      Type.Object({deviceCodes:Type.Optional(limitDevices),...windowFields},strict),async ({deviceCodes,from,to})=>{
+        const overview=await api.overview();
+        const window=bounds(from??overview.start,to??overview.end);
+        const devices=deviceCodes?.map(code=>deviceFor(overview.devices,code)) ?? overview.devices;
+        const examined=await Promise.all(devices.map(async device=>{
+          const spec=device.metrics.find(item=>item.direction) ?? device.metrics[0];
+          if (!spec) return undefined;
+          const state=await record(device,spec.key,window);
+          if (!raw(device)) return { name:device.name,...state,redacted:true };
+          const points=await api.history(device.code,window.from,window.to);
+          if (!points.some(row=>Number.isFinite(row.values[spec.key]))) return { name:device.name,...state,redacted:false };
+          const stats=metricSummary(points,spec.key,spec.threshold,spec.direction);
+          return { name:device.name,...state,redacted:false,breachWindowCount:stats.breachWindows.length,
+            breachMinutes:stats.breachWindows.reduce((sum,item)=>sum+item.durationMinutes,0) };
+        }));
+        const rank = (item:Record<string,unknown>) => item.recovery==='ongoing' ? (item.durationBand==='prolonged' ? 3 : 2) : item.state==='breach' ? 1 : 0;
+        const results=examined.filter((item):item is NonNullable<typeof item>=>item!==undefined).sort((a,b)=>rank(b)-rank(a));
+        return {kind:'scan',title:'设备异常巡检',source:'工业平台诊断',summary:`已巡检 ${results.length} 台授权设备`,
+          redacted:results.some(item=>item.redacted),results, ...window};
+      }),
+  ];
+}
+
+export function maintenanceTools(api: IndustrialClient) {
+  return [
+    defineTool('search_knowledge','检索分级运维规程','在核验后的设备范围内查询规程。',
+      Type.Object({focus,deviceCodes:limitDevices},strict),async ({focus,deviceCodes})=>{
+        const {devices}=await api.knowledgeAccess(deviceCodes);
+        const result=await searchMaintenanceKnowledge(focus,deviceCodes,devices);
+        return {kind:'knowledge',title:'运维规程检索',source:'热轧分级运维规程',
+          summary:result.chunks.length ? `命中 ${result.chunks.length} 个授权章节` : '当前范围内无可引用规程',
+          ...result};
       }),
   ];
 }
