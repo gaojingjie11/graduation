@@ -55,16 +55,20 @@ func sha256Text(value string) string {
 
 // LoadDelegationKey loads the service-only signing key or creates it once outside the worktree.
 func LoadDelegationKey() ([]byte, error) {
-	if value := os.Getenv("THESIS_DELEGATION_KEY"); value != "" {
-		return decodeDelegationKey(value)
+	return loadSigningKey("THESIS_DELEGATION_KEY", "delegation.key")
+}
+
+func loadSigningKey(envName, filename string) ([]byte, error) {
+	if value := os.Getenv(envName); value != "" {
+		return decodeSigningKey(value)
 	}
-	path := os.Getenv("THESIS_DELEGATION_KEY_FILE")
+	path := os.Getenv(envName + "_FILE")
 	if path == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return nil, err
 		}
-		path = filepath.Join(home, ".local", "state", "industrial-thesis", "delegation.key")
+		path = filepath.Join(home, ".local", "state", "industrial-thesis", filename)
 	}
 	read := func() ([]byte, error) {
 		info, err := os.Lstat(path)
@@ -72,13 +76,13 @@ func LoadDelegationKey() ([]byte, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return nil, errors.New("delegation key must be a private regular file")
+			return nil, errors.New("signing key must be a private regular file")
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		return decodeDelegationKey(strings.TrimSpace(string(raw)))
+		return decodeSigningKey(strings.TrimSpace(string(raw)))
 	}
 	if key, err := read(); !errors.Is(err, os.ErrNotExist) {
 		return key, err
@@ -90,7 +94,7 @@ func LoadDelegationKey() ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".delegation-*")
+	file, err := os.CreateTemp(filepath.Dir(path), ".signing-key-*")
 	if err != nil {
 		return nil, err
 	}
@@ -106,10 +110,10 @@ func LoadDelegationKey() ([]byte, error) {
 	return read()
 }
 
-func decodeDelegationKey(value string) ([]byte, error) {
+func decodeSigningKey(value string) ([]byte, error) {
 	key, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("delegation key must encode 32 random bytes as unpadded base64url")
+		return nil, errors.New("signing key must encode 32 random bytes as unpadded base64url")
 	}
 	return key, nil
 }

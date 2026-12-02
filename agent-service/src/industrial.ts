@@ -1,3 +1,5 @@
+import { IndustrialToolError } from './tool-errors.js';
+import type { DelegatedAccess } from './delegation.js';
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -26,16 +28,20 @@ export interface Proposal {
   payload: Record<string, unknown>; status: string; result?: Record<string,unknown>;
 }
 export class IndustrialClient {
-  constructor(private baseUrl: string, private token: string, private signal?: AbortSignal, private assertion?: string) {}
+  constructor(private baseUrl: string, private token: string, private signal?: AbortSignal, private assertion?: string,
+    private credentials?: () => Promise<DelegatedAccess>) {}
   get<T>(path: string, params?: Record<string, string>) { return this.request<T>('GET', path, params); }
   private async request<T>(method: string, path: string, params?: Record<string, string>, data?: unknown, assertion = this.assertion): Promise<T> {
     const url = new URL(this.baseUrl + path);
     for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, value);
     const signal = this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000);
+    const delegated = await this.credentials?.();
+    const authorization = delegated?.authorization ?? this.token;
+    assertion = delegated?.assertion ?? assertion;
     let response: Response;
     try {
       response = await fetch(url, { method, headers: {
-        Authorization: this.token, ...(assertion ? { 'X-Agent-Delegation': assertion } : {}),
+        Authorization: authorization, ...(assertion ? { 'X-Agent-Delegation': assertion } : {}),
         ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
       }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     } catch (error) {
@@ -49,7 +55,7 @@ export class IndustrialClient {
   session() { return this.get<Session>('/session'); }
   browserDevices() { return this.get<Device[]>('/devices'); }
   exchange(assertion: string) { return this.request<{token: string}>('POST','/agent/delegate',undefined,undefined,assertion); }
-  catalog() { return this.get<Omit<Overview,'alerts' | 'sampleCount'>>('/agent/catalog'); }
+  catalog() { return this.get<Omit<Overview,'alerts' | 'sampleCount'> & {requestableGroupRoles?: {groupId:string; groupName:string; roleId:string; roleName:string}[]}>('/agent/catalog'); }
   overview() { return this.get<Overview>('/agent/overview'); }
   diagnose(code: string, params: Record<string, string>) {
     return this.get<Record<string, unknown>>('/agent/diagnose/' + encodeURIComponent(code), params);
@@ -66,7 +72,7 @@ export class IndustrialClient {
 
 export function metricSummary(points: Point[], metric: string, limit?: number, direction?: ThresholdDirection) {
   const rows = points.filter((point) => Number.isFinite(point.values[metric]));
-  if (!rows.length) throw new Error('所选指标在该时间范围没有采样');
+  if (!rows.length) throw new IndustrialToolError('NO_SAMPLES');
   const values = rows.map((point) => point.values[metric]);
   const breaches = limit === undefined ? [] : !direction ? undefined : rows.filter((point) =>
     direction === 'above' ? point.values[metric] > limit : point.values[metric] < limit);

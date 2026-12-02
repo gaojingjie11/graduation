@@ -43,7 +43,7 @@ export function recallMemoryTool(recall:(filter:MemoryFilter)=>Promise<unknown>)
 export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Device[]>,
   onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void) {
   return [
-    defineTool('get_catalog','读取授权目录','获取账号允许分析的设备、指标定义与回放边界。',
+    defineTool('get_catalog','读取授权目录','获取可分析设备、指标、回放边界及可申请的分组与角色组合。申请目录只用于填写协查提案。',
       Type.Object({},strict),async ()=>{
         const result = await api.catalog();
         return {kind:'overview',title:'授权设备目录',source:'工业平台',summary:`当前可分析 ${result.deviceCount} 台设备`,...result};

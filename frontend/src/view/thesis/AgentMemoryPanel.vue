@@ -32,7 +32,7 @@
           <p v-if="!archive?.archivedTurnCount" class="memory-meta">超过最近 {{ windowSize }} 轮的记录会进入此处。</p>
           <template v-else>
             <div v-if="archive.summary" class="memory-summary">
-              <div><strong>归档摘要</strong><small>覆盖至第 {{ archive.throughTurn }} 轮</small></div>
+              <div><strong>最近归档摘要</strong><small>最近更新至第 {{ archive.throughTurn }} 轮</small></div>
               <p>{{ archive.summary }}</p>
               <div v-if="archive.evidenceIds.length" class="memory-sources">
                 <button v-for="id in archive.evidenceIds" :key="id" type="button" @click="emit('reference', id)">{{ id }}</button>

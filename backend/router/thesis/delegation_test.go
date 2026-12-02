@@ -6,8 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/golang-jwt/jwt/v4"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	data "ruitong-new-service/service/thesis"
 	"testing"
 	"time"
 
@@ -16,7 +20,9 @@ import (
 
 var testKey = bytes.Repeat([]byte("t"), 32)
 
-func testEngine(store accountStore) (*gin.Engine, error) { return newEngine(store, testKey) }
+func testEngine(store accountStore) (*gin.Engine, error) {
+	return newEngine(store, testKey, bytes.Repeat([]byte("s"), 32))
+}
 
 func scopedRequest(engine *gin.Engine, method, path, token, assertion string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, "/api/thesis"+path, nil)
@@ -46,4 +52,44 @@ func testDelegation(t *testing.T, engine *gin.Engine, userToken, user, role stri
 		t.Fatalf("delegation status %d: %s", res.Code, res.Body.String())
 	}
 	return result.Data.Token, assertion
+}
+
+func TestSessionKeySurvivesEngineRestart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("THESIS_DELEGATION_KEY", base64.RawURLEncoding.EncodeToString(testKey))
+	t.Setenv("THESIS_SESSION_KEY", "")
+	path := filepath.Join(dir, "session.key")
+	t.Setenv("THESIS_SESSION_KEY_FILE", path)
+	store := testAccounts{"member": data.User{Username: "member"}}
+	_, err := NewEngine(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := loadSigningKey("THESIS_SESSION_KEY", "session.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{RegisteredClaims: jwt.RegisteredClaims{
+		Subject: "member", Issuer: issuer, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+	}}).SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewEngine(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scopedRequest(second, http.MethodGet, "/session", token, "").Code; got != http.StatusOK {
+		t.Fatalf("session after restart: %d", got)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewEngine(store); err == nil {
+		t.Fatal("accepted world-readable key")
+	}
+	t.Setenv("THESIS_SESSION_KEY", base64.RawURLEncoding.EncodeToString(testKey))
+	if _, err := NewEngine(store); err == nil {
+		t.Fatal("accepted shared signing keys")
+	}
 }

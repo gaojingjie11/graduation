@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 import { safeError, type Config } from './config.js';
 import { dataTask, maintenanceTask, checkDataTask, checkMaintenanceTask, strict, untrustedEvidence, type DataTask } from './agent-contract.js';
 import { coordinatorTools, recallMemoryTool } from './coordinator-tools.js';
-import { delegateTask, loadDelegationKey } from './delegation.js';
+import { delegateTask, loadDelegationKey, taskCredentials, type AgentRole } from './delegation.js';
 import { createModel } from './model.js';
 import { McpBridge } from './bridge.js';
 import { IndustrialClient, type Device } from './industrial.js';
@@ -19,6 +19,7 @@ import { evidenceRequest, matchingComparison, matchingPlatformRecords, missingCh
 
 const instructions = `你是钢铁厂热轧一线的工业运维分析主控。使用中文。
 你负责理解问题、选择工具、按证据补查及形成结果。查询新数据前先 get_catalog 获取授权设备定义与回放时间范围。
+申请跨组协查时先查 get_catalog，按 requestableGroupRoles 的中文名定位分组和角色 ID；角色不明确时询问用户。申请目录不授予设备访问。
 平台数据为历史回放，所有“最近/当前”以回放结束时间为准。只能使用当前账号授权的设备与工具。
 指标采样、对比、巡检、告警都通过 consult_data 委派。需要现场规程时委派 consult_maintenance。业务查询使用 query_platform_records，列出授权记录的标题、状态和实际要点，并优先使用返回的中文角色、分组名称。
 查询不同指标时保持时间范围一致。首次越限和告警时间用原始返回值，时间显示 UTC+8。
@@ -29,7 +30,7 @@ const instructions = `你是钢铁厂热轧一线的工业运维分析主控。�
 定性证据只描述状态、趋势、时长档位和先后顺序，缺少授权时说明无法给出读数、曲线或相关系数。任何业务动作都只可生成待确认提案。站内定位用 propose_navigation。输出简洁的 Markdown，可用小标题和表格，避免装饰性emoji和HTML标签。`;
 
 export async function runTask(task: Task, token: string, config: Config, store: TaskStore, signal: AbortSignal,
-  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}) {
+  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}, deadline = Date.now() + reasoningProfiles[task.reasoningLevel ?? 'medium'].timeoutSeconds * 1000) {
   const history = conversationContext(seed.history);
   let memory=seed.memory;
   const archive=seed.archive;
@@ -37,7 +38,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   const requestedArchive=archive && scope ? archiveQuestion(task.prompt,archive) : undefined;
   const archiveOnly=!!requestedArchive && !/当前|最新|今天|新查|重新(?:查询|计算)/.test(task.prompt);
   const profile = reasoningProfiles[task.reasoningLevel ?? 'medium'];
-  const bridges = new Map<Exclude<Actor,'coordinator'>,McpBridge>();
+  const bridges = new Map<Exclude<Actor,'coordinator'>,{bridge:McpBridge; expiresAt:number}>();
   const agents = new Set<Agent>();
   let persistence = Promise.resolve();
   let callCount = 0;
@@ -82,11 +83,11 @@ export async function runTask(task: Task, token: string, config: Config, store: 
 
   async function worker(role: Exclude<Actor,'coordinator'>, name:string, label:string, args:Record<string,unknown>, context:unknown) {
     if (++delegated>8) throw new Error('本轮达到专业委派上限');
-    const bridge=await getBridge(role);
     let evidence: Record<string,unknown> | undefined;
     const run=defineTool(name,label,'执行已由应用授权并固定参数的查询。参数由服务端提供。',Type.Object({},strict),
       async (_args,toolSignal)=>{
         if (evidence) throw new Error('本次委派已取得工具结果');
+        const bridge=await getBridge(role);
         const payload=await bridge.call(name,args,toolSignal ? AbortSignal.any([signal,toolSignal]) : signal) as Record<string,unknown>;
         signal.throwIfAborted();
         const { chunks,...rest }=payload;
@@ -223,18 +224,32 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     task.context={compressed:!!memory,throughTurn:memory?.throughTurn??0,recentTurns:seed.history.length,
       archivedTurnCount:archive?.count??0,characters:history.text.length,updatedAt:memory?.updatedAt};
     const key=await loadDelegationKey();
-    const coordinator=await delegateTask(userApi,key,token,task.owner,task.id,'coordinator');
-    const coordinatorApi=new IndustrialClient(config.industrialApiBaseUrl,coordinator.authorization,signal,coordinator.assertion);
+    const lease = (role: AgentRole) => taskCredentials(deadline, async exp => {
+      signal.throwIfAborted();
+      await verifyAccess();
+      return delegateTask(userApi,key,token,task.owner,task.id,role,exp);
+    });
+    const credentials = { coordinator:lease('coordinator'), data:lease('data'), maintenance:lease('maintenance') };
+    const coordinatorApi=new IndustrialClient(config.industrialApiBaseUrl,'',signal,undefined,credentials.coordinator);
     let catalog: Promise<Device[]> | undefined;
     getDevices=()=>catalog??=coordinatorApi.catalog().then(result=>result.devices);
     getBridge=async(role)=>{
+      const credential=await credentials[role]();
       const previous=bridges.get(role);
-      if (previous) return previous;
-      const credential=await delegateTask(userApi,key,token,task.owner,task.id,role);
+      if (previous?.expiresAt === credential.expiresAt) return previous.bridge;
+      if (previous) {
+        bridges.delete(role);
+        await previous.bridge.close();
+      }
       const bridge=new McpBridge(config.industrialApiBaseUrl,credential);
-      bridges.set(role,bridge);
-      await bridge.connect();
-      signal.throwIfAborted();
+      try {
+        await bridge.connect();
+        signal.throwIfAborted();
+      } catch (error) {
+        await bridge.close();
+        throw error;
+      }
+      bridges.set(role,{bridge,expiresAt:credential.expiresAt});
       return bridge;
     };
     const consultData=defineTool('consult_data','委派数据诊断','使用设备编码、指标键和时间范围提交诊断。参数禁止传递用户原话。',dataTask,
@@ -333,7 +348,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   } finally {
     signal.removeEventListener('abort', cancel);
     cancel();
-    await Promise.allSettled([...bridges.values()].map(bridge=>bridge.close()));
+    await Promise.allSettled([...bridges.values()].map(({bridge})=>bridge.close()));
   }
 }
 

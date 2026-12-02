@@ -2,8 +2,8 @@
 package thesis
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"net/http"
 	"slices"
@@ -41,6 +41,7 @@ type profileReader interface {
 type accountStore interface {
 	Find(context.Context, string) (thesis.User, error)
 	ResolveAccess(context.Context, string) (thesis.Access, error)
+	RequestableGroups(context.Context) ([]thesis.RequestableGroupRole, error)
 }
 
 type api struct {
@@ -56,14 +57,17 @@ func NewEngine(accounts accountStore) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newEngine(accounts, delegationKey)
-}
-
-func newEngine(accounts accountStore, delegationKey []byte) (*gin.Engine, error) {
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
+	key, err := loadSigningKey("THESIS_SESSION_KEY", "session.key")
+	if err != nil {
 		return nil, err
 	}
+	if bytes.Equal(key, delegationKey) {
+		return nil, errors.New("session and delegation signing keys must be distinct")
+	}
+	return newEngine(accounts, delegationKey, key)
+}
+
+func newEngine(accounts accountStore, delegationKey, key []byte) (*gin.Engine, error) {
 	a := api{dataset: thesis.NewDataset(), accounts: accounts, key: key, delegationKey: delegationKey}
 	engine := gin.New()
 	if err := engine.SetTrustedProxies(nil); err != nil {

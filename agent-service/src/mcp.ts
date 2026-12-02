@@ -3,7 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Compile } from 'typebox/compile';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { IndustrialClient } from './industrial.js';
+import { IndustrialToolError, type ToolErrorCode } from './tool-errors.js';
+import { IndustrialClient, HttpError } from './industrial.js';
 import { industrialTools, maintenanceTools } from './tools.js';
 
 const { INDUSTRIAL_GATEWAY_URL: baseUrl, INDUSTRIAL_DELEGATED_TOKEN: token,
@@ -19,10 +20,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map
 })) }));
 server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
   const tool = tools.find(item => item.name === request.params.name);
-  if (!tool) throw new Error('该角色没有此工具');
+  if (!tool) return failure('ACCESS_DENIED');
   const args = request.params.arguments ?? {};
-  if (!Compile(tool.parameters).Check(args)) throw new Error('工具参数格式错误');
-  const result = await tool.execute(String(extra.requestId), args, extra.signal);
-  return { content: result.content, structuredContent: result.details as Record<string, unknown> };
+  if (!Compile(tool.parameters).Check(args)) return failure('INVALID_ARGUMENT');
+  try {
+    const result = await tool.execute(String(extra.requestId), args, extra.signal);
+    return { content: result.content, structuredContent: result.details as Record<string, unknown> };
+  } catch (error) {
+    if (error instanceof IndustrialToolError) return failure(error.code);
+    if (error instanceof HttpError) {
+      if (error.status === 401) return failure('SESSION_EXPIRED');
+      if (error.status === 403) return failure('ACCESS_DENIED');
+      if (error.status === 400) return failure('INVALID_ARGUMENT');
+    }
+    return failure('UNAVAILABLE');
+  }
 });
+function failure(code: ToolErrorCode) {
+  return { isError: true, structuredContent: { code }, content: [{ type: 'text' as const, text: code }] };
+}
+
 await server.connect(new StdioServerTransport());

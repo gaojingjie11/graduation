@@ -239,6 +239,31 @@ func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
 			t.Errorf("%s got %d, want %d", tc.path, res.Code, tc.status)
 		}
 	}
+	for _, pair := range []struct {
+		token, assertion string
+		wantOptions      bool
+	}{
+		{coordinatorToken, coordinatorAssertion, true}, {dataToken, dataAssertion, false},
+	} {
+		res := scopedRequest(engine, http.MethodGet, "/agent/catalog", pair.token, pair.assertion)
+		var body struct {
+			Data struct {
+				Options []data.RequestableGroupRole `json:"requestableGroupRoles"`
+				Devices []struct{ Code string }
+			}
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != 200 {
+			t.Fatal("catalog unavailable", err)
+		}
+		if pair.wantOptions != (len(body.Data.Options) == 1 && body.Data.Options[0].GroupID == "production") {
+			t.Fatal("unexpected requestable groups")
+		}
+		for _, device := range body.Data.Devices {
+			if device.Code == "RHF-01" {
+				t.Fatal("request catalog expanded device access")
+			}
+		}
+	}
 	diagnostic := scopedRequest(engine, http.MethodGet, "/agent/diagnose/CLP-01", dataToken, dataAssertion)
 	if diagnostic.Code != http.StatusOK {
 		t.Fatalf("diagnose %d: %s", diagnostic.Code, diagnostic.Body.String())
@@ -395,4 +420,14 @@ func TestPersonalProfileAndPasswordUpdateRevokesOldSession(t *testing.T) {
 	if freshRes.Code != http.StatusOK {
 		t.Fatalf("fresh token status = %d, want 200", freshRes.Code)
 	}
+}
+
+func (testAccounts) RequestableGroups(context.Context) ([]data.RequestableGroupRole, error) {
+	return []data.RequestableGroupRole{{GroupID: "production", GroupName: "生产运行", RoleID: "operator", RoleName: "运维员"}}, nil
+}
+func (failingAccounts) RequestableGroups(context.Context) ([]data.RequestableGroupRole, error) {
+	return nil, errors.New("database unavailable")
+}
+func (*mutablePasswordAccounts) RequestableGroups(context.Context) ([]data.RequestableGroupRole, error) {
+	return nil, nil
 }

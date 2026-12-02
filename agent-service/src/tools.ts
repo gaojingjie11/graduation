@@ -1,3 +1,4 @@
+import { IndustrialToolError } from './tool-errors.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
 import { IndustrialClient, HttpError, correlateWithLag, metricSummary, type Device } from './industrial.js';
@@ -18,7 +19,7 @@ export function defineTool<P extends TSchema>(name: string, label: string, descr
 export function industrialTools(api: IndustrialClient) {
   function bounds(from: string, to: string) {
     if (!Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to)) || Date.parse(from)>Date.parse(to)) {
-      throw new Error('时间范围无效，请使用 RFC3339 时间');
+      throw new IndustrialToolError('INVALID_WINDOW');
     }
     return {from,to};
   }
@@ -29,7 +30,7 @@ export function industrialTools(api: IndustrialClient) {
   }
   function metricFor(device: Device,key: string) {
     const metric=device.metrics.find(item=>item.key===key);
-    if (!metric) throw new Error('指标编码无效，请读取目录中的指标列表');
+    if (!metric) throw new IndustrialToolError('UNKNOWN_METRIC');
     return metric;
   }
   // Production devices always include permissions. A catalog missing policy is fail-closed.
@@ -83,7 +84,7 @@ export function industrialTools(api: IndustrialClient) {
         const [l,r]=await Promise.all([api.history(leftCode,window.from,window.to),api.history(rightCode,window.from,window.to)]);
         const leftStats=metricSummary(l,leftMetric,lm.threshold,lm.direction),rightStats=metricSummary(r,rightMetric,rm.threshold,rm.direction);
         const timing=correlateWithLag(l,leftMetric,r,rightMetric);
-        if (timing.alignedSamples<2) throw new Error('重叠时间范围内的有效采样不足');
+        if (timing.alignedSamples<2) throw new IndustrialToolError('NO_SAMPLES');
         const breachLeadMinutes=leftStats.firstBreach && rightStats.firstBreach
           ? (Date.parse(rightStats.firstBreach.time)-Date.parse(leftStats.firstBreach.time))/60000 : null;
         return {kind:'comparison',title,source:'工业平台对齐采样统计',

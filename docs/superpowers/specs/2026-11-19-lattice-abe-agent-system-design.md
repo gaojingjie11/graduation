@@ -1,10 +1,10 @@
 # 基于格 ABE 的智能体安全数据访问系统——总体架构与演进设计文档
 
-- **文档版本**：v3（实施与实验计划）
-- **文档日期**：2026-11-19
-- **适用分支基线**：`design/timeline-workspace`（`8768e59`；当前前端构建、Go 单测与 Agent 20 项单测全部通过，作为加密接入前回归基线）
+- **文档版本**：v3.1（设备作用域授权与实验计划）
+- **文档日期**：2026-11-19，授权契约修订于 2026-12-02
+- **适用分支基线**：`design/timeline-workspace`（工程修复前基线 `92078a3`）
 - **课题题目**：基于格 ABE 的智能体安全数据访问系统设计与实现
-- **业务载体**：钢铁厂热轧一线智能运维平台（8 台设备、16 项监测指标、7 天确定性回放、7 条越限告警）
+- **业务载体**：钢铁厂热轧一线智能运维平台（10 台设备、20 项监测指标、7 天确定性回放、7 条越限告警）
 - **密码学理论依据**：环上抗合谋密文策略属性基加密（RCR-CP-ABE，Ring-LWE + RTB-OWFF + 小策略矩阵 SPM）
 
 ---
@@ -168,13 +168,13 @@ flowchart TB
 
 ### 3.4 混合信封加密粒度与数据结构
 
-为避免 16,128 个采样点逐点执行 ABE 解密引发不可接受的延迟，系统按业务查询自然边界做粗粒度分块信封：
+为避免 20,160 个设备采样时刻逐点执行 ABE 解密引发不可接受的延迟，系统按业务查询自然边界做粗粒度分块信封：
 
 | 资源类型 | 存储位置 | 加密分块粒度 | 全量块数 | 单次典型查询 ABE 解封装次数 |
 | :--- | :--- | :--- | :--- | :--- |
-| 设备历史时序 | MongoDB `telemetry_envelopes` | **设备 × 自然日（UTC+8，约 288 点/块）** | 8 台 × 8 自然日 = 64 块 | 1～8 次（查 24h 仅 1～2 次） |
-| 历史告警记录 | MongoDB `alarm_envelopes` | **设备维度告警包** | 8 份 | 1 次/设备 |
-| 运维知识手册 | MinIO `industrial-docs` + MongoDB `knowledge_envelopes` | **文档 / 章节密级切片** | 6 份文档（18～24 切片） | 2～4 次（仅解密 Top-K 命中切片） |
+| 设备历史时序 | MongoDB `telemetry_envelopes` | **设备 × 自然日（UTC+8，约 288 点/块）** | 10 台 × 8 自然日 = 80 块 | 1～8 次（查 24h 仅 1～2 次） |
+| 历史告警记录 | MongoDB `alarm_envelopes` | **设备维度告警包** | 10 份（含空告警包） | 1 次/设备 |
+| 运维知识手册 | MinIO `industrial-docs` + MongoDB `knowledge_envelopes` | **文档 / 章节密级切片** | 6 份文档（按现有二级标题划分为 35 节） | 2～4 次（仅解密 Top-K 命中切片） |
 
 #### 统一密文信封结构（`CiphertextEnvelope`）
 
@@ -187,10 +187,10 @@ flowchart TB
   "scheme": "lattice_rcr_cpabe",
   "paramsId": "rcr_reference_n256_q24_v1",
   "policyId": "pol_telemetry_rhf01",
-  "policyExpr": "((agent:human OR agent:data) AND scope:telemetry) AND (area:all OR area:heating OR device:RHF-01)",
+  "policyExpr": "(actor:human OR actor:data) AND cap:telemetry.read@dev:RHF-01",
   "abeCiphertext": {
-    "spmRows": 6,
-    "spmCols": 3,
+    "spmRows": 3,
+    "spmCols": 2,
     "rawByteSize": 49152,
     "serialization": "packed_ring_le_v1",
     "payloadB64": "<packed ABE ciphertext>"
@@ -213,36 +213,20 @@ flowchart TB
 
 ### 4.1 统一属性全集 $U$ 与主体私钥矩阵
 
-属性空间分为**用户身份维**与**主体/智能体能力维**，在 Phase 1 最小垂直切片阶段即一步到位采用 `(username, agent_role)` 复合主体主键，避免 Phase 3 扩展三智能体时返工：
+每把私钥绑定一个 `(username, actor)`。签发端从 Go 的 `ResolveAccess` 读取同一授权快照，以设备为单位展开组授权和单机例外，再取该主体允许使用的能力。角色与分组用于管理授权；签发给主体的最小属性为绑定到具体设备的能力，例如 `cap:telemetry.read@dev:RHF-01`。同一用户在生产组有采样权、在烟气组只有档案权时，其私钥中只有生产设备的采样能力。
 
-- **用户身份维**：
-  - 角色：`role:admin`、`role:operator`、`role:viewer`
-  - 工段：`area:all`、`area:heating`、`area:flue`、`area:rolling`、`area:cooling`
-  - 设备：`device:RHF-01`、`device:RHF-02`、`device:IDF-01`、`device:IDF-02`、`device:RLT-01`、`device:RM-01`、`device:FM-01`、`device:CLP-01`
-  - 密级：`clearance:L1`（常规巡检）、`clearance:L2`（工艺机理与联锁）、`clearance:L3`（涉密工艺配方与事故复盘）
-- **主体/智能体能力维**：
-  - 主体形态：`agent:human`、`agent:coordinator`、`agent:data`、`agent:maintenance`
-  - 数据域：`scope:metadata`、`scope:telemetry`、`scope:alarms`、`scope:knowledge`
+| 主体 | 拟签发的资源能力 |
+| --- | --- |
+| human | 按单机有效权限签发时序、告警和规程能力 |
+| coordinator | 读取目录及授权证据，不签发业务信封解密能力 |
+| data | 对该设备同时有档案、AI 分析以及对应数据权限时，签发时序或告警能力 |
+| maintenance | 对该设备有档案、AI 分析以及相应规程密级时签发章节能力；含采样数值的章节另需同设备采样授权 |
 
-#### 业务主体属性私钥矩阵
+**策略示例。** RHF-01 时序信封采用 `(actor:human OR actor:data) AND cap:telemetry.read@dev:RHF-01`。跨设备 L2 规程采用 `(actor:human OR actor:maintenance)` 与各涉及设备的 `cap:knowledge.l2@dev:设备编码` 逐一相与。对需采样权限的规程，使用单独的数值章节能力，签发时同时验证同设备密级与采样权限；原始时序信封只接受 human 或 data 主体。
 
-| 主体标识 $i$ | 颁发的属性集 $S_i$ | 可解密范围 | 密码学上不可解密范围 |
-| :--- | :--- | :--- | :--- |
-| `operator#human` | `{role:operator, area:all, clearance:L1, clearance:L2, agent:human, scope:telemetry, scope:alarms, scope:knowledge}` | 前端页面可见全产线 8 台设备时序、告警与 L1/L2 文档 | L3 涉密档案 |
-| `viewer#human` | `{role:viewer, device:RHF-02, clearance:L1, agent:human, scope:telemetry, scope:alarms, scope:knowledge}` | 前端页面仅可见 `RHF-02` 时序、告警与 L1 文档 | 其余 7 台设备密文、L2/L3 文档 |
-| `operator#coordinator` | `{role:operator, agent:coordinator, scope:metadata}` | 仅访问脱敏 `/catalog` | 全部业务密文信封 |
-| `operator#data` | `{role:operator, area:all, agent:data, scope:telemetry, scope:alarms}` | 全部 8 台设备时序块与告警密文 | 全部 `scope:knowledge` 知识文档密文 |
-| `operator#maintenance` | `{role:operator, clearance:L1, clearance:L2, agent:maintenance, scope:knowledge}` | L1/L2 级运维规程与故障机理手册 | 全部时序密文块、L3 涉密文档 |
-| `viewer#data` | `{role:viewer, device:RHF-02, agent:data, scope:telemetry, scope:alarms}` | 仅 `RHF-02` 时序块与告警密文 | 其余 7 台设备密文、全部知识文档密文 |
-| `viewer#maintenance` | `{role:viewer, clearance:L1, agent:maintenance, scope:knowledge}` | 仅 L1 常规巡检手册 | L2/L3 手册、全部时序密文块 |
-| `admin#maintenance` | `{role:admin, role:operator, clearance:L1, clearance:L2, clearance:L3, agent:maintenance, scope:knowledge}` | L1/L2/L3 全部运维文档 | 全部时序密文块（须由 `admin#data` 解密） |
+**单设备切片验收。** 用同一用户验证生产设备采样可解封、烟气设备采样拒绝、运维主体读取原始采样拒绝。批准单机协查后重新签发，检查该设备与同组另一设备的判定是否分别与 Go 一致。不同主体的独立私钥合谋实验另列于 §5.2。
 
-#### 典型访问策略
-- **`RHF-01` 时序块**：`((agent:human OR agent:data) AND scope:telemetry) AND (area:all OR area:heating OR device:RHF-01)`
-- **`RHF-02` 时序块**：`((agent:human OR agent:data) AND scope:telemetry) AND (area:all OR device:RHF-02)`
-- **L1 常规巡检手册**：`((agent:human OR agent:maintenance) AND scope:knowledge) AND (clearance:L1 OR clearance:L2 OR clearance:L3)`
-- **L2 烟气联锁与热工诊断手册**：`((agent:human OR agent:maintenance) AND scope:knowledge) AND (clearance:L2 OR clearance:L3)`
-- **L3 涉密控冷配方与事故复盘**：`((agent:human OR agent:maintenance) AND scope:knowledge) AND (role:admin AND clearance:L3)`
+**撤权语义。** 权限版本变化时，网关按当前授权重验任务，清除受影响的密钥与明文缓存，按需重新签发。新旧密文的离线区分需要版本化策略与密钥轮换；仅更新数据库版本不能撤回已交付的旧私钥、密文副本或明文。实验分别记录在线拒绝、新密文保护与历史信封轮换的结果。
 
 ### 4.2 三智能体职责划分（Phase 3 扩展，平滑承接现有 20 项回归测试）
 
@@ -297,7 +281,7 @@ sequenceDiagram
 
 ### 4.4 分级加密 RAG 知识库设计（Phase 3）
 
-- 语料扩充为 6 份热轧运维文档（`L1` 2 份、`L2` 3 份、`L3` 1 份），切分为 18～24 个章节切片，原文 AES-256-GCM 加密后存于 MinIO / MongoDB；
+- 语料扩充为 6 份热轧运维文档（`L1` 2 份、`L2` 2 份、`L3` 2 份），按现有章节切分为 35 个切片，原文 AES-256-GCM 加密后存于 MinIO / MongoDB；
 - **先索引后解密（Index-Then-Decrypt）**：脱敏索引仅存设备代码、非敏感主题词项与轻量向量（内存缓存消除扫盘 IO）；检索召回 Top-4 候选信封后，逐切片以 `user#maintenance` 属性私钥经 ABE + AES-GCM 解密，授权切片送入模型，越级切片解密失败并在证据中明确提示“部分候选内容不可访问”。
 
 ---
@@ -320,16 +304,16 @@ sequenceDiagram
 3. **沙箱密文浏览与四场景攻防演示台（严格隔离在 `sandbox_*` 数据与实验私钥内）**：
    - **真实密文检视**：展示沙箱密文信封的策略头、ABE 密文摘要与 AES-GCM 密文摘要。验收同时直接检查密文仓字段和内容。
    - **场景 A（合法解密）**：实验私钥满足目标策略 $\Pi_{\text{exp}}$ → ABE 解封装得到正确 $\text{DEK}$ → Go 本地 AES-256-GCM 验证通过并输出明文摘要。
-   - **场景 B（跨用户越权）**：`sandbox_viewer_data`（仅含 `device:RHF-02`）强取 `RHF-01` 真实密文信封 → 策略不满足，返回 `⊥`（`DENY_POLICY`）。
+   - **场景 B（跨用户越权）**：`sandbox_viewer_data`（仅获 RHF-02 单机采样能力）强取 `RHF-01` 真实密文信封 → 策略不满足，返回 `⊥`（`DENY_POLICY`）。
    - **场景 C（跨智能体越权）**：`sandbox_op_maint` 强取时序密文 / `sandbox_op_data` 强取 L2 知识密文 → 策略不满足，返回 `⊥`（`DENY_POLICY`）。
    - **场景 D（严格抗合谋验证——独立双实验密钥）**：
-     - **目标策略**：$\Pi_{\text{exp}} = \text{agent:data} \land \text{scope:telemetry} \land \text{device:RHF-01}$
-     - **实验私钥 A（`sandbox_colluder_cap`，主体 $i_A$，随机向量 $\mathbf{o}_A$）**：属性集 $S_A = \{\text{agent:data}, \text{scope:telemetry}\}$
-     - **实验私钥 B（`sandbox_colluder_dev`，主体 $i_B$，随机向量 $\mathbf{o}_B$）**：属性集 $S_B = \{\text{device:RHF-01}\}$
+     - **目标策略**：$\Pi_{\text{exp}} = \text{actor:data} \land \text{cap:telemetry.read@dev:RHF-01}$
+     - **实验私钥 A（`sandbox_colluder_cap`，主体 $i_A$，随机向量 $\mathbf{o}_A$）**：属性集 $S_A = \{\text{actor:data}\}$
+     - **实验私钥 B（`sandbox_colluder_dev`，主体 $i_B$，随机向量 $\mathbf{o}_B$）**：属性集 $S_B = \{\text{cap:telemetry.read@dev:RHF-01}\}$
      - **三段严格验收条件**：
        1. 单独验证：$S_A \not\models \Pi_{\text{exp}}$ 且 $S_B \not\models \Pi_{\text{exp}}$，两把密钥各自调用均在策略检查阶段被拒绝（区分普通策略拒绝）；
-       2. 并集验证：前端与审计明确展示 $S_A \cup S_B = \{\text{agent:data}, \text{scope:telemetry}, \text{device:RHF-01}\} \models \Pi_{\text{exp}}$，属性拼合后已满足访问策略；
-       3. 密码运算验证：在密码层跳过策略拒绝并强行将私钥 A 的 $\{\mathbf{d}_{A,\text{agent:data}}, \mathbf{d}_{A,\text{scope:telemetry}}\}$ 与私钥 B 的 $\{\mathbf{d}_{B,\text{device:RHF-01}}\}$ 拼接代入 RCR-CP-ABE 解密公式；由于 $\mathbf{o}_A \neq \mathbf{o}_B$，干扰项 $\mathbf{c}\mathbf{o}_i$ 无法消去，无法恢复有效 $\text{DEK}$，Go 侧 AES-256-GCM **认证失败并拒绝输出明文**，记为 `DENY_COLLUSION`。
+       2. 并集验证：前端与审计明确展示 $S_A \cup S_B = \{\text{actor:data}, \text{cap:telemetry.read@dev:RHF-01}\} \models \Pi_{\text{exp}}$，属性拼合后已满足访问策略；
+       3. 密码运算验证：在密码层跳过策略拒绝并强行将私钥 A 的 $\{\mathbf{d}_{A,\text{actor:data}}\}$ 与私钥 B 的 $\{\mathbf{d}_{B,\text{cap:telemetry.read@dev:RHF-01}}\}$ 拼接代入 RCR-CP-ABE 解密公式；由于 $\mathbf{o}_A \neq \mathbf{o}_B$，干扰项 $\mathbf{c}\mathbf{o}_i$ 无法消去，无法恢复有效 $\text{DEK}$，Go 侧 AES-256-GCM **认证失败并拒绝输出明文**，记为 `DENY_COLLUSION`。
 
 ### 5.3 新增模块 ②：访问审计与性能评测（`/audit-bench`）
 
@@ -474,7 +458,7 @@ CREATE TABLE IF NOT EXISTS benchmark_runs (
 | **Phase 1A：复现算法** | 在 `crypto-service/` 建立 Python 3.11 项目。先实现 `src/rcr/ring.py` 和 `tests/test_ring.py`，然后完成 `src/rcr/sampling.py`、`src/rcr/policy.py`、`src/rcr/engine.py`。按 §3.2 的固定顺序选择实验参数，保存每档参数、试验结果与噪声余量。 | 在 `crypto-service` 运行 `python -m pytest -q`。环运算、短原像、SPM 重构、DEK 往返、属性拒绝和双实验密钥的合谋用例通过。输出参数筛选结果和可入库的实验配置。 |
 | **Phase 1B：单设备密文访问** | 在 `crypto-service/src/api.py` 接入 §6.1 的接口。在 `backend/router/thesis/routes.go` 加入密文读取，Go 服务代码负责 AES-GCM、MongoDB/MinIO 读写及审计。更新 `agent-service/src/bridge.ts` 与 `mcp.ts`，由现有历史、知识工具分别取得 `data`、`maintenance` 限定委派，本阶段复用现有模型编排。数据范围为本地 `RHF-01` 2026-11-08 采样和一份 L2 项目文档。 | 已获授权的 operator 经 MCP 读出该设备 288 个采样点的统计及授权文档摘要，并有 `ALLOW` 审计。viewer 的实验主体拿到同一批密文后，ABE 在相同输入策略下拒绝，记录 `DENY_POLICY`。同一测试还验证标签篡改和密码服务不可用时拒绝返回业务明文。该实验链路仅从密文仓加载选定资源。 |
 | **Phase 2：完成论文实验** | 在 `crypto-service/src/pairing_bsw07.py` 接入指定基线，按 §5.3 先跑固定工具序列，再跑真实问答。在前端落实 `/security` 的合法、跨用户、跨智能体、合谋四场景及 `/audit-bench` 的审计和结果导出。初轮对照实验复用 Phase 1B 的数据访问链路。双设备比较的测试语料另加同日 `IDF-01` 的密文块，两组使用相同数据、窗口和策略。 | 产出格维度、属性数、访问策略的独立对比结果，以及格 CP-ABE 与 BSW07 的智能体访问时延。提交原始 CSV/JSON、环境记录、失败率和互斥时延统计。四个实验场景均可复现。 |
-| **Phase 3：推广到全产线** | 将 8 台设备跨 8 个自然日的 64 个时序块、7 条告警记录及 6 份分级项目文档加密入库。在 `agent-service/src/runtime.ts` 拆分数据与运维角色，主控改用脱敏目录和委派工具。上线分级检索、权限感知的证据持久化和完整审计。 | 运行总览、时空回放、设备详情和智能体取数均经加密存储路径运行。跨角色数据越权、密文篡改及历史证据重新加载均有回归验证。两套引擎可使用最终链路复跑相同问题集。 |
+| **Phase 3：推广到全产线** | 将 10 台设备跨 8 个自然日的 80 个时序块、10 个设备告警包（共 7 条记录）及 6 份分级项目文档加密入库。在 `agent-service/src/runtime.ts` 拆分数据与运维角色，主控改用脱敏目录和委派工具。上线分级检索、权限感知的证据持久化和完整审计。 | 运行总览、时空回放、设备详情和智能体取数均经加密存储路径运行。跨角色数据越权、密文篡改及历史证据重新加载均有回归验证。两套引擎可使用最终链路复跑相同问题集。 |
 
 ### 第一轮开发任务
 

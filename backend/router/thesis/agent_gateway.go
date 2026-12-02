@@ -47,8 +47,17 @@ func (a *api) catalog(access thesis.Access, thresholds bool) []agentDevice {
 
 func (a *api) agentCatalog(c *gin.Context) {
 	devices := a.catalog(currentAccess(c), false)
-	ok(c, gin.H{"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
-		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "deviceCount": len(devices), "devices": devices})
+	catalog := gin.H{"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
+		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "deviceCount": len(devices), "devices": devices}
+	if c.MustGet("delegation").(delegationAssertion).Role == "coordinator" {
+		options, err := a.accounts.RequestableGroups(c.Request.Context())
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "暂时无法读取协查申请目录")
+			return
+		}
+		catalog["requestableGroupRoles"] = options
+	}
+	ok(c, catalog)
 }
 
 func (a *api) agentOverview(c *gin.Context) {

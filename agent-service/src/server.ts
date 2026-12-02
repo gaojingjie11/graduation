@@ -82,13 +82,14 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
       entry.clients.clear();
     };
     controller.signal.addEventListener('abort', closeRevokedStreams, { once: true });
+    const deadline = Date.now() + profile.timeoutSeconds * 1000;
     const timeout = setTimeout(() => controller.abort(new Error(`任务超过 ${profile.timeoutSeconds} 秒执行时限`)), profile.timeoutSeconds * 1000);
     entry.done = runTask(task, token, config, store, controller.signal,
       (text) => {
         if (controller.signal.aborted) return;
         entry.draft = text;
         publish(entry, 'draft', { text });
-      }, history, () => publish(entry), access.verify)
+      }, history, () => publish(entry), access.verify, deadline)
       .catch(async () => {
         if (controller.signal.reason === databaseInterrupted) {
           task.status = 'interrupted'; task.error = databaseInterrupted.message; task.thinkingActive = false;

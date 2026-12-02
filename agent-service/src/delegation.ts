@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { IndustrialClient } from './industrial.js';
 
 export type AgentRole = 'coordinator' | 'data' | 'maintenance';
-export type DelegatedAccess = { authorization: string; assertion: string; role: AgentRole };
+export type DelegatedAccess = { authorization: string; assertion: string; role: AgentRole; expiresAt: number };
 
 export async function loadDelegationKey(): Promise<Buffer> {
   let value = process.env.THESIS_DELEGATION_KEY;
@@ -19,11 +19,30 @@ export async function loadDelegationKey(): Promise<Buffer> {
   return Buffer.from(value, 'base64url');
 }
 
-export async function delegateTask(api: IndustrialClient, key: Buffer, authorization: string, username: string, taskId: string, role: AgentRole): Promise<DelegatedAccess> {
-  const exp = Math.floor(Date.now() / 1000) + 300;
+// Keep each task/role lease independent. Refresh ahead of a tool's 20-second timeout.
+export function taskCredentials(deadline: number, issue: (exp: number) => Promise<DelegatedAccess>,
+  now: () => number = Date.now): () => Promise<DelegatedAccess> {
+  let cached: DelegatedAccess | undefined;
+  let pending: Promise<DelegatedAccess> | undefined;
+  return async () => {
+    const time = now();
+    if (time >= deadline) throw new Error('任务已到执行时限');
+    const end = Math.ceil(deadline / 1000);
+    if (cached && (cached.expiresAt === end || cached.expiresAt * 1000 > time + 25000)) return cached;
+    if (!pending) {
+      const exp = Math.min(end, Math.floor(time / 1000) + 120);
+      pending = issue(exp).then(credentials => cached = credentials).finally(() => { pending = undefined; });
+    }
+    const credentials = await pending;
+    if (now() >= deadline) throw new Error('任务已到执行时限');
+    return credentials;
+  };
+}
+
+export async function delegateTask(api: IndustrialClient, key: Buffer, authorization: string, username: string, taskId: string, role: AgentRole, exp: number): Promise<DelegatedAccess> {
   const sessionHash = createHash('sha256').update(authorization).digest('hex');
   const body = Buffer.from(JSON.stringify({ username, taskId, agentRole: role, exp, sessionHash })).toString('base64url');
   const assertion = body + '.' + createHmac('sha256', key).update(body).digest('base64url');
   const { token } = await api.exchange(assertion);
-  return { authorization: 'Bearer ' + token, assertion, role };
+  return { authorization: 'Bearer ' + token, assertion, role, expiresAt: exp };
 }

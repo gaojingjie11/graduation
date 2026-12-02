@@ -22,7 +22,7 @@ npm start
 
 当前使用用户提供的百炼北京地域密钥，主控与专业 Agent 均为 `qwen-flash`。原 OnCall MiMo 凭证返回 401，`qwen-plus` 返回免费额度耗尽，切换后的 `qwen-flash` 已通过真实调用验证。实际计费及剩余额度以百炼账户设置为准。
 
-`local.json`、`models.local.yaml` 已加入 Git 忽略。本机文件权限为 0600。Go 与 Node 默认通过 `~/.local/state/industrial-thesis/delegation.key` 共享委派签名密钥，也可同时配置 `THESIS_DELEGATION_KEY_FILE` 或 `THESIS_DELEGATION_KEY`。MCP 子进程仅收到限时委派凭证。
+`local.json`、`models.local.yaml` 已加入 Git 忽略。本机文件权限为 0600。Go 与 Node 默认通过 `~/.local/state/industrial-thesis/delegation.key` 共享委派签名密钥，也可同时配置 `THESIS_DELEGATION_KEY_FILE` 或 `THESIS_DELEGATION_KEY`。登录会话使用单独的 `~/.local/state/industrial-thesis/session.key`（可通过 `THESIS_SESSION_KEY_FILE` 指定路径）。首次升级后需重新登录，后续重启沿用该密钥。每个任务和角色按需换取最长 120 秒的委派凭证，续签受当前授权和原任务截止时间约束。MCP 子进程仅收到本角色的限时委派凭证。
 
 ## API
 

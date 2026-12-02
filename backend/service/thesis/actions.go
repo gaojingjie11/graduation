@@ -238,12 +238,33 @@ func (a *Accounts) CreateProposal(ctx context.Context, user User, scope, taskID,
 	return action, err
 }
 
+// RequestableGroupRole contains public application labels only.
+type RequestableGroupRole struct {
+	GroupID   string `json:"groupId"`
+	GroupName string `json:"groupName"`
+	RoleID    string `json:"roleId"`
+	RoleName  string `json:"roleName"`
+}
+
+// A scoped request can target a device role, never a platform administration role.
+const requestableRolesSQL = `SELECT r.id, r.name FROM access_roles r WHERE r.id <> 'administrator'
+	AND NOT EXISTS (SELECT 1 FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
+	WHERE rp.role_id=r.id AND p.scope='platform')`
+
+func (a *Accounts) RequestableGroups(ctx context.Context) ([]RequestableGroupRole, error) {
+	rows, err := a.pool.Query(ctx, `SELECT g.id,g.name,r.id,r.name FROM asset_groups g CROSS JOIN (`+requestableRolesSQL+`) r ORDER BY g.id,r.id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[RequestableGroupRole])
+}
+
 func validateActionRecords(ctx context.Context, tx pgx.Tx, kind string, p ActionPayload) error {
 	var valid bool
 	var err error
 	switch kind {
 	case "request_access":
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM access_roles WHERE id=$1)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+requestableRolesSQL+`) r WHERE id=$1)
 			AND (CASE WHEN $2='' THEN EXISTS(SELECT 1 FROM asset_group_members WHERE device_code=$3)
 			ELSE EXISTS(SELECT 1 FROM asset_groups WHERE id=$2) END)`, p.RoleID, p.GroupID, p.DeviceCode).Scan(&valid)
 	case "approve_access_request":
@@ -335,6 +356,9 @@ func (a *Accounts) DecideProposal(ctx context.Context, user User, id string, app
 				return ErrInvalidAccess
 			}
 			if err := authorizeAction(access, action.Type, action.Payload); err != nil {
+				return err
+			}
+			if err := validateActionRecords(ctx, tx, action.Type, action.Payload); err != nil {
 				return err
 			}
 			value, err := executeAction(ctx, tx, user.Username, access, action.Type, action.Payload)
@@ -446,6 +470,9 @@ func reviewAccessRequest(ctx context.Context, tx pgx.Tx, actor, id, decision str
 		return nil, ErrActionConflict
 	}
 	if decision == "approved" {
+		if err := validateActionRecords(ctx, tx, "request_access", ActionPayload{RoleID: role, GroupID: group, DeviceCode: device}); err != nil {
+			return nil, err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO access_grants(username,role_id,group_id,device_code)
 			VALUES($1,$2,NULLIF($3,''),NULLIF($4,'')) ON CONFLICT DO NOTHING`, requester, role, group, device)
 		if err != nil {
