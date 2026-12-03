@@ -1,4 +1,6 @@
-const phases = ['storageMs', 'abeDecMs', 'aesDecMs', 'mcpTransportMs', 'llmMs'] as const;
+import type { VaultTrace } from './vault-trace.js';
+
+const phases = ['storageMs', 'keyIssueMs', 'abeDecMs', 'aesDecMs', 'mcpTransportMs', 'llmMs'] as const;
 type Phase = typeof phases[number];
 export type TimingBreakdown = Record<Phase | 'totalMs' | 'otherMs', number>;
 
@@ -6,7 +8,7 @@ export type TimingBreakdown = Record<Phase | 'totalMs' | 'otherMs', number>;
 export class TaskTiming {
   private readonly active = new Map<Phase, number>();
   private readonly durations: Record<Phase, number> = {
-    storageMs: 0, abeDecMs: 0, aesDecMs: 0, mcpTransportMs: 0, llmMs: 0,
+    storageMs: 0, keyIssueMs: 0, abeDecMs: 0, aesDecMs: 0, mcpTransportMs: 0, llmMs: 0,
   };
   private readonly started: number;
   private last: number;
@@ -41,12 +43,35 @@ export class TaskTiming {
     try { return await operation(); } finally { stop(); }
   }
 
+  async measureMcp<T>(operation: (trace: (value: VaultTrace) => void) => Promise<T>): Promise<T> {
+    const original = this.durations.mcpTransportMs;
+    const stop = this.begin('mcpTransportMs');
+    let trace: VaultTrace | undefined;
+    try {
+      return await operation(value => { trace = value; });
+    } finally {
+      stop();
+      if (trace) {
+        const abe = trace.abeAlgoMs + trace.abeRpcMs;
+        const issue = trace.keyIssueMs ?? 0;
+        const total = trace.storageMs + issue + abe + trace.aesDecMs;
+        const allocated = this.durations.mcpTransportMs - original;
+        const scale = total > 0 ? Math.min(1, allocated / total) : 0;
+        this.durations.mcpTransportMs -= total * scale;
+        this.durations.storageMs += trace.storageMs * scale;
+        this.durations.keyIssueMs += issue * scale;
+        this.durations.abeDecMs += abe * scale;
+        this.durations.aesDecMs += trace.aesDecMs * scale;
+      }
+    }
+  }
+
   snapshot(): TimingBreakdown {
     this.advance();
-    const totalMs = Math.round(this.last - this.started);
+    const totalMs = Math.round((this.last - this.started) * 1000) / 1000;
     const durations = { ...this.durations };
-    for (const phase of phases) durations[phase] = Math.floor(durations[phase]);
-    const otherMs = totalMs - Object.values(durations).reduce((sum, value) => sum + value, 0);
-    return { totalMs, otherMs, ...durations };
+    for (const phase of phases) durations[phase] = Math.floor(Math.max(0,durations[phase]) * 1000) / 1000;
+    const rest = totalMs - Object.values(durations).reduce((sum, value) => sum + value, 0);
+    return { totalMs, otherMs: Math.max(0, Number(rest.toFixed(3))), ...durations };
   }
 }

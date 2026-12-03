@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -16,13 +17,35 @@ import (
 )
 
 func main() {
+	handbook := flag.String("seed-phase1b", "", "seed the fixed vault slice from this L2 handbook and exit")
+	flag.Parse()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	vault, err := data.OpenVault(ctx)
+	if err != nil {
+		log.Fatal("initialize Phase 1B vault configuration failed")
+	}
+	defer func() {
+		if err := vault.Close(context.Background()); err != nil {
+			log.Print("close vault connection failed")
+		}
+	}()
+	if *handbook != "" {
+		raw, err := os.ReadFile(*handbook)
+		if err != nil {
+			log.Fatal("read Phase 1B handbook failed")
+		}
+		if err := vault.Seed(ctx, data.NewDataset(), raw); err != nil {
+			log.Fatalf("seed Phase 1B vault: %v", err)
+		}
+		log.Print("Phase 1B seed complete")
+		return
+	}
 	cfg := viper.New()
 	cfg.SetConfigFile("config/accounts.local.yaml")
 	if err := cfg.ReadInConfig(); err != nil {
 		log.Fatalf("read local account database configuration: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	dsn := cfg.GetString("postgres.dsn")
 	if override := os.Getenv("THESIS_PG_DSN"); override != "" {
 		dsn = override
@@ -47,7 +70,7 @@ func main() {
 		}
 	}
 	gin.SetMode(gin.ReleaseMode)
-	engine, err := thesis.NewEngine(accounts)
+	engine, err := thesis.NewEngine(accounts, vault)
 	if err != nil {
 		log.Fatalf("initialize replay API: %v", err)
 	}

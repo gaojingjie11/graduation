@@ -46,7 +46,7 @@
           </div>
           <dl>
             <div><dt>{{ thresholdLabel(detail.direction) }}</dt><dd class="mono">{{ formatValue(detail.threshold) }} {{ detail.unit }}</dd></div>
-            <div><dt>{{ detail.direction === "above" ? "超出" : "偏低" }}</dt><dd class="mono">{{ formatValue(Math.abs(detail.value - detail.threshold)) }} {{ detail.unit }}</dd></div>
+            <div><dt>{{ detail.direction === "above" ? "超出" : "偏低" }}</dt><dd class="mono">{{ formatValue(detail.value === undefined ? undefined : Math.abs(detail.value - detail.threshold)) }} {{ detail.unit }}</dd></div>
           </dl>
         </div>
         <section v-if="canReadHistory" class="event-chart" aria-label="越限过程">
@@ -195,6 +195,8 @@ const chart = computed<EChartsOption | undefined>(() => {
     Number.isFinite(point.values[event.metric]) ? [[Date.parse(point.time), point.values[event.metric]]] : [],
   );
   if (!rows.length) return;
+  const occurredAt = Date.parse(event.occurredAt);
+  const trigger = event.value ?? rows.find(([time]) => time === occurredAt)?.[1];
   const vals = rows.map(([, v]) => v);
   const low = Math.min(...vals, event.threshold);
   const high = Math.max(...vals, event.threshold);
@@ -240,7 +242,7 @@ const chart = computed<EChartsOption | undefined>(() => {
       },
       markPoint: {
         symbol: "circle", symbolSize: 9, itemStyle: { color, borderColor: "#ffffff", borderWidth: 1.5 }, label: { show: false },
-        data: [{ name: "告警触发", coord: [Date.parse(event.occurredAt), event.value] }],
+        data: trigger === undefined ? [] : [{ name: "告警触发", coord: [occurredAt, trigger] }],
       },
     }],
   };

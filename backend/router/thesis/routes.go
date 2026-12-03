@@ -45,6 +45,7 @@ type accountStore interface {
 }
 
 type api struct {
+	vault         vaultReader
 	dataset       thesis.Dataset
 	accounts      accountStore
 	key           []byte
@@ -52,7 +53,7 @@ type api struct {
 }
 
 // NewEngine builds the replay API using persisted platform accounts.
-func NewEngine(accounts accountStore) (*gin.Engine, error) {
+func NewEngine(accounts accountStore, vault vaultReader) (*gin.Engine, error) {
 	delegationKey, err := LoadDelegationKey()
 	if err != nil {
 		return nil, err
@@ -64,11 +65,24 @@ func NewEngine(accounts accountStore) (*gin.Engine, error) {
 	if bytes.Equal(key, delegationKey) {
 		return nil, errors.New("session and delegation signing keys must be distinct")
 	}
-	return newEngine(accounts, delegationKey, key)
+	return newEngine(accounts, delegationKey, key, vault)
 }
 
-func newEngine(accounts accountStore, delegationKey, key []byte) (*gin.Engine, error) {
-	a := api{dataset: thesis.NewDataset(), accounts: accounts, key: key, delegationKey: delegationKey}
+func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultReader) (*gin.Engine, error) {
+	dataset := thesis.NewDataset()
+	if vault != nil {
+		code := thesis.ReheatFurnace1Code
+		dataset.History[code] = slices.DeleteFunc(dataset.History[code], func(point thesis.Point) bool {
+			return thesis.IsVaultTime(code, point.Time)
+		})
+		for index := range dataset.Alerts {
+			alert := &dataset.Alerts[index]
+			if thesis.IsVaultTime(alert.DeviceCode, alert.OccurredAt) {
+				alert.Value = 0
+			}
+		}
+	}
+	a := api{vault: vault, dataset: dataset, accounts: accounts, key: key, delegationKey: delegationKey}
 	engine := gin.New()
 	if err := engine.SetTrustedProxies(nil); err != nil {
 		return nil, err
@@ -87,7 +101,8 @@ func newEngine(accounts accountStore, delegationKey, key []byte) (*gin.Engine, e
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
 	secure.GET("/overview", requirePermission(thesis.ReadAssets), a.overview)
 	secure.GET("/devices", requirePermission(thesis.ReadAssets), a.devices)
-	secure.GET("/devices/:code/history", requirePermission(thesis.ReadTelemetry), a.history)
+	secure.GET("/devices/:code/history", a.history)
+	secure.GET("/knowledge/search", func(c *gin.Context) { a.knowledgeSearch(c, "human") })
 	secure.GET("/alerts", requirePermission(thesis.ReadAlarms), a.alerts)
 	secure.GET("/alerts/:id", requirePermission(thesis.ReadAlarms), a.alert)
 	agent := routes.Group("/agent", a.requireDelegation)
@@ -96,6 +111,7 @@ func newEngine(accounts accountStore, delegationKey, key []byte) (*gin.Engine, e
 	agent.GET("/devices/:code/history", agentRole("data"), func(c *gin.Context) { a.writeHistory(c, true) })
 	agent.GET("/diagnose/:code", agentRole("data"), a.diagnose)
 	agent.GET("/knowledge-access", agentRole("maintenance"), a.knowledgeAccess)
+	agent.GET("/knowledge/search", agentRole("maintenance"), func(c *gin.Context) { a.knowledgeSearch(c, "maintenance") })
 	registerActions(secure, agent, &a)
 	registerAccessAdministration(secure, accounts, a.dataset.Devices)
 	return engine, nil
@@ -290,6 +306,9 @@ func (a *api) writeOverview(c *gin.Context, agent bool) {
 	for _, device := range devices {
 		if access.Allows(device.Code, thesis.ReadTelemetry) {
 			sampleCount += len(a.dataset.History[device.Code])
+			if a.vault != nil && device.Code == thesis.ReheatFurnace1Code {
+				sampleCount += 288
+			}
 		}
 		if device.Status == "normal" {
 			normal++
@@ -299,7 +318,7 @@ func (a *api) writeOverview(c *gin.Context, agent bool) {
 		"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
 		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "sampleCount": sampleCount,
 		"deviceCount": len(devices), "normalCount": normal, "alertCount": len(alerts),
-		"devices": devices, "alerts": alerts,
+		"devices": devices, "alerts": a.publicAlerts(alerts),
 	})
 }
 
@@ -326,21 +345,20 @@ func (a *api) writeHistory(c *gin.Context, agent bool) {
 		fail(c, http.StatusNotFound, "未找到设备")
 		return
 	}
-	access := currentAccess(c)
-	if !access.AllowsTelemetry(code, agent) {
-		fail(c, http.StatusForbidden, "当前账号无权读取该设备")
-		return
-	}
 	start, end, valid := a.historyBounds(c)
 	if !valid {
 		return
 	}
-	points := make([]thesis.Point, 0)
-	for _, point := range a.dataset.History[code] {
-		if !point.Time.Before(start) && !point.Time.After(end) {
-			points = append(points, point)
-		}
+	if !currentAccess(c).AllowsTelemetry(code, agent) && (a.vault == nil || !thesis.IsVaultWindow(code, start, end)) {
+		fail(c, http.StatusForbidden, "当前账号无权读取该设备")
+		return
 	}
+	points, err := a.historyPoints(c, code, start, end)
+	if err != nil {
+		vaultError(c, err)
+		return
+	}
+
 	ok(c, points)
 }
 
@@ -357,7 +375,7 @@ func (a *api) alerts(c *gin.Context) {
 	for i := range alerts {
 		applyDisposition(&alerts[i], states[alerts[i].ID])
 	}
-	ok(c, alerts)
+	ok(c, a.publicAlerts(alerts))
 }
 
 func applyDisposition(alert *thesis.Alert, state thesis.AlertDisposition) {
@@ -381,7 +399,7 @@ func (a *api) alert(c *gin.Context) {
 			return
 		}
 		applyDisposition(&alert, states[alert.ID])
-		ok(c, alert)
+		ok(c, a.publicAlert(alert))
 		return
 	}
 	fail(c, http.StatusNotFound, "未找到告警")

@@ -81,7 +81,8 @@ export function industrialTools(api: IndustrialClient) {
           const result=await api.diagnose(leftCode,{metric:leftMetric,peerCode:rightCode,peerMetric:rightMetric,...window});
           return {kind:'diagnostic',title,source:'Go 受控诊断',summary:'已比较两通道越限先后',...result,...window};
         }
-        const [l,r]=await Promise.all([api.history(leftCode,window.from,window.to),api.history(rightCode,window.from,window.to)]);
+        const l=await api.history(leftCode,window.from,window.to);
+        const r=leftCode===rightCode ? l : await api.history(rightCode,window.from,window.to);
         const leftStats=metricSummary(l,leftMetric,lm.threshold,lm.direction),rightStats=metricSummary(r,rightMetric,rm.threshold,rm.direction);
         const timing=correlateWithLag(l,leftMetric,r,rightMetric);
         if (timing.alignedSamples<2) throw new IndustrialToolError('NO_SAMPLES');
@@ -122,7 +123,14 @@ export function maintenanceTools(api: IndustrialClient) {
     defineTool('search_knowledge','检索分级运维规程','在核验后的设备范围内查询规程。',
       Type.Object({focus,deviceCodes:limitDevices},strict),async ({focus,deviceCodes})=>{
         const {devices}=await api.knowledgeAccess(deviceCodes);
-        const result=await searchMaintenanceKnowledge(focus,deviceCodes,devices);
+        const encrypted=await api.searchVaultKnowledge(focus, deviceCodes);
+        const local=await searchMaintenanceKnowledge(focus,deviceCodes,devices);
+        const result={
+          chunks:[...encrypted.chunks,...local.chunks].slice(0,4),
+          lockedHighClearanceCount:encrypted.lockedHighClearanceCount+local.lockedHighClearanceCount,
+          lockedTelemetryCount:encrypted.lockedTelemetryCount,
+          requiredClearance:[encrypted.requiredClearance,local.requiredClearance].filter(Boolean).sort()[0],
+        };
         return {kind:'knowledge',title:'运维规程检索',source:'热轧分级运维规程',
           summary:result.chunks.length ? `命中 ${result.chunks.length} 个授权章节` : '当前范围内无可引用规程',
           ...result};

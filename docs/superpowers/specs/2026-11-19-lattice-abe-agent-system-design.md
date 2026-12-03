@@ -33,7 +33,7 @@
 | :--- | :--- | :--- | :--- |
 | **第一步：基础工业数据平台** | 热轧产线三维可视化、设备孪生、趋势与告警管理 | 前端 95% 完成；Go 后端 75% 完成；存储层 35%（内存明文） | 补齐 MongoDB + MinIO 密文态持久化存储，修复领域元数据缺口与 JWT 持久化，收口明文出口 |
 | **第二步：多智能体智慧平台** | 引入 Agent、MCP、RAG，实现可核验异常诊断 | 三角色、MCP 委派、动作提案、五轮工作记忆与六份分级手册已上线 | 在现有角色边界上接入密文数据与分级加密检索 |
-| **第三步：格 ABE 安全访问与评测平台** | 密文落盘、双维属性控制、越权/抗合谋验证、格 ABE vs 双线性对评测 | 已验证离线单日时序信封 | 将离线切片接入在线读路径，再扩展至全产线、双线性对照与评测页面 |
+| **第三步：格 ABE 安全访问与评测平台** | 密文落盘、双维属性控制、越权/抗合谋验证、格 ABE vs 双线性对评测 | 已接入单日采样与一份 L2 手册的在线切片 | 扩展至全产线、双线性对照与评测页面 |
 
 ### 1.2 核心设计原则
 
@@ -152,7 +152,7 @@ flowchart TB
 
 #### 第一阶段实测
 
-离线入口 `go run ./cmd/abe-slice` 写入并重新读取 RHF-01 的 2026-11-08 采样信封。授权的 human 和 data 主体恢复了 288 条完整采样，缺授权的 data、maintenance 和 coordinator 收到 `DENY_POLICY`。当前单日密文路径严格拒绝无采样权的主体。需要保留降级诊断时，使用独立生成并授权的定性诊断信封。在线历史 API 当前仍使用明文回放。参数、命令与采样器限制见 [实验说明](../../../crypto-service/README.md)。
+离线入口 `go run ./cmd/abe-slice` 写入并重新读取 RHF-01 的 2026-11-08 采样信封。授权的 human 和 data 主体恢复了 288 条完整采样，缺授权的 data、maintenance 和 coordinator 收到 `DENY_POLICY`。当前单日密文路径严格拒绝无采样权的主体。需要保留降级诊断时，使用独立生成并授权的定性诊断信封。Phase 1B 将该日接入常规历史 API，并增加一份 L2 加密手册。其余历史日、告警包与其余手册按后续阶段覆盖。参数、命令与采样器限制见 [实验说明](../../../crypto-service/README.md)，在线接口与运行方法见 [Phase 1B 记录](../plans/2026-12-03-phase1b-online-vault.md)。
 
 #### 参数筛选、正确性验收与结果表述
 
@@ -258,7 +258,7 @@ sequenceDiagram
     DataA->>Go: MCP query_metric_history / compare_metrics (Bearer + 签名委派凭证 role=data)
     Go->>Go: 验签 JWT + 委派断言 -> 绑定主体私钥句柄 keyId(user, data)
     Go->>Vault: 读取对应日期 CiphertextEnvelope (计 storageMs)
-    Go->>Crypto: POST /crypto/decaps (paramsId, keyId, abeCiphertext)
+    Go->>Crypto: POST /crypto/decaps (paramsId, keyId, payload)
     alt 属性满足策略 (如 operator#data)
         Crypto-->>Go: 返回 32B DEK + abeAlgoMs (计 abeDecMs)
         Go->>Go: 本地 AES-256-GCM 解密校验 AAD/Tag (计 aesDecMs) + 写审计(ALLOW)
@@ -354,10 +354,10 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 | `GET` | `/healthz` | 无 | 状态、已启用引擎、曲线与密码库精确版本信息 |
 | `POST` | `/crypto/setup` | `{ scheme, params, universe }` | `{ paramsId, scheme, curveOrRing, libVersion, serialization, pkBytes, setupMs }` |
-| `POST` | `/crypto/extract` | `{ paramsId, subjectId, attributes: string[], isSandbox }` | `{ keyId, subjectId, attributes, skBytes, oHash, extractMs }` |
+| `POST` | `/crypto/extract`（签发进程） | `{ paramsId, subjectId, revision, attributes: string[] }` | `{ keyId, paramsId, subjectId, revision, attributes, skBytes, oHash, extractMs }` |
 | `POST` | `/crypto/spm-preview` | `{ policyExpr }` | `{ ast, matrix: number[][], rowAttrs: string[], rows, cols }` |
 | `POST` | `/crypto/encaps` | `{ paramsId, policyExpr, dekB64 }` | `{ abeCiphertext, abeCtBytes, abeEncMs }` |
-| `POST` | `/crypto/decaps` | `{ paramsId, keyId, abeCiphertext }` | `{ ok, reason?, dekB64?, abeAlgoMs }` |
+| `POST` | `/crypto/decaps`（解封进程） | 可信 Go 传入权限版本头与 `{ paramsId, keyId, payload: { policy, ciphertext } }` | `{ dek, abeAlgoMs }` 与签发元数据，策略拒绝为 HTTP 403 |
 | `POST` | `/crypto/decaps-collusion-test` | `{ paramsId, keyIdA, keyIdB, abeCiphertext }`（仅限 `isSandbox=true`） | `{ policySatisfiedByA, policySatisfiedByB, policySatisfiedByUnion, recoveredDekB64?, abeAlgoMs }` |
 | `POST` | `/crypto/benchmark` | `{ mode: 'dimension' \| 'attributes' \| 'compare_pairing', config }` | 含均值/P50/P95、原始字节数与库版本元数据的评测结果 |
 
@@ -376,7 +376,7 @@ sequenceDiagram
 ### 6.3 Node.js 智能体服务（`agent-service`，`127.0.0.1:8093`）
 
 - 签发并向 MCP 子进程传递短时效 `X-Agent-Delegation` 签名断言（绑定 `username + taskId + agentRole + exp`）；
-- `Task.timingBreakdown` 记录严格互不重叠的 `llmMs`、`mcpTransportMs`、`storageMs`、`abeDecMs`（含 `abeAlgoMs` / `abeRpcMs`）、`aesDecMs`、`otherMs`、`totalMs`；
+- `Task.timingBreakdown` 记录严格互不重叠的 `llmMs`、`mcpTransportMs`、`storageMs`、`keyIssueMs`、`abeDecMs`（含 `abeAlgoMs` / `abeRpcMs`）、`aesDecMs`、`otherMs`、`totalMs`；
 - Phase 3 将 `Actor` 扩展为 `'coordinator' | 'data' | 'maintenance'`。Phase 2 新增管理员专用端到端基准接口 `POST /api/agent/benchmark/run` 输出 P50、P95、失败率与调用次数。
 
 ### 6.4 PostgreSQL 新增核心表（`industrial_thesis`）

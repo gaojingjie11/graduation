@@ -90,8 +90,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       async (_args,toolSignal)=>{
         if (evidence) throw new Error('本次委派已取得工具结果');
         const bridge=await getBridge(role);
-        const payload=await timing.measure('mcpTransportMs', () =>
-          bridge.call(name,args,toolSignal ? AbortSignal.any([signal,toolSignal]) : signal)) as Record<string,unknown>;
+        const payload=await timing.measureMcp(onTrace =>
+          bridge.call(name,args,toolSignal ? AbortSignal.any([signal,toolSignal]) : signal,onTrace)) as Record<string,unknown>;
         signal.throwIfAborted();
         const { chunks,...rest }=payload;
         const safe=role==='maintenance' && Array.isArray(chunks)

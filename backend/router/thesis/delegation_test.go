@@ -6,22 +6,23 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/golang-jwt/jwt/v4"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	data "ruitong-new-service/service/thesis"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v4"
+
+	data "ruitong-new-service/service/thesis"
 )
 
 var testKey = bytes.Repeat([]byte("t"), 32)
 
 func testEngine(store accountStore) (*gin.Engine, error) {
-	return newEngine(store, testKey, bytes.Repeat([]byte("s"), 32))
+	return newEngine(store, testKey, bytes.Repeat([]byte("s"), 32), nil)
 }
 
 func scopedRequest(engine *gin.Engine, method, path, token, assertion string) *httptest.ResponseRecorder {
@@ -61,7 +62,7 @@ func TestSessionKeySurvivesEngineRestart(t *testing.T) {
 	path := filepath.Join(dir, "session.key")
 	t.Setenv("THESIS_SESSION_KEY_FILE", path)
 	store := testAccounts{"member": data.User{Username: "member"}}
-	_, err := NewEngine(store)
+	_, err := NewEngine(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestSessionKeySurvivesEngineRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := NewEngine(store)
+	second, err := NewEngine(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +86,11 @@ func TestSessionKeySurvivesEngineRestart(t *testing.T) {
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewEngine(store); err == nil {
+	if _, err := NewEngine(store, nil); err == nil {
 		t.Fatal("accepted world-readable key")
 	}
 	t.Setenv("THESIS_SESSION_KEY", base64.RawURLEncoding.EncodeToString(testKey))
-	if _, err := NewEngine(store); err == nil {
+	if _, err := NewEngine(store, nil); err == nil {
 		t.Fatal("accepted shared signing keys")
 	}
 }

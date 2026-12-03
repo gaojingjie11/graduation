@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fileURLToPath } from 'node:url';
 import { IndustrialToolError, toolErrorCode } from './tool-errors.js';
+import { vaultTrace, vaultTraceKey, type VaultTrace } from './vault-trace.js';
 import { serviceRoot } from './config.js';
 import type { DelegatedAccess } from './delegation.js';
 
@@ -25,12 +26,14 @@ export class McpBridge {
     await this.client.connect(this.transport);
     return (await this.client.listTools()).tools.map((tool) => tool.name);
   }
-  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal, onVaultTrace?: (trace: VaultTrace) => void): Promise<unknown> {
     const result = await this.client.callTool({ name, arguments: args }, undefined, { signal, timeout: 20000 })
       .catch(() => {
         signal?.throwIfAborted();
         throw new IndustrialToolError('UNAVAILABLE');
       });
+    const timing = vaultTrace(result._meta?.[vaultTraceKey]);
+    if (timing) onVaultTrace?.(timing);
     if (result.isError) {
       const details = result.structuredContent;
       const code = details && typeof details === 'object' && 'code' in details ? details.code : undefined;

@@ -1,3 +1,5 @@
+import { vaultTrace, type VaultTrace } from './vault-trace.js';
+import type { KnowledgeResult } from './knowledge.js';
 import { IndustrialToolError } from './tool-errors.js';
 import type { DelegatedAccess } from './delegation.js';
 export class HttpError extends Error {
@@ -29,7 +31,7 @@ export interface Proposal {
 }
 export class IndustrialClient {
   constructor(private baseUrl: string, private token: string, private signal?: AbortSignal, private assertion?: string,
-    private credentials?: () => Promise<DelegatedAccess>) {}
+    private credentials?: () => Promise<DelegatedAccess>, private onVaultTrace?: (trace: VaultTrace) => void) {}
   get<T>(path: string, params?: Record<string, string>) { return this.request<T>('GET', path, params); }
   private async request<T>(method: string, path: string, params?: Record<string, string>, data?: unknown, assertion = this.assertion): Promise<T> {
     const url = new URL(this.baseUrl + path);
@@ -48,6 +50,12 @@ export class IndustrialClient {
       if (this.signal?.aborted) throw error;
       throw new HttpError(503, '无法连接本机工业数据服务');
     }
+    const timing = response.headers.get('X-Thesis-Vault-Timing');
+    if (timing && this.onVaultTrace) {
+      let trace: VaultTrace | undefined;
+      try { trace = vaultTrace(JSON.parse(timing)); } catch { /* Invalid instrumentation cannot change business results. */ }
+      if (trace) this.onVaultTrace(trace);
+    }
     const body = await response.json() as { data: T; message: string };
     if (!response.ok) throw new HttpError(response.status, body.message || '工业接口请求失败');
     return body.data;
@@ -61,6 +69,9 @@ export class IndustrialClient {
     return this.get<Record<string, unknown>>('/agent/diagnose/' + encodeURIComponent(code), params);
   }
   knowledgeAccess(codes: string[]) { return this.get<{devices: Record<string,AccessLevel>}>('/agent/knowledge-access', {devices: codes.join(',')}); }
+  searchVaultKnowledge(focus: string, codes: string[]) {
+    return this.get<KnowledgeResult>('/agent/knowledge/search', {focus, devices: codes.join(',')});
+  }
   records(kind: string) { return this.get<Record<string, unknown>[]>('/agent/records/' + encodeURIComponent(kind)); }
   propose(actionType: string, payload: Record<string, unknown>) {
     return this.request<Proposal>('POST','/agent/proposals',undefined,{actionType,payload});

@@ -13,7 +13,7 @@ function terms(text: string): Set<string> {
   return new Set(words.flatMap((word) => /^[\u4e00-\u9fff]+$/.test(word)
     ? Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)) : [word]).filter(word => !common.has(word)));
 }
-export interface KnowledgeResult { chunks: KnowledgeChunk[]; lockedHighClearanceCount: number; requiredClearance?: string }
+export interface KnowledgeResult { chunks: KnowledgeChunk[]; lockedHighClearanceCount: number; lockedTelemetryCount?: number; requiredClearance?: string }
 const focusTerms: Record<MaintenanceTask['focus'], string> = {
   '异常机理': '异常机理 根因 越限 转速 炉温 烟道静压 流量 压力 电流 故障树',
   '联锁核查': '联锁核查 保护 许可 报警反馈 联锁信号 故障树 排查顺序',
@@ -25,7 +25,7 @@ export function searchMaintenanceKnowledge(focus: MaintenanceTask['focus'], code
   const topic=focusTerms[focus];
   const equipment=codes.flatMap(code=>[code,aliases[code]??'']).join(' ');
   return searchScopedKnowledge(topic+' '+equipment,codes,access,undefined,
-    {topic,includeGeneral:focus==='现场SOP'||focus==='应急处置'});
+    {topic,includeGeneral:focus==='现场SOP'||focus==='应急处置', skipVault:true});
 }
 const aliases: Record<string,string> = {
   'RHF-01':'一号加热炉 1号炉 步进梁 炉温', 'RHF-02':'二号加热炉 2号炉 步进梁 炉温',
@@ -44,10 +44,11 @@ function frequency(text: string) {
   return tokens;
 }
 
-async function readChunks(root: string): Promise<SearchChunk[]> {
+async function readChunks(root: string, skipVault: boolean): Promise<SearchChunk[]> {
   const result: SearchChunk[] = [];
   const files = (await readdir(root)).filter(file => /^0[1-6]-.+\.md$/.test(file)).sort();
   for (const file of files) {
+    if (skipVault && file === '03-l2-furnace-flue-interlock.md') continue;
     const text = await readFile(resolve(root,file),'utf8');
     const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);
     if (!match) throw new Error('运维手册缺少分级元数据');
@@ -74,11 +75,11 @@ async function readChunks(root: string): Promise<SearchChunk[]> {
 }
 
 export async function searchScopedKnowledge(query: string, requested: string[], access: Record<string,AccessLevel>,
-  root=resolve(serviceRoot,'knowledge'), focus?:{topic:string;includeGeneral:boolean}): Promise<KnowledgeResult> {
+  root=resolve(serviceRoot,'knowledge'), focus?:{topic:string;includeGeneral:boolean;skipVault?:boolean}): Promise<KnowledgeResult> {
   const scope = new Set(requested);
   const wanted = terms(query);
   const topic = focus ? terms(focus.topic) : new Set<string>();
-  const corpus = (await readChunks(root)).filter(chunk=>chunk.devices.every(code=>
+  const corpus = (await readChunks(root,focus?.skipVault ?? false)).filter(chunk=>chunk.devices.every(code=>
     scope.has(code) && Object.hasOwn(access,code) && (!chunk.telemetry || access[code].telemetry === true)));
   const avg = corpus.reduce((sum,chunk)=>sum+chunk.length,0)/Math.max(1,corpus.length) || 1;
   const idf = new Map([...wanted].map(word=>{

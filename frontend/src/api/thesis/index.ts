@@ -40,7 +40,7 @@ export interface Alert {
   severity: Exclude<DeviceStatus, "normal">;
   occurredAt: string;
   metric: string;
-  value: number;
+  value?: number;
   threshold: number;
   unit: string;
   direction: ThresholdDirection;

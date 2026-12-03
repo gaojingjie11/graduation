@@ -125,7 +125,10 @@
                 </td>
                 <td class="number mono">{{ thresholdLabel(alert.direction) }} {{ formatValue(alert.threshold) }} <small>{{ alert.unit }}</small></td>
                 <td class="number mono" :class="alert.severity === 'critical' ? 'breach-crit' : 'breach'">
-                  {{ alert.direction === "above" ? "+" : "-" }}{{ formatValue(Math.abs(alert.value - alert.threshold)) }} <small>{{ alert.unit }}</small>
+                  <template v-if="alert.value !== undefined">
+                    {{ alert.direction === "above" ? "+" : "-" }}{{ formatValue(Math.abs(alert.value - alert.threshold)) }} <small>{{ alert.unit }}</small>
+                  </template>
+                  <template v-else>—</template>
                 </td>
                 <td class="guidance-cell">{{ alert.action }}</td>
                 <td class="actions-col">

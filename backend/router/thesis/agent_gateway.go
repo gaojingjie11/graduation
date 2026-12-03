@@ -67,7 +67,7 @@ func (a *api) agentOverview(c *gin.Context) {
 	for _, alert := range a.visibleAlerts(access, true) {
 		item := gin.H{"id": alert.ID, "deviceCode": alert.DeviceCode, "deviceName": alert.DeviceName, "title": alert.Title,
 			"severity": alert.Severity, "occurredAt": alert.OccurredAt, "metric": alert.Metric, "direction": alert.Direction}
-		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) {
+		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) && (a.vault == nil || !thesis.IsVaultTime(alert.DeviceCode, alert.OccurredAt)) {
 			item["value"], item["threshold"], item["unit"] = alert.Value, alert.Threshold, alert.Unit
 		}
 		alerts = append(alerts, item)
@@ -110,13 +110,23 @@ func (a *api) diagnose(c *gin.Context) {
 	if !valid {
 		return
 	}
-	result, breach := thesis.Diagnose(code, metric, a.dataset.History[code], from, to)
+	points, err := a.historyPoints(c, code, from, to)
+	if err != nil {
+		vaultError(c, err)
+		return
+	}
+	result, breach := thesis.Diagnose(code, metric, points, from, to)
 	if peerCode := c.Query("peerCode"); peerCode != "" {
 		peerMetric, allowed := a.diagnosticMetric(c, peerCode, c.Query("peerMetric"))
 		if !allowed {
 			return
 		}
-		peer, peerBreach := thesis.Diagnose(peerCode, peerMetric, a.dataset.History[peerCode], from, to)
+		peerPoints, err := a.historyPoints(c, peerCode, from, to)
+		if err != nil {
+			vaultError(c, err)
+			return
+		}
+		peer, peerBreach := thesis.Diagnose(peerCode, peerMetric, peerPoints, from, to)
 		sequence := "insufficient"
 		switch {
 		case breach.IsZero() || peerBreach.IsZero():
@@ -147,7 +157,7 @@ func (a *api) knowledgeAccess(c *gin.Context) {
 	}
 	levels := make(map[string]authorization, len(codes))
 	for _, code := range codes {
-		if !access.Allows(code, thesis.UseAnalysis) || !access.Allows(code, thesis.ReadAssets) {
+		if !access.AllowsKnowledge(code) {
 			fail(c, http.StatusForbidden, "当前账号无权查询该设备规程")
 			return
 		}

@@ -34,7 +34,7 @@ npm run dev
 
 ### 当前后台运行方式
 
-本机可通过 `launchctl submit` 独立运行三个应用，任务标签为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用 Vite thesis 配置，Agent 使用 `dist/server.js`。更新 Go 或 Agent 源码后需重建并重启对应进程。
+本机可通过 `launchctl submit` 独立运行 Go、Agent、前端和密码服务，任务标签分别为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend` 和 `local.industrial-thesis.crypto`。密码服务还包含单独的签发进程 `local.industrial-thesis.crypto-signing`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用 Vite thesis 配置，Agent 使用 `dist/server.js`。更新 Go 或 Agent 源码后需重建并重启对应进程。
 
 这些任务属于当前登录会话。停止独立后台任务可执行 `launchctl remove <任务标签>`，随后可按上面的命令手动启动。
 
@@ -53,12 +53,12 @@ npm start
 
 智能分析页支持连续追问、会话切换、停止生成、低／中／高思考强度、删除恢复及会话记忆面板。会话保存在 `agent_conversations`，每轮问题与回复仍保存在关联任务中；原分析记录已保留为独立会话。消息通过鉴权 SSE 流式展示，点击当前或历史证据编号可打开出处、执行过程和采样趋势图。会话、任务、删除记录及摘要均按账号隔离；模型默认使用本会话最近五轮，早期记录通过归档工具按需查阅。每个会话的记忆同时受账号与权限指纹约束。产品文案与动态来源显示已规范，原始采样数值和用户输入保留。
 
-模型密钥位于被 Git 忽略、权限为 0600 的私有配置。热轧手册按设备和 L1–L3 分级，采用 BM25 检索。设备采样由 Go 回放提供。配置和接口见 [Agent 服务说明](agent-service/README.md)。
+模型密钥位于被 Git 忽略、权限为 0600 的私有配置。热轧手册按设备和 L1–L3 分级。加热炉联锁手册由 Go 从密文仓检索，其余手册由 BM25 检索。配置和接口见 [Agent 服务说明](agent-service/README.md)。
 
 ## 数据与环境
 
-- Go 入口仅监听 `127.0.0.1:8092`，前端将同源的 `/api/thesis` 请求代理到该地址。两端运行时均只使用本机。账号查询接入本机 PostgreSQL 的 `industrial_thesis.users`。设备样例仍由内存生成。MongoDB、Redis、MQTT 和 MinIO 的业务接入尚待开发，`backend/config/conf.yaml` 不含商用配置。
-- 数据在 Go 进程内存中生成。10 台设备、20 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 20,160 个设备采样点、40,320 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
+- Go 入口仅监听 `127.0.0.1:8092`，前端将同源的 `/api/thesis` 请求代理到该地址。两端运行时均只使用本机。账号、权限、Agent 会话和密文访问审计接入本机 PostgreSQL 的 `industrial_thesis`。MongoDB 与 MinIO 承载 [Phase 1B 密文切片](docs/superpowers/plans/2026-12-03-phase1b-online-vault.md)。
+- RHF-01 在 2026-11-08 的 288 点由 AES-GCM 信封提供，其他时段继续使用内存回放。全量回放包含 10 台设备、20 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 20,160 个设备采样点、40,320 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
 - 两台步进梁加热炉的温度曲线和上限整体增加 390 °C，原压力曲线作为烟道静压演示。引风机沿用原转速与电流序列。趋势与告警引用同一采样源，工艺示意、读数和阈值均为演示设定。
 - 既有设备编码为 `RHF-01`、`RHF-02` 和 `IDF-01`。2026-11-07 08:00 开始的原有 48 小时采样及两条告警继续可用。1 号炉烟气引风机 2026-11-08 14:30 首次低于 1,000 rpm，1 号步进梁加热炉 15:00 首次高于 1,240 °C，此前的设备历史链接仍可访问。
 - 新增设备为 2 号炉引风机 `IDF-02`、出炉辊道 `RLT-01`、粗轧 `RM-01`、精轧 `FM-01` 和层流冷却供水泵 `CLP-01`。新增五次阈值事件，合计七条历史告警。设备状态依据末次采样是否仍然越限生成，历史事件恢复后可显示正常。

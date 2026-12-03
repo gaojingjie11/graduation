@@ -80,6 +80,7 @@ test('BM25 returns authorized sections and does not disclose higher clearance co
 test('MCP manual search checks current scoped clearance every time', async () => {
   class AccountClient extends IndustrialClient {
     level = 0;
+    override async searchVaultKnowledge() { return {chunks:[],lockedHighClearanceCount:0}; }
     override async knowledgeAccess(_devices:string[]) { return {devices:{'RHF-01':{level:this.level,groupId:'hsm1-production'}}}; }
   }
   const api = new AccountClient('http://127.0.0.1', 'Bearer test-operator');
@@ -134,4 +135,11 @@ test('unsupported correlation and fabricated evidence references fail completion
   assert.ok(completionIssues(task, '故障见 [E9]').some((issue) => issue.includes('不存在')));
   task.evidence.push({ id: 'E2', tool: 'compare_metrics', data: { correlation: -0.9876 } });
   assert.deepEqual(completionIssues(task, '计算得到相关系数 -0.988，关联证据见 [E2]。'), []);
+});
+
+test('the live BM25 path excludes the encrypted furnace handbook', async () => {
+  const codes = ['RHF-01', 'IDF-01'];
+  const access = Object.fromEntries(codes.map(code => [code, {level:3,groupId:'test',telemetry:true}]));
+  const result = await searchMaintenanceKnowledge('联锁核查', codes, access);
+  assert.ok(!result.chunks.some(chunk => chunk.id.startsWith('furnace-flue-interlock#')));
 });

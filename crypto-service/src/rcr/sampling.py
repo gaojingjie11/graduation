@@ -116,6 +116,12 @@ def trap_gen(arithmetic: Arithmetic) -> tuple[Array, Trapdoor]:
     tail = np.array([g - (arithmetic.mul(a, x) + y) for g, x, y in zip(gadget, r, v)])
     public = np.vstack((one, a, tail & (p.q - 1)))
 
+    return public, trap_from_top(p, top)
+
+
+def trap_from_top(p: Parameters, top: Array) -> Trapdoor:
+    if top.shape != (2, p.modulus_bits, p.n) or top.dtype != np.int64 or np.any(np.abs(top) > 64):
+        raise ValueError("invalid trapdoor coordinates")
     twist = np.exp(-1j * pi * np.arange(p.n) / p.n)
     spectrum = np.fft.fft(top * twist, axis=-1).transpose(2, 0, 1)
     identity = np.broadcast_to(np.eye(p.modulus_bits), (p.n, p.modulus_bits, p.modulus_bits))
@@ -125,7 +131,7 @@ def trap_gen(arithmetic: Arithmetic) -> tuple[Array, Trapdoor]:
     xi = 1.35 * sqrt(values.max() + p.rounding_sigma ** 2)
     residual = xi ** 2 - p.rounding_sigma ** 2 - values
     factor = (basis * np.sqrt(residual)[:, None, :]) @ basis.conj().transpose(0, 2, 1)
-    return public, Trapdoor(top, factor, xi)
+    return Trapdoor(top, factor, xi)
 
 
 def sample_g(arithmetic: Arithmetic, syndrome: Array) -> Array:
