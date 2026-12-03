@@ -5,6 +5,7 @@ import { dataTask, maintenanceTask, checkDataTask, checkMaintenanceTask, strict,
 import { coordinatorTools, recallMemoryTool } from './coordinator-tools.js';
 import { delegateTask, loadDelegationKey, taskCredentials, type AgentRole } from './delegation.js';
 import { createModel } from './model.js';
+import { TaskTiming } from './timing.js';
 import { McpBridge } from './bridge.js';
 import { IndustrialClient, type Device } from './industrial.js';
 import { TaskAccessError } from './task-access.js';
@@ -30,7 +31,7 @@ const instructions = `你是钢铁厂热轧一线的工业运维分析主控。�
 定性证据只描述状态、趋势、时长档位和先后顺序，缺少授权时说明无法给出读数、曲线或相关系数。任何业务动作都只可生成待确认提案。站内定位用 propose_navigation。输出简洁的 Markdown，可用小标题和表格，避免装饰性emoji和HTML标签。`;
 
 export async function runTask(task: Task, token: string, config: Config, store: TaskStore, signal: AbortSignal,
-  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}, deadline = Date.now() + reasoningProfiles[task.reasoningLevel ?? 'medium'].timeoutSeconds * 1000) {
+  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}, deadline = Date.now() + reasoningProfiles[task.reasoningLevel ?? 'medium'].timeoutSeconds * 1000, timing = new TaskTiming()) {
   const history = conversationContext(seed.history);
   let memory=seed.memory;
   const archive=seed.archive;
@@ -46,7 +47,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   const emit = (event: Omit<TaskEvent, 'id' | 'at'>) => {
     task.events.push({ ...event, id: task.events.length + 1, at: new Date().toISOString() });
     onUpdate();
-    persistence = persistence.then(() => store.save(task));
+    persistence = persistence.then(() =>
+      task.status === 'completed' ? store.save(task) : timing.measure('storageMs', () => store.save(task)));
     return persistence;
   };
   const cancel = () => { for (const agent of agents) agent.abort(); };
@@ -88,7 +90,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       async (_args,toolSignal)=>{
         if (evidence) throw new Error('本次委派已取得工具结果');
         const bridge=await getBridge(role);
-        const payload=await bridge.call(name,args,toolSignal ? AbortSignal.any([signal,toolSignal]) : signal) as Record<string,unknown>;
+        const payload=await timing.measure('mcpTransportMs', () =>
+          bridge.call(name,args,toolSignal ? AbortSignal.any([signal,toolSignal]) : signal)) as Record<string,unknown>;
         signal.throwIfAborted();
         const { chunks,...rest }=payload;
         const safe=role==='maintenance' && Array.isArray(chunks)
@@ -144,20 +147,30 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     let groundingRetries = 0;
     const agent = new Agent({
       initialState: { systemPrompt, model, tools, thinkingLevel: 'off' },
-      streamFn: (chosen, context, options) => models.streamSimple(chosen, context, { ...options, maxTokens: actor === 'coordinator' ? profile.maxTokens : Math.min(profile.maxTokens, 3072),
-        onPayload: async (payload, selectedModel) => {
-          const original = await options?.onPayload?.(payload, selectedModel) ?? payload;
-          let required: string | undefined;
-          if (actor === 'coordinator') {
-            if (requestedArchive && !task.evidence.some(item=>item.tool==='recall_memory')) required='recall_memory';
-            else if (!archiveOnly) required=requiredEvidenceTool(task,history);
-            if (required==='get_overview') required='get_catalog';
-            if (required==='compare_metrics'||required==='query_metric_history') required='consult_data';
-            if (!tools.some(tool=>tool.name===required)) required=undefined;
-          } else if (!task.evidence.slice(evidenceStart).some(e => e.actor === actor && e.tool === initialTool)) required=initialTool;
-          return reasoningPayload(original, settings, task.reasoningLevel ?? 'medium', required, actor !== 'coordinator');
-        },
-      }),
+      streamFn: (chosen, context, options) => {
+        const stop = timing.begin('llmMs');
+        try {
+          const stream = models.streamSimple(chosen, context, { ...options, maxTokens: actor === 'coordinator' ? profile.maxTokens : Math.min(profile.maxTokens, 3072),
+            onPayload: async (payload, selectedModel) => {
+              const original = await options?.onPayload?.(payload, selectedModel) ?? payload;
+              let required: string | undefined;
+              if (actor === 'coordinator') {
+                if (requestedArchive && !task.evidence.some(item=>item.tool==='recall_memory')) required='recall_memory';
+                else if (!archiveOnly) required=requiredEvidenceTool(task,history);
+                if (required==='get_overview') required='get_catalog';
+                if (required==='compare_metrics'||required==='query_metric_history') required='consult_data';
+                if (!tools.some(tool=>tool.name===required)) required=undefined;
+              } else if (!task.evidence.slice(evidenceStart).some(e => e.actor === actor && e.tool === initialTool)) required=initialTool;
+              return reasoningPayload(original, settings, task.reasoningLevel ?? 'medium', required, actor !== 'coordinator');
+            },
+          });
+          void stream.result().then(stop, stop);
+          return stream;
+        } catch (error) {
+          stop();
+          throw error;
+        }
+      },
       toolExecution: 'sequential',
       beforeToolCall: async ({ toolCall }) => {
         if (signal.aborted || callCount >= profile.toolCalls) return { block: true, reason: signal.aborted ? '任务已取消' : '达到工具调用上限', terminate: true };
@@ -243,7 +256,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       }
       const bridge=new McpBridge(config.industrialApiBaseUrl,credential);
       try {
-        await bridge.connect();
+        await timing.measure('mcpTransportMs', () => bridge.connect());
         signal.throwIfAborted();
       } catch (error) {
         await bridge.close();
@@ -282,7 +295,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     if (scope && archive) coordinatorRoleTools.push(recallMemoryTool(async filter=>{
       await verifyAccess();
       const selection=requestedArchive?.turns?.length && !task.evidence.some(item=>item.tool==='recall_memory') ? requestedArchive : filter;
-      const records=await store.archiveTurns(scope.id,task.owner,scope.tag,archive.lastTurn);
+      const records=await timing.measure('storageMs', () => store.archiveTurns(scope.id,task.owner,scope.tag,archive.lastTurn));
       await verifyAccess();
       const {references,summary:archiveSummary,...result}=recallMemory(records,memory,selection);
       const known = new Set(history.evidence.map(item=>item.id));
@@ -320,12 +333,12 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     const nextArchived=seed.history.length===SHORT_TERM_TURNS ? seed.history[0].turn : undefined;
     if (scope && nextArchived && (archive?.pending??0)+1>=SUMMARY_BATCH) {
       try {
-        const batch=await store.archiveTurns(scope.id,task.owner,scope.tag,nextArchived,memory?.throughTurn,SUMMARY_BATCH);
+        const batch=await timing.measure('storageMs', () => store.archiveTurns(scope.id,task.owner,scope.tag,nextArchived,memory?.throughTurn,SUMMARY_BATCH));
         const updated=updateMemory(memory,batch);
         await verifyAccess();
         signal.throwIfAborted();
         if (updated && updated!==memory) {
-          await store.saveMemory(scope.id,task.owner,scope.tag,updated);
+          await timing.measure('storageMs', () => store.saveMemory(scope.id,task.owner,scope.tag,updated));
           memory=updated;
           task.context={...task.context!,compressed:true,throughTurn:updated.throughTurn,updatedAt:updated.updatedAt};
           await emit({actor:'coordinator',type:'memory_end',title:'早期归档摘要已更新',summary:`覆盖至第 ${updated.throughTurn} 轮`});
@@ -336,6 +349,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       }
     }
     if (nextArchived && task.context) task.context.archivedTurnCount=(archive?.count??0)+1;
+    task.timingBreakdown = timing.snapshot();
     task.result = result;
     task.status = 'completed'; task.thinkingActive = false;
     await emit({ actor: 'coordinator', type: 'finish', title: '分析完成', summary: `收集 ${task.evidence.length} 项证据` });
@@ -344,6 +358,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     if (signal.reason instanceof TaskAccessError) task.result = '';
     task.error = signal.aborted ? (signal.reason instanceof Error ? signal.reason.message : '任务已取消') : safeError(error, config);
     await persistence.catch(() => {});
+    task.timingBreakdown = timing.snapshot();
     await store.save(task);
   } finally {
     signal.removeEventListener('abort', cancel);

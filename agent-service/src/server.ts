@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomUUID } from 'node:crypto';
 import { loadConfig, safeError } from './config.js';
 import { HttpError, IndustrialClient, canUseKnowledge } from './industrial.js';
+import { TaskTiming } from './timing.js';
 import { runTask } from './runtime.js';
 import { TaskStore, type Task } from './store.js';
 import { matchesTaskScope, taskAccessCheckMs, TaskAccessError, watchTaskAccess } from './task-access.js';
@@ -68,7 +69,8 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running',
       reasoningLevel: thinking ? reasoningLevel : undefined, thinkingBudget: thinking ? profile.thinkingBudget : undefined,
       model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
-    const history = await store.createTurn(task, tags[0]);
+    const timing = new TaskTiming();
+    const history = await timing.measure('storageMs', () => store.createTurn(task, tags[0]));
     if (!store.available) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
     const controller = new AbortController();
     const entry: Running = { task, controller, draft: '', done: Promise.resolve(), clients: new Set() };
@@ -89,7 +91,7 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
         if (controller.signal.aborted) return;
         entry.draft = text;
         publish(entry, 'draft', { text });
-      }, history, () => publish(entry), access.verify, deadline)
+      }, history, () => publish(entry), access.verify, deadline, timing)
       .catch(async () => {
         if (controller.signal.reason === databaseInterrupted) {
           task.status = 'interrupted'; task.error = databaseInterrupted.message; task.thinkingActive = false;

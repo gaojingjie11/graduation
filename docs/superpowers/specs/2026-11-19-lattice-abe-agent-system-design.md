@@ -2,7 +2,7 @@
 
 - **文档版本**：v3.1（设备作用域授权与实验计划）
 - **文档日期**：2026-11-19，授权契约修订于 2026-12-02
-- **适用分支基线**：`design/timeline-workspace`（工程修复前基线 `92078a3`）
+- **适用分支基线**：`design/timeline-workspace`（密码阶段前基线 `9ee354d`）
 - **课题题目**：基于格 ABE 的智能体安全数据访问系统设计与实现
 - **业务载体**：钢铁厂热轧一线智能运维平台（10 台设备、20 项监测指标、7 天确定性回放、7 条越限告警）
 - **密码学理论依据**：环上抗合谋密文策略属性基加密（RCR-CP-ABE，Ring-LWE + RTB-OWFF + 小策略矩阵 SPM）
@@ -32,8 +32,8 @@
 | 阶段 | 定位 | 当前基线状态 | 目标收口内容 |
 | :--- | :--- | :--- | :--- |
 | **第一步：基础工业数据平台** | 热轧产线三维可视化、设备孪生、趋势与告警管理 | 前端 95% 完成；Go 后端 75% 完成；存储层 35%（内存明文） | 补齐 MongoDB + MinIO 密文态持久化存储，修复领域元数据缺口与 JWT 持久化，收口明文出口 |
-| **第二步：多智能体智慧平台** | 引入 Agent、MCP、RAG，实现可核验异常诊断 | 2-Agent + MCP + 20 项回归测试 90% 完成；RAG 30%（单文件关键词） | 在完成最小加密垂直切片验证后，升级为**三 Agent 隔离架构**（主控 / 数据 / 运维）与多文档分密级加密混合检索 RAG |
-| **第三步：格 ABE 安全访问与评测平台** | 密文落盘、双维属性控制、越权/抗合谋验证、格 ABE vs 双线性对评测 | 尚未接入（0%） | **优先落地** Python FastAPI 密码服务与第一条加密垂直切片，再扩展至全产线、双线性对对照与 `/security`、`/audit-bench` 评测模块 |
+| **第二步：多智能体智慧平台** | 引入 Agent、MCP、RAG，实现可核验异常诊断 | 三角色、MCP 委派、动作提案、五轮工作记忆与六份分级手册已上线 | 在现有角色边界上接入密文数据与分级加密检索 |
+| **第三步：格 ABE 安全访问与评测平台** | 密文落盘、双维属性控制、越权/抗合谋验证、格 ABE vs 双线性对评测 | 已验证离线单日时序信封 | 将离线切片接入在线读路径，再扩展至全产线、双线性对照与评测页面 |
 
 ### 1.2 核心设计原则
 
@@ -60,7 +60,7 @@ flowchart TB
         CryptoSvc["Python 纯 ABE 密码计算服务 FastAPI (127.0.0.1:8094)"]
     end
 
-    subgraph Agents["三智能体最小权限编排 (Phase 3 扩展)"]
+    subgraph Agents["三智能体最小权限编排"]
         Coord["主控 Agent (coordinator) - 仅读脱敏 catalog"]
         DataA["数据 Agent (data) - telemetry 属性私钥"]
         MaintA["运维 Agent (maintenance) - knowledge 属性私钥"]
@@ -101,7 +101,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **前端工作台** | Vue 3 + TypeScript + Element Plus + ECharts + Three.js | 与任务书一致；复用现有三维产线、单机孪生与 AI 对话工作台，新增 `/security` 与 `/audit-bench` |
 | **工业数据与安全网关** | Go 1.24 + Gin + JWT + `crypto/aes`（AES-256-GCM）+ `pgx` + MongoDB Driver + MinIO Go SDK | 与任务书一致；统一执行身份与委派校验、AES-256-GCM 加解密、信封读写、审计写入与互斥分段打点 |
-| **智能体运行时** | Node.js 22 + `Pi Agent Core 0.87.1` + MCP SDK（stdio） | **任务书选型调整**：当前已跑通连续会话、思考控制、证据防幻觉核验与 20 项回归测试，保留复用可把主要精力集中在格 CP-ABE 核心与评测实验上 |
+| **智能体运行时** | Node.js 22 + `Pi Agent Core 0.87.1` + MCP SDK（stdio） | **任务书选型调整**：当前已跑通连续会话、思考控制、证据防幻觉核验与 三角色委派，保留复用可把主要精力集中在格 CP-ABE 核心与评测实验上 |
 | **密码计算服务** | Python 3.11 + FastAPI + NumPy + Charm-Crypto v0.63（对照实验） | 与任务书一致；执行 RCR-CP-ABE 与双线性对照组的 DEK 封装、解封装和密码基准，不接收业务明文 |
 | **存储引擎** | PostgreSQL + MongoDB + MinIO（Apple `container`） | 与任务书一致；PG 管强一致关系与审计表，MongoDB 存结构化密文信封，MinIO 存加密文档对象；不额外引入 Redis / MQTT / Milvus |
 
@@ -132,7 +132,7 @@ flowchart TB
 
 | 路径 / 组件 | 当前代码风险 | 优化后安全边界与处理规则 |
 | :--- | :--- | :--- |
-| **`GET /api/thesis/overview`**（[routes.go:122](file:///Users/gao/Downloads/个人项目/毕设/工业运维平台/backend/router/thesis/routes.go#L122)） | 直接返回 `devices[].latest` 读数与 `alerts` 告警值 | ① 人类前端页面调用时，Go 必须凭 `user#human` 私钥解密最近 1 天授权时序信封与告警信封后动态拼装，不再读内存明文；② 为 `coordinator` 主控 Agent 提供独立脱敏接口 **`GET /api/thesis/catalog`**，仅返回设备编码、名称、工段、指标元数据与时间窗，**绝不返回 `latest` 读数与告警具体数值** |
+| **`GET /api/thesis/overview`**（[routes.go:122](file:///Users/gao/Downloads/个人项目/毕设/工业运维平台/backend/router/thesis/routes.go#L122)） | 直接返回 `devices[].latest` 读数与 `alerts` 告警值 | ① 人类前端页面调用时，Go 必须凭 `user#human` 私钥解密最近 1 天授权时序信封与告警信封后动态拼装，不再读内存明文；② 为 `coordinator` 主控 Agent 提供独立脱敏接口 **`GET /api/thesis/agent/catalog`**，仅返回设备编码、名称、工段、指标元数据与时间窗，**绝不返回 `latest` 读数与告警具体数值** |
 | **PG `agent_tasks.document`**（[store.ts:139](file:///Users/gao/Downloads/个人项目/毕设/工业运维平台/agent-service/src/store.ts#L139)） | 将整轮 `events`、`evidence`（含抽样曲线与统计）明文写入 PostgreSQL JSONB | ① 明确分类为“**按账号严格隔离的已授权分析结果区**”（未通过 ABE 解密的数据永远不会进入 `evidence`）；② 限制入库 `evidence` 仅存聚合统计与≤60点抽样摘要，严禁写入完整原始时序块或文档全文；③ 主控仅接收统计摘要与授权切片摘要，并在威胁模型中明示 PG 属于受控可信应用数据库 |
 | **外部大模型 API（百炼 `qwen-flash`）** | 工具返回值与对话历史需发送给云端推理接口 | 在系统威胁模型中明确声明：**外发边界严格限定为已通过当前主体 ABE 解密的最小必要统计摘要与授权知识切片**；未经解密或解密失败的密文仅传递 `envelopeId` 与“无权限访问”状态码，原始密文体与越权数据绝不外发至云端模型 |
 | **Go vs Python AES-GCM 归属** | 原版文档时序图与接口表存在矛盾 | **全系统统一由 Go 网关执行 AES-256-GCM 加解密**；Python `crypto-service` 仅输入/输出 32 字节 $\text{DEK}$ 与 ABE 密文，绝不触碰业务明文载荷 |
@@ -149,6 +149,10 @@ flowchart TB
    - `Extract(pk, msk, subject_id, S) → sk_i`：为主体 $i$ 分配独立抗合谋向量 $\mathbf{o}_i$ 并通过 `SampleLeft` 为每个 $\text{att}_j \in S$ 生成 $\mathbf{d}_{ij}$，输出 $sk_i = (S, \mathbf{o}_i, \{\mathbf{d}_{ij}\}_{\text{att}_j \in S})$。
    - `Encaps(pk, policy_expr, dek_32B) → abe_ct`：将 256-bit AES-GCM $\text{DEK}$ 编码为多项式比特消息 $M \in R_2$。当 $n \ge 256$ 时使用一个多项式，剩余系数补零。当 $n \in \{64,128\}$ 时拆成定长分块，复用策略矩阵，每块独立采样加密随机量和噪声，按固定顺序封装，输出 $C = (c, \mathbf{t}, \{\mathbf{z}_j\}_{j=1}^k, \mathbf{W}, \rho)$。
    - `Decaps(abe_ct, subject_id, sk_i) → dek_32B | ⊥`：策略不满足直接返回 `⊥`（`POLICY_NOT_SATISFIED`）；满足时计算 $w_j = \mathbf{z}_j \mathbf{d}_{ij}$、$c' = \sum_{j=1}^t w_j - \mathbf{t}\mathbf{o}_i$、$r = c - c'$，按距 $0$ 或 $\lfloor q/2 \rfloor$ 判决恢复 $\text{DEK}$ 并返回 Go 网关。
+
+#### 第一阶段实测
+
+离线入口 `go run ./cmd/abe-slice` 写入并重新读取 RHF-01 的 2026-11-08 采样信封。授权的 human 和 data 主体恢复了 288 条完整采样，缺授权的 data、maintenance 和 coordinator 收到 `DENY_POLICY`。当前单日密文路径严格拒绝无采样权的主体。需要保留降级诊断时，使用独立生成并授权的定性诊断信封。在线历史 API 当前仍使用明文回放。参数、命令与采样器限制见 [实验说明](../../../crypto-service/README.md)。
 
 #### 参数筛选、正确性验收与结果表述
 
@@ -219,7 +223,7 @@ flowchart TB
 | --- | --- |
 | human | 按单机有效权限签发时序、告警和规程能力 |
 | coordinator | 读取目录及授权证据，不签发业务信封解密能力 |
-| data | 对该设备同时有档案、AI 分析以及对应数据权限时，签发时序或告警能力 |
+| data | 对该设备同时有 AI 分析和对应数据权限时，签发时序或告警能力 |
 | maintenance | 对该设备有档案、AI 分析以及相应规程密级时签发章节能力；含采样数值的章节另需同设备采样授权 |
 
 **策略示例。** RHF-01 时序信封采用 `(actor:human OR actor:data) AND cap:telemetry.read@dev:RHF-01`。跨设备 L2 规程采用 `(actor:human OR actor:maintenance)` 与各涉及设备的 `cap:knowledge.l2@dev:设备编码` 逐一相与。对需采样权限的规程，使用单独的数值章节能力，签发时同时验证同设备密级与采样权限；原始时序信封只接受 human 或 data 主体。
@@ -228,7 +232,7 @@ flowchart TB
 
 **撤权语义。** 权限版本变化时，网关按当前授权重验任务，清除受影响的密钥与明文缓存，按需重新签发。新旧密文的离线区分需要版本化策略与密钥轮换；仅更新数据库版本不能撤回已交付的旧私钥、密文副本或明文。实验分别记录在线拒绝、新密文保护与历史信封轮换的结果。
 
-### 4.2 三智能体职责划分（Phase 3 扩展，平滑承接现有 20 项回归测试）
+### 4.2 三智能体职责划分
 
 1. **主控调度 Agent (`coordinator`)**：仅持有脱敏 `get_catalog`、`consult_data`、`consult_maintenance`（移除当前直连数据与 `search_knowledge` 的越界能力）；负责理解意图、会话记忆与 `completionIssues` 终稿引用/相关系数核验。
 2. **数据 Agent (`data`)**：通过绑定 `role=data` 委派断言的独立 MCP 会话持有 `query_alarms`、`query_metric_history`、`compare_metrics`；承接 `evidence-policy.ts` 的时间窗防双偏移锁定（`scopedQueryArgs`）、单点趋势拦截与缺失通道补查；固定采用轻量推理档位压低额外委派耗时。
@@ -247,7 +251,7 @@ sequenceDiagram
     participant Crypto as Python 纯 ABE 服务 (:8094)
 
     User->>Coord: 提问: 分析 RHF-01 炉温越限与 IDF-01 转速关联及排查步骤
-    Coord->>Go: GET /api/thesis/catalog (Bearer + 签名委派凭证 role=coordinator)
+    Coord->>Go: GET /api/thesis/agent/catalog (Bearer + 签名委派凭证 role=coordinator)
     Go-->>Coord: 仅返回脱敏设备目录与时间窗 (不含读数与告警值)
 
     Coord->>DataA: consult_data(目标设备、指标、时间窗)
@@ -293,7 +297,7 @@ sequenceDiagram
 | 归属 | 问题 | 收口方式 |
 | :--- | :--- | :--- |
 | **Go 后端** | `Metric` 缺少 `direction` 导致前端与 Agent 各自猜测阈值方向 | `Metric` 新增 `direction`（`"above" \| "below"`）与 `severity`，前端与 Agent 统一消费 |
-| **Go 后端** | JWT 密钥进程重启随机失效；缺优雅停机与登录限流 | 支持读取持久化 `THESIS_JWT_SECRET`；增加 `SIGINT/SIGTERM` 优雅停机与 `/login` 速率限制 |
+| **Go 后端** | 缺优雅停机与登录限流 | 已支持登录密钥持久化 `THESIS_SESSION_KEY_FILE`；增加 `SIGINT/SIGTERM` 优雅停机与 `/login` 速率限制 |
 | **Agent 服务** | [server.ts:134](file:///Users/gao/Downloads/个人项目/毕设/工业运维平台/agent-service/src/server.ts#L134) 对非思考模型无条件报 400；PG 闪断不自愈 | 仅在显式请求不支持的思考档位时降级/提示；`TaskStore` 增加断连重连恢复 |
 | **前端架构** | 首页 3D 回放与 `/replay` 重叠；Token 半迁移；13 个零引用旧依赖 | 明确“总览 = 3D 空间态势巡览”“回放 = 2D 联锁与双通道示波”；统一 `workbench.css` Token；清理零引用旧依赖 |
 
@@ -360,7 +364,7 @@ sequenceDiagram
 ### 6.2 Go 工业数据与安全治理网关（`backend`，`127.0.0.1:8092`）
 
 - **业务接口升级**：
-  - `GET /api/thesis/catalog`（新增，供主控 Agent 读取脱敏设备列表、指标定义与时间窗，不含 `latest` 与告警值）；
+  - `GET /api/thesis/agent/catalog`（新增，供主控 Agent 读取脱敏设备列表、指标定义与时间窗，不含 `latest` 与告警值）；
   - `GET /api/thesis/overview`、`GET /api/thesis/devices`：`Metric` 新增 `direction` 与 `severity`；人类工作台访问时由 Go 凭 `user#human` 解密授权密文块拼装；
   - `GET /api/thesis/devices/:code/history`、`GET /api/thesis/alerts`、`POST /api/thesis/knowledge/search`：验签 `Authorization` + 服务端委派断言 `X-Agent-Delegation` → 读密文信封 → 调 Python `/crypto/decaps` 取 DEK → Go 本地 AES-256-GCM 解密 → 写审计表 → 返回业务结果及互斥 `timingTrace`。
 - **安全与评测接口**：
@@ -458,7 +462,7 @@ CREATE TABLE IF NOT EXISTS benchmark_runs (
 | **Phase 1A：复现算法** | 在 `crypto-service/` 建立 Python 3.11 项目。先实现 `src/rcr/ring.py` 和 `tests/test_ring.py`，然后完成 `src/rcr/sampling.py`、`src/rcr/policy.py`、`src/rcr/engine.py`。按 §3.2 的固定顺序选择实验参数，保存每档参数、试验结果与噪声余量。 | 在 `crypto-service` 运行 `python -m pytest -q`。环运算、短原像、SPM 重构、DEK 往返、属性拒绝和双实验密钥的合谋用例通过。输出参数筛选结果和可入库的实验配置。 |
 | **Phase 1B：单设备密文访问** | 在 `crypto-service/src/api.py` 接入 §6.1 的接口。在 `backend/router/thesis/routes.go` 加入密文读取，Go 服务代码负责 AES-GCM、MongoDB/MinIO 读写及审计。更新 `agent-service/src/bridge.ts` 与 `mcp.ts`，由现有历史、知识工具分别取得 `data`、`maintenance` 限定委派，本阶段复用现有模型编排。数据范围为本地 `RHF-01` 2026-11-08 采样和一份 L2 项目文档。 | 已获授权的 operator 经 MCP 读出该设备 288 个采样点的统计及授权文档摘要，并有 `ALLOW` 审计。viewer 的实验主体拿到同一批密文后，ABE 在相同输入策略下拒绝，记录 `DENY_POLICY`。同一测试还验证标签篡改和密码服务不可用时拒绝返回业务明文。该实验链路仅从密文仓加载选定资源。 |
 | **Phase 2：完成论文实验** | 在 `crypto-service/src/pairing_bsw07.py` 接入指定基线，按 §5.3 先跑固定工具序列，再跑真实问答。在前端落实 `/security` 的合法、跨用户、跨智能体、合谋四场景及 `/audit-bench` 的审计和结果导出。初轮对照实验复用 Phase 1B 的数据访问链路。双设备比较的测试语料另加同日 `IDF-01` 的密文块，两组使用相同数据、窗口和策略。 | 产出格维度、属性数、访问策略的独立对比结果，以及格 CP-ABE 与 BSW07 的智能体访问时延。提交原始 CSV/JSON、环境记录、失败率和互斥时延统计。四个实验场景均可复现。 |
-| **Phase 3：推广到全产线** | 将 10 台设备跨 8 个自然日的 80 个时序块、10 个设备告警包（共 7 条记录）及 6 份分级项目文档加密入库。在 `agent-service/src/runtime.ts` 拆分数据与运维角色，主控改用脱敏目录和委派工具。上线分级检索、权限感知的证据持久化和完整审计。 | 运行总览、时空回放、设备详情和智能体取数均经加密存储路径运行。跨角色数据越权、密文篡改及历史证据重新加载均有回归验证。两套引擎可使用最终链路复跑相同问题集。 |
+| **Phase 3：推广到全产线** | 将 10 台设备跨 8 个自然日的 80 个时序块、10 个设备告警包（共 7 条记录）及 6 份分级项目文档加密入库。复用现有数据与运维角色边界、脱敏目录和委派工具。上线分级检索、权限感知的证据持久化和完整审计。 | 运行总览、时空回放、设备详情和智能体取数均经加密存储路径运行。跨角色数据越权、密文篡改及历史证据重新加载均有回归验证。两套引擎可使用最终链路复跑相同问题集。 |
 
 ### 第一轮开发任务
 

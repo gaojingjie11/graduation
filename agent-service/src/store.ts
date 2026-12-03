@@ -4,6 +4,7 @@ import { memoryState, type ArchiveIndex, type ContextSeed, type ConversationMemo
 import { SHORT_TERM_TURNS } from './context.js';
 import type { NavigationCard } from './coordinator-tools.js';
 import type { ReasoningLevel } from './reasoning.js';
+import type { TimingBreakdown } from './timing.js';
 import { HttpError } from './industrial.js';
 
 export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
@@ -17,6 +18,7 @@ export interface Task {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  timingBreakdown?: TimingBreakdown;
   proposals?: string[]; navigation?: NavigationCard[];
   model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;

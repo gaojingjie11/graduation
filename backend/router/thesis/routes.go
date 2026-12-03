@@ -327,7 +327,7 @@ func (a *api) writeHistory(c *gin.Context, agent bool) {
 		return
 	}
 	access := currentAccess(c)
-	if !access.Allows(code, thesis.ReadTelemetry) || (agent && !access.Allows(code, thesis.UseAnalysis)) {
+	if !access.AllowsTelemetry(code, agent) {
 		fail(c, http.StatusForbidden, "当前账号无权读取该设备")
 		return
 	}
