@@ -299,6 +299,7 @@ const crumbCurrent = computed(() => {
     "/dataCenter": "数据",
     "/profile": "个人中心",
     "/system": "系统管理",
+    "/security": "加密与凭证",
     "/no-access": "访问受限",
     "/agent": "AI 分析",
   };

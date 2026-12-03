@@ -237,7 +237,7 @@ export const saveAccessUser = (user: AccessUser, password?: string) => password 
 export const pagePermissions: Record<string, string> = {
   homePage: permission.assets, device: permission.assets, visualization: permission.assets,
   replay: permission.telemetry, dataCenter: permission.telemetry, alerts: permission.alarms,
-  agent: permission.analysis, system: permission.manage,
+  agent: permission.analysis, system: permission.manage, security: permission.manage,
 };
 export const pagePermission = (path: string) => pagePermissions[path.split("/")[1]];
 
@@ -356,3 +356,21 @@ export const getHistory = async (
   }
   return points;
 };
+
+export interface VaultSecurityView {
+  paramsId: string;
+  scheme: string;
+  parameters: { n: number; q: number; subjectMode: string; noiseSigma: number; universeSize: number };
+  policies: Array<{ resourceId: string; title: string; expression: string; matrix: { labels: string[]; rows: number[][] } }>;
+  keys: Array<{
+    keyId: string; paramsId: string; username: string; name: string; actor: string; revision: number;
+    attributes: string[]; keyBytes: number; vectorHash: string; extractMs: number; scheme: string;
+    isSandbox: boolean; issuedAt: string;
+  }>;
+}
+
+export type SandboxCase = "A" | "B" | "C" | "D";
+export interface SandboxResult { case: SandboxCase; policy: string; decision: string; verified: boolean; attempts: number; elapsedMs: number }
+export const getVaultSecurity = () => get<VaultSecurityView>("/security");
+export const runVaultSandbox = async (scenario: SandboxCase) =>
+  (await request.post<Response<SandboxResult>>(`/security/scenarios/${scenario}`)).data.data;

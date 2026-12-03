@@ -4,14 +4,17 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from hmac import compare_digest
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 import numpy as np
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .online import Identifier, Input, String
 from .online_state import (PUBLIC_NAMES, UNIVERSE, check_private, key_id, key_path, load_key,
@@ -100,3 +103,28 @@ def health():
 @app.post("/crypto/extract")
 def issue(body: Issue, signer: Annotated[Signer, Depends(auth)]):
     return signer.issue(body)
+
+
+class SandboxInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scenario: Literal["A", "B", "C", "D"]
+
+
+sandbox_slot = Lock()
+
+
+@app.post("/crypto/security/sandbox")
+def security_sandbox(body: SandboxInput, signer: Annotated[Signer, Depends(auth)]):
+    if not sandbox_slot.acquire(blocking=False):
+        raise HTTPException(429, detail="SANDBOX_BUSY")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "rcr.sandbox", body.scenario],
+            env={"PYTHONPATH": os.pathsep.join(path for path in sys.path if Path(path).is_absolute())},
+            cwd="/", capture_output=True, check=True, timeout=3,
+        )
+        return {"sandbox": json.loads(result.stdout)}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise HTTPException(503, detail="SANDBOX_UNAVAILABLE") from None
+    finally:
+        sandbox_slot.release()

@@ -12,9 +12,9 @@
 
 ## 2B　加密与凭证工作台
 
-- [ ] 扩展 `backend/service/thesis/vault_audit.go` 的版本迁移，保留 v5 数据和在线查询，明确记录方案、沙箱归属与判定约束。PG 可读凭证台账仅返回公有元数据。
-- [ ] 在现有 JWT 管理权限边界内提供 `GET /api/thesis/security` 和固定用例 `POST /api/thesis/security/scenarios/:id`。测试正常、未登录、权限不足、依赖失败。沙箱使用独立实验密钥和数据。
-- [ ] 在现有 Vue 权限路由与主题中实现 `/security`，用中文展示参数、策略矩阵、凭证和四种用例判定。验证 go test、构建、管理端操作与写入，存档 2B。
+- [x] 扩展 `backend/service/thesis/vault_audit.go` 的版本迁移，保留 v5 数据和在线查询，明确记录方案、沙箱归属与判定约束。PG 可读凭证台账仅返回公有元数据。
+- [x] 在现有 JWT 管理权限边界内提供 `GET /api/thesis/security` 和固定用例 `POST /api/thesis/security/scenarios/:id`。测试正常、未登录、权限不足、依赖失败。沙箱使用独立进程及临时密钥。场景 D 验证独立凭证分别拒绝及授权对照。
+- [x] 在现有 Vue 权限路由与主题中实现 `/security`，用中文展示参数、策略矩阵、凭证和四种用例判定。验证 go test、构建、管理端操作与写入，存档 2B。
 
 ## 2C　审计与端到端对照
 

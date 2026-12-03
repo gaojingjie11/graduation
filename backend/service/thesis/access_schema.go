@@ -106,7 +106,12 @@ func (a *Accounts) InitializeAccess(ctx context.Context, devices []Device) error
 			}
 		}
 		if version < 5 {
-			return migrateVaultKeys(ctx, tx)
+			if err := migrateVaultKeys(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 6 {
+			return migrateVaultEvaluation(ctx, tx)
 		}
 		return nil
 	})

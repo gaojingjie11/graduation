@@ -45,18 +45,23 @@ type VaultAudit struct {
 	Revision  int64
 	Ref       VaultRef
 	Decision  string
+	Scheme    string
+	Sandbox   bool
 	HandlerMS float64
 	Timing    VaultTiming
 }
 
 func (a *Accounts) RecordVaultAudit(ctx context.Context, audit VaultAudit) error {
+	if audit.Scheme == "" {
+		audit.Scheme = LatticeVaultScheme
+	}
 	stale := false
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		var revision int64
 		if err := tx.QueryRow(ctx, `SELECT revision FROM access_state WHERE singleton FOR SHARE`).Scan(&revision); err != nil {
 			return err
 		}
-		if revision != audit.Revision {
+		if !audit.Sandbox && revision != audit.Revision {
 			stale = true
 			if audit.Decision == "ALLOW" {
 				audit.Decision = ErrVaultPolicy.Error()
@@ -64,19 +69,19 @@ func (a *Accounts) RecordVaultAudit(ctx context.Context, audit VaultAudit) error
 		}
 		if key := audit.Timing.Issued; key != nil {
 			if _, err := tx.Exec(ctx, `INSERT INTO abe_subject_keys(key_id,params_id,username,agent_role,access_revision,
-				attributes,sk_bytes,o_hash,extract_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+				attributes,sk_bytes,o_hash,extract_ms,scheme,is_sandbox) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 				ON CONFLICT(key_id) DO NOTHING`, key.KeyID, key.ParamsID, audit.Username, audit.Actor, audit.Revision,
-				key.Attributes, key.KeyBytes, key.VectorHash, key.ExtractMS); err != nil {
+				key.Attributes, key.KeyBytes, key.VectorHash, key.ExtractMS, audit.Scheme, audit.Sandbox); err != nil {
 				return err
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO access_audit_logs(request_id,task_id,username,agent_role,
 			resource_type,resource_id,envelope_id,policy_expr,decision,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
-			aes_dec_ms,key_issue_ms,key_id,access_revision)
-			VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			aes_dec_ms,key_issue_ms,key_id,access_revision,scheme,is_sandbox)
+			VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			audit.RequestID, audit.TaskID, audit.Username, audit.Actor, audit.Ref.Kind, audit.Ref.ID, audit.Ref.Policy,
 			audit.Decision, audit.HandlerMS, audit.Timing.Storage, audit.Timing.ABEAlgo, audit.Timing.ABERPC,
-			audit.Timing.AES, audit.Timing.KeyIssue, audit.Timing.KeyID, audit.Revision)
+			audit.Timing.AES, audit.Timing.KeyIssue, audit.Timing.KeyID, audit.Revision, audit.Scheme, audit.Sandbox)
 		return err
 	})
 	if err == nil && stale {
@@ -108,5 +113,28 @@ UPDATE access_state SET schema_version=5 WHERE singleton;
 
 func migrateVaultKeys(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, vaultKeyAuditSchema)
+	return err
+}
+
+const vaultEvaluationSchema = `
+ALTER TABLE access_audit_logs
+	ADD COLUMN is_sandbox BOOLEAN NOT NULL DEFAULT FALSE,
+	ADD CONSTRAINT access_audit_logs_scheme_check CHECK(scheme IN ('lattice_rcr_cpabe','pairing_bsw07')),
+	DROP CONSTRAINT access_audit_logs_decision_check,
+	ADD CONSTRAINT access_audit_logs_decision_check CHECK(decision IN ('ALLOW','DENY_POLICY','DENY_GCM_AUTH',
+		'DENY_CRYPTO_UNAVAILABLE','DENY_STORAGE_UNAVAILABLE') OR (is_sandbox AND decision='DENY_COLLUSION'));
+ALTER TABLE abe_subject_keys
+	ADD COLUMN is_sandbox BOOLEAN NOT NULL DEFAULT FALSE,
+	ADD COLUMN scheme TEXT NOT NULL DEFAULT 'lattice_rcr_cpabe'
+		CHECK(scheme IN ('lattice_rcr_cpabe','pairing_bsw07')),
+	DROP CONSTRAINT abe_subject_keys_params_id_username_agent_role_access_revis_key,
+	ADD CONSTRAINT abe_subject_keys_scope_unique
+		UNIQUE(scheme,is_sandbox,params_id,username,agent_role,access_revision);
+CREATE INDEX idx_audit_scope_created ON access_audit_logs(is_sandbox,created_at DESC,id DESC);
+UPDATE access_state SET schema_version=6 WHERE singleton;
+`
+
+func migrateVaultEvaluation(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, vaultEvaluationSchema)
 	return err
 }

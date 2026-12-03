@@ -120,6 +120,7 @@ const router = createRouter({
         { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "采样分析" } },
         { path: "alerts/:id?", component: () => import("./view/thesis/Alerts.vue"), meta: { title: "告警中心" } },
         { path: "profile", component: () => import("./view/thesis/PersonalCenter.vue"), meta: { title: "个人中心" } },
+        { path: "security", component: () => import("./view/thesis/SecurityWorkspace.vue"), meta: { title: "加密与凭证" } },
         { path: "system", component: () => import("./view/thesis/AccessManagement.vue"), meta: { title: "系统管理" } },
         { path: "no-access", component: () => import("./view/thesis/AccessDenied.vue"), meta: { title: "访问权限" } },
         { path: ":pathMatch(.*)*", redirect: "/homePage" },

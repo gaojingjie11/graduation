@@ -98,6 +98,8 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	authenticated.PUT("/session/password", a.changePassword)
 	secure := authenticated.Group("", requirePersonalPassword)
 	secure.GET("/profile", a.profile)
+	secure.GET("/security", requirePermission(thesis.ManageAccess), a.security)
+	secure.POST("/security/scenarios/:id", requirePermission(thesis.ManageAccess), a.securitySandbox)
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
 	secure.GET("/overview", requirePermission(thesis.ReadAssets), a.overview)
 	secure.GET("/devices", requirePermission(thesis.ReadAssets), a.devices)

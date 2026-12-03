@@ -297,6 +297,7 @@ benchmark = [
     { name = "msgpack" },
 ]
 server = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "uvicorn" },
 ]
@@ -308,6 +309,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", marker = "extra == 'benchmark'", specifier = ">=45,<50" },
+    { name = "cryptography", marker = "extra == 'server'", specifier = ">=45,<50" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115,<1" },
     { name = "httpx", marker = "extra == 'test'", specifier = ">=0.28,<1" },
     { name = "msgpack", marker = "extra == 'benchmark'", specifier = ">=1.1,<2" },

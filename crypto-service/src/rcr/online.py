@@ -14,9 +14,10 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 import numpy as np
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .online_state import check_private, key_path, load_key, profile_id, public_key, rpc_token, state_path
+from .policy import spm_gen
 from .scheme import PolicyDenied, decaps, encaps
 from .worker import PARAMS, pack, unpack
 
@@ -40,6 +41,10 @@ class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     policy: Policy
     ciphertext: CipherBytes
+
+
+class PolicyList(Input):
+    policies: list[Policy] = Field(min_length=1, max_length=24)
 
 
 class Unwrap(Input):
@@ -111,7 +116,23 @@ def health():
 
 @app.get("/crypto/profile")
 def profile(crypto: Annotated[Online, Depends(auth)]):
-    return {"paramsId": crypto.params_id}
+    return {"paramsId": crypto.params_id, "parameters": {
+        "n": PARAMS.n, "q": PARAMS.q, "subjectMode": PARAMS.subject_mode,
+        "noiseSigma": PARAMS.noise_sigma, "universeSize": len(crypto.pk.universe),
+    }}
+
+
+@app.post("/crypto/security/policies")
+def security_policies(body: PolicyList, crypto: Annotated[Online, Depends(auth)]):
+    crypto.check_profile(body.paramsId)
+    try:
+        entries = [spm_gen(expression) for expression in body.policies]
+        if any(not set(entry.labels) <= crypto.pk.universe for entry in entries):
+            raise ValueError("unknown attribute")
+    except ValueError:
+        raise HTTPException(422, detail="INVALID_POLICY") from None
+    return {"matrices": [{"labels": entry.labels, "rows": entry.rows} for entry in entries]}
+
 
 
 @app.post("/crypto/encaps")

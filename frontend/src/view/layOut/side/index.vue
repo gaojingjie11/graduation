@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { Bell, Cpu, DataLine, House, Setting, Tickets, VideoPlay } from "@element-plus/icons-vue";
+import { Bell, Cpu, DataLine, House, Lock, Setting, Tickets, VideoPlay } from "@element-plus/icons-vue";
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import type { Alert, Device } from "../../../api/thesis";
@@ -74,6 +74,7 @@ const primaryItems = [
   { to: "/device", label: "设备", icon: Tickets },
   { to: "/dataCenter", label: "数据", icon: DataLine },
   { to: "/alerts", label: "告警", icon: Bell },
+  { to: "/security", label: "加密与凭证", icon: Lock },
   { to: "/system", label: "系统管理", icon: Setting },
 ] as const;
 const visibleItems = computed(() => primaryItems.filter(item => hasPermission(pagePermission(item.to))));

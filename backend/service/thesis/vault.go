@@ -192,9 +192,12 @@ func (v *Vault) collection(ref VaultRef) *mongo.Collection {
 
 type cryptoResult struct {
 	IssuedVaultKey
-	Payload []byte  `json:"payload"`
-	DEK     []byte  `json:"dek"`
-	ABEAlgo float64 `json:"abeAlgoMs"`
+	Payload    []byte             `json:"payload"`
+	DEK        []byte             `json:"dek"`
+	ABEAlgo    float64            `json:"abeAlgoMs"`
+	Parameters *VaultParameters   `json:"parameters"`
+	Matrices   []VaultMatrix      `json:"matrices"`
+	Sandbox    VaultSandboxResult `json:"sandbox"`
 }
 
 func (v *Vault) crypto(ctx context.Context, path string, input any, revision int64) (cryptoResult, error) {
@@ -210,7 +213,7 @@ func (v *Vault) crypto(ctx context.Context, path string, input any, revision int
 		method = http.MethodPost
 	}
 	endpoint, token := v.cryptoURL, v.token
-	if path == "/crypto/extract" {
+	if path == "/crypto/extract" || path == "/crypto/security/sandbox" {
 		endpoint, token = "http://127.0.0.1:8095", v.signerToken
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint+path, bytes.NewReader(payload))
