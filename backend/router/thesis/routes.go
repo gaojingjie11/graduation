@@ -46,6 +46,7 @@ type accountStore interface {
 
 type api struct {
 	vault         vaultReader
+	evaluation    string
 	dataset       thesis.Dataset
 	accounts      accountStore
 	key           []byte
@@ -70,19 +71,23 @@ func NewEngine(accounts accountStore, vault vaultReader) (*gin.Engine, error) {
 
 func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultReader) (*gin.Engine, error) {
 	dataset := thesis.NewDataset()
+	a := api{vault: vault, dataset: dataset, accounts: accounts, key: key, delegationKey: delegationKey}
+	if lab, ok := vault.(interface{ EvaluationScheme() string }); ok {
+		a.evaluation = lab.EvaluationScheme()
+	}
 	if vault != nil {
-		code := thesis.ReheatFurnace1Code
-		dataset.History[code] = slices.DeleteFunc(dataset.History[code], func(point thesis.Point) bool {
-			return thesis.IsVaultTime(code, point.Time)
-		})
+		for _, code := range []string{thesis.ReheatFurnace1Code, thesis.InducedDraftFanCode} {
+			dataset.History[code] = slices.DeleteFunc(dataset.History[code], func(point thesis.Point) bool {
+				return a.isVaultTime(code, point.Time)
+			})
+		}
 		for index := range dataset.Alerts {
 			alert := &dataset.Alerts[index]
-			if thesis.IsVaultTime(alert.DeviceCode, alert.OccurredAt) {
+			if a.isVaultTime(alert.DeviceCode, alert.OccurredAt) {
 				alert.Value = 0
 			}
 		}
 	}
-	a := api{vault: vault, dataset: dataset, accounts: accounts, key: key, delegationKey: delegationKey}
 	engine := gin.New()
 	if err := engine.SetTrustedProxies(nil); err != nil {
 		return nil, err
@@ -98,6 +103,10 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	authenticated.PUT("/session/password", a.changePassword)
 	secure := authenticated.Group("", requirePersonalPassword)
 	secure.GET("/profile", a.profile)
+	secure.GET("/audit-bench/results", requirePermission(thesis.ManageAccess), auditBenchResults)
+	secure.GET("/audit-bench/results/:kind/:format", requirePermission(thesis.ManageAccess), auditBenchDownload)
+	secure.GET("/audit-bench/audits", requirePermission(thesis.ManageAccess), a.auditLedger)
+	secure.GET("/audit-bench/audits/export", requirePermission(thesis.ManageAccess), a.exportAudit)
 	secure.GET("/security", requirePermission(thesis.ManageAccess), a.security)
 	secure.POST("/security/scenarios/:id", requirePermission(thesis.ManageAccess), a.securitySandbox)
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
@@ -114,8 +123,10 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	agent.GET("/diagnose/:code", agentRole("data"), a.diagnose)
 	agent.GET("/knowledge-access", agentRole("maintenance"), a.knowledgeAccess)
 	agent.GET("/knowledge/search", agentRole("maintenance"), func(c *gin.Context) { a.knowledgeSearch(c, "maintenance") })
-	registerActions(secure, agent, &a)
-	registerAccessAdministration(secure, accounts, a.dataset.Devices)
+	if a.evaluation == "" {
+		registerActions(secure, agent, &a)
+		registerAccessAdministration(secure, accounts, a.dataset.Devices)
+	}
 	return engine, nil
 }
 
@@ -351,7 +362,7 @@ func (a *api) writeHistory(c *gin.Context, agent bool) {
 	if !valid {
 		return
 	}
-	if !currentAccess(c).AllowsTelemetry(code, agent) && (a.vault == nil || !thesis.IsVaultWindow(code, start, end)) {
+	if !currentAccess(c).AllowsTelemetry(code, agent) && (a.vault == nil || !a.isVaultWindow(code, start, end)) {
 		fail(c, http.StatusForbidden, "当前账号无权读取该设备")
 		return
 	}

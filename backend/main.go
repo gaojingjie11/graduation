@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -18,7 +19,15 @@ import (
 
 func main() {
 	handbook := flag.String("seed-phase1b", "", "seed the fixed vault slice from this L2 handbook and exit")
+	evaluation := flag.String("evaluation-scheme", "", "isolated benchmark scheme")
+	evalState := flag.String("evaluation-state", "", "absolute benchmark credential directory")
+	evalReader := flag.Int("evaluation-reader", 0, "loopback benchmark reader port")
+	evalSigner := flag.Int("evaluation-signer", 0, "loopback benchmark signer port")
+	port := flag.Int("port", 8092, "loopback server port")
 	flag.Parse()
+	if *port < 1024 || *port > 65535 || (*evaluation != "" && *port == 8092) {
+		log.Fatal("invalid loopback port")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	vault, err := data.OpenVault(ctx)
@@ -30,6 +39,11 @@ func main() {
 			log.Print("close vault connection failed")
 		}
 	}()
+	if *evaluation != "" {
+		if err := vault.ConfigureEvaluation(ctx, *evaluation, *evalState, *evalReader, *evalSigner); err != nil {
+			log.Fatal("initialize isolated benchmark failed")
+		}
+	}
 	if *handbook != "" {
 		raw, err := os.ReadFile(*handbook)
 		if err != nil {
@@ -55,17 +69,19 @@ func main() {
 		log.Fatal("connect local account database failed")
 	}
 	defer accounts.Close()
-	if err := accounts.InitializeAccess(ctx, data.NewDataset().Devices); err != nil {
-		log.Fatalf("initialize access control: %v", err)
-	}
-	for _, seed := range []struct{ username, env, role, name string }{
-		{"admin", "THESIS_ADMIN_PASSWORD", "operator", "管理员"},
-		{"operator", "THESIS_OPERATOR_PASSWORD", "operator", "运维员"},
-		{"viewer", "THESIS_VIEWER_PASSWORD", "viewer", "巡检员"},
-	} {
-		if password := os.Getenv(seed.env); password != "" {
-			if err := accounts.CreateInitial(ctx, seed.username, password, seed.role, seed.name); err != nil {
-				log.Fatalf("initialize local account %s failed", seed.username)
+	if *evaluation == "" {
+		if err := accounts.InitializeAccess(ctx, data.NewDataset().Devices); err != nil {
+			log.Fatalf("initialize access control: %v", err)
+		}
+		for _, seed := range []struct{ username, env, role, name string }{
+			{"admin", "THESIS_ADMIN_PASSWORD", "operator", "管理员"},
+			{"operator", "THESIS_OPERATOR_PASSWORD", "operator", "运维员"},
+			{"viewer", "THESIS_VIEWER_PASSWORD", "viewer", "巡检员"},
+		} {
+			if password := os.Getenv(seed.env); password != "" {
+				if err := accounts.CreateInitial(ctx, seed.username, password, seed.role, seed.name); err != nil {
+					log.Fatalf("initialize local account %s failed", seed.username)
+				}
 			}
 		}
 	}
@@ -75,7 +91,7 @@ func main() {
 		log.Fatalf("initialize replay API: %v", err)
 	}
 	server := &http.Server{
-		Addr: "127.0.0.1:8092", Handler: engine,
+		Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: engine,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

@@ -19,6 +19,9 @@ UNIVERSE = frozenset(
     | {f"cap:{permission}@dev:{code}" for code in DEVICES
        for permission in ("knowledge.l2", "knowledge.l2.numeric")}
 )
+if os.environ.get("THESIS_EVAL_PROFILE") == "1":
+    UNIVERSE |= {"cap:telemetry.read@dev:IDF-01"}
+
 PUBLIC_NAMES = ("a", "b", "c", "g", "u")
 
 

@@ -67,7 +67,7 @@ func (a *api) agentOverview(c *gin.Context) {
 	for _, alert := range a.visibleAlerts(access, true) {
 		item := gin.H{"id": alert.ID, "deviceCode": alert.DeviceCode, "deviceName": alert.DeviceName, "title": alert.Title,
 			"severity": alert.Severity, "occurredAt": alert.OccurredAt, "metric": alert.Metric, "direction": alert.Direction}
-		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) && (a.vault == nil || !thesis.IsVaultTime(alert.DeviceCode, alert.OccurredAt)) {
+		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) && (a.vault == nil || !a.isVaultTime(alert.DeviceCode, alert.OccurredAt)) {
 			item["value"], item["threshold"], item["unit"] = alert.Value, alert.Threshold, alert.Unit
 		}
 		alerts = append(alerts, item)

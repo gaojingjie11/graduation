@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg';
-import type { Config } from './config.js';
+import type { BenchmarkScheme, Config } from './config.js';
 import { memoryState, type ArchiveIndex, type ContextSeed, type ConversationMemory, type MemoryTurn } from './memory.js';
 import { SHORT_TERM_TURNS } from './context.js';
 import type { NavigationCard } from './coordinator-tools.js';
@@ -19,6 +19,7 @@ export interface Task {
   conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TimingBreakdown;
+  benchmarkScheme?: BenchmarkScheme;
   proposals?: string[]; navigation?: NavigationCard[];
   model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;

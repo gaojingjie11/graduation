@@ -291,7 +291,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         return worker('maintenance','search_knowledge','分级规程核查',{focus:job.focus,deviceCodes:job.deviceCodes},
           {focus:job.focus,deviceCodes:job.deviceCodes,evidence:selected});
       });
-    const coordinatorRoleTools=coordinatorTools(coordinatorApi,getDevices,id=>(task.proposals??=[]).push(id),card=>(task.navigation??=[]).push(card));
+    const coordinatorRoleTools=coordinatorTools(coordinatorApi,getDevices,id=>(task.proposals??=[]).push(id),card=>(task.navigation??=[]).push(card))
+      .filter(tool => !task.benchmarkScheme || !['propose_action', 'query_platform_records'].includes(tool.name));
     if (scope && archive) coordinatorRoleTools.push(recallMemoryTool(async filter=>{
       await verifyAccess();
       const selection=requestedArchive?.turns?.length && !task.evidence.some(item=>item.tool==='recall_memory') ? requestedArchive : filter;

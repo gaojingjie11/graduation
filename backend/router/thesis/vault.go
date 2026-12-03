@@ -58,6 +58,13 @@ func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
 	access := currentAccess(c)
 	identity := thesis.VaultIdentity{Username: account.Username, Actor: actor, Revision: access.Revision,
 		Attributes: access.VaultAttributes(actor)}
+	if a.evaluation != "" &&
+		(actor == "human" || !slices.Contains(access.Permissions, thesis.ManageAccess)) {
+		return nil, thesis.ErrVaultPolicy
+	}
+	if a.evaluation != "" && access.AllowsTelemetry(thesis.InducedDraftFanCode, actor == "data") && actor == "data" {
+		identity.Attributes = append(identity.Attributes, thesis.TelemetryAttribute(thesis.InducedDraftFanCode))
+	}
 	start := time.Now()
 	plain, timing, err := a.vault.Read(c.Request.Context(), ref, identity)
 	setVaultTiming(c, timing)
@@ -69,7 +76,7 @@ func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
 	defer cancel()
 	if auditErr := auditor.RecordVaultAudit(ctx, thesis.VaultAudit{
 		RequestID: id.(string), TaskID: task, Username: account.Username, Actor: actor, Revision: identity.Revision, Ref: ref, Decision: decision,
-		HandlerMS: float64(time.Since(start)) / float64(time.Millisecond), Timing: timing,
+		HandlerMS: float64(time.Since(start)) / float64(time.Millisecond), Timing: timing, Scheme: a.evaluation, Sandbox: a.evaluation != "",
 	}); auditErr != nil {
 		clear(plain)
 		if errors.Is(auditErr, thesis.ErrVaultRevision) {
@@ -93,8 +100,8 @@ func vaultError(c *gin.Context, err error) {
 
 func (a *api) historyPoints(c *gin.Context, code string, from, to time.Time) ([]thesis.Point, error) {
 	points := make([]thesis.Point, 0)
-	if a.vault != nil && thesis.IsVaultWindow(code, from, to) {
-		plain, err := a.readVault(c, thesis.TelemetryVaultRef())
+	if a.vault != nil && a.isVaultWindow(code, from, to) {
+		plain, err := a.readVault(c, thesis.TelemetryRefFor(code))
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +186,7 @@ type publicAlert struct {
 }
 
 func (a *api) publicAlert(alert thesis.Alert) publicAlert {
-	if a.vault != nil && thesis.IsVaultTime(alert.DeviceCode, alert.OccurredAt) {
+	if a.vault != nil && a.isVaultTime(alert.DeviceCode, alert.OccurredAt) {
 		return publicAlert{Alert: alert}
 	}
 	return publicAlert{Alert: alert, Value: &alert.Value}
@@ -191,4 +198,14 @@ func (a *api) publicAlerts(alerts []thesis.Alert) []publicAlert {
 		views = append(views, a.publicAlert(alert))
 	}
 	return views
+}
+
+func (a *api) isVaultTime(code string, stamp time.Time) bool {
+	return thesis.IsVaultTime(code, stamp) || (a.evaluation != "" && code == thesis.InducedDraftFanCode &&
+		!stamp.Before(thesis.VaultStart) && stamp.Before(thesis.VaultEnd))
+}
+
+func (a *api) isVaultWindow(code string, from, to time.Time) bool {
+	return thesis.IsVaultWindow(code, from, to) || (a.evaluation != "" && code == thesis.InducedDraftFanCode &&
+		from.Before(thesis.VaultEnd) && !to.Before(thesis.VaultStart))
 }

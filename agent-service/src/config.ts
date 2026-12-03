@@ -4,6 +4,12 @@ import { resolve, dirname } from 'node:path';
 import { parse } from 'yaml';
 
 export const serviceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const benchmarkApi = {
+  lattice_rcr_cpabe: 'http://127.0.0.1:8192/api/thesis',
+  pairing_bsw07: 'http://127.0.0.1:8292/api/thesis',
+} as const;
+export type BenchmarkScheme = keyof typeof benchmarkApi;
+
 export interface ModelConfig { model: string; api_key: string; base_url: string }
 export interface Config {
   port: number;

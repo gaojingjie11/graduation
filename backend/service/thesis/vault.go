@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -69,9 +70,12 @@ type VaultRef struct {
 	Policy string
 }
 
-func TelemetryVaultRef() VaultRef {
-	return VaultRef{"telemetry:RHF-01:" + VaultDay, "telemetry_day",
-		"(actor:human OR actor:data) AND " + TelemetryAttribute(ReheatFurnace1Code)}
+func TelemetryVaultRef() VaultRef { return TelemetryRefFor(ReheatFurnace1Code) }
+
+// TelemetryRefFor identifies a sealed day for a device in the evaluation corpus.
+func TelemetryRefFor(code string) VaultRef {
+	return VaultRef{"telemetry:" + code + ":" + VaultDay, "telemetry_day",
+		"(actor:human OR actor:data) AND " + TelemetryAttribute(code)}
 }
 
 func IsVaultTime(code string, t time.Time) bool {
@@ -83,13 +87,14 @@ func IsVaultWindow(code string, from, to time.Time) bool {
 }
 
 type vaultRecord struct {
-	ID       string `bson:"_id"`
-	Kind     string `bson:"kind"`
-	ParamsID string `bson:"paramsId"`
-	Policy   string `bson:"policy"`
-	Wrapped  []byte `bson:"abeCiphertext"`
-	Sealed   []byte `bson:"aesCiphertext,omitempty"`
-	Object   string `bson:"objectKey,omitempty"`
+	ID          string `bson:"_id"`
+	Kind        string `bson:"kind"`
+	ParamsID    string `bson:"paramsId"`
+	Policy      string `bson:"policy"`
+	Wrapped     []byte `bson:"abeCiphertext"`
+	Sealed      []byte `bson:"aesCiphertext,omitempty"`
+	Object      string `bson:"objectKey,omitempty"`
+	WrappedAuth []byte `bson:"abeAuth,omitempty"`
 }
 
 type Vault struct {
@@ -97,6 +102,9 @@ type Vault struct {
 	db          *mongo.Database
 	objects     *minio.Client
 	cryptoURL   string
+	signerURL   string
+	evalScheme  string
+	evalParams  string
 	token       string
 	signerToken string
 	http        *http.Client
@@ -173,7 +181,7 @@ func OpenVault(ctx context.Context) (*Vault, error) {
 		return nil, errors.New("invalid vault database configuration")
 	}
 	return &Vault{client: client, db: client.Database("industrial_vault"), objects: minioClient,
-		cryptoURL: config.CryptoURL, token: privateToken, signerToken: privateSigner, http: &http.Client{
+		cryptoURL: config.CryptoURL, signerURL: "http://127.0.0.1:8095", token: privateToken, signerToken: privateSigner, http: &http.Client{
 			Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}}, nil
 }
@@ -184,6 +192,9 @@ func (v *Vault) Close(ctx context.Context) error {
 }
 
 func (v *Vault) collection(ref VaultRef) *mongo.Collection {
+	if v.evalScheme != "" {
+		return v.db.Collection("sandbox_evaluation_envelopes")
+	}
 	if ref.Kind == "telemetry_day" {
 		return v.db.Collection("telemetry_envelopes")
 	}
@@ -214,7 +225,7 @@ func (v *Vault) crypto(ctx context.Context, path string, input any, revision int
 	}
 	endpoint, token := v.cryptoURL, v.token
 	if path == "/crypto/extract" || path == "/crypto/security/sandbox" {
-		endpoint, token = "http://127.0.0.1:8095", v.signerToken
+		endpoint, token = v.signerURL, v.signerToken
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint+path, bytes.NewReader(payload))
 	if err != nil {
@@ -277,15 +288,18 @@ func vaultAEAD(dek []byte) (cipher.AEAD, error) {
 
 func (v *Vault) load(ctx context.Context, ref VaultRef) (vaultRecord, error) {
 	var env vaultRecord
-	if err := v.collection(ref).FindOne(ctx, bson.M{"_id": ref.ID}).Decode(&env); err != nil {
+	if err := v.collection(ref).FindOne(ctx, bson.M{"_id": v.recordID(ref)}).Decode(&env); err != nil {
 		return env, ErrVaultStorage
 	}
-	if env.ID != ref.ID || env.Kind != ref.Kind || env.Policy != ref.Policy || env.ParamsID == "" ||
+	if env.ID != v.recordID(ref) || (v.evalParams != "" && env.ParamsID != v.evalParams) || env.Kind != ref.Kind || env.Policy != ref.Policy || env.ParamsID == "" ||
 		len(env.Wrapped) == 0 || len(env.Wrapped) > vaultMaxPayload {
 		return env, ErrVaultAuth
 	}
+	if v.evalScheme != "" && !hmac.Equal(env.WrappedAuth, v.authenticateWrap(env)) {
+		return env, ErrVaultAuth
+	}
 	if ref.Kind == "knowledge_l2" {
-		if len(env.Sealed) != 0 || !strings.HasPrefix(env.Object, ref.ID+"/") || len(env.Object) != len(ref.ID)+1+64+4 {
+		if len(env.Sealed) != 0 || !strings.HasPrefix(env.Object, env.ID+"/") || len(env.Object) != len(env.ID)+1+64+4 {
 			return env, ErrVaultAuth
 		}
 		object, err := v.objects.GetObject(ctx, vaultBucket, env.Object, minio.GetObjectOptions{})
@@ -297,7 +311,7 @@ func (v *Vault) load(ctx context.Context, ref VaultRef) (vaultRecord, error) {
 		if err != nil {
 			return env, ErrVaultStorage
 		}
-		if env.Object != fmt.Sprintf("%s/%x.enc", ref.ID, sha256.Sum256(env.Sealed)) {
+		if env.Object != fmt.Sprintf("%s/%x.enc", env.ID, sha256.Sum256(env.Sealed)) {
 			return env, ErrVaultAuth
 		}
 	} else if env.Object != "" {
@@ -379,6 +393,24 @@ func (v *Vault) Seed(ctx context.Context, dataset Dataset, handbook []byte) erro
 	if err := v.seedOne(ctx, TelemetryVaultRef(), profile.ParamsID, raw); err != nil {
 		return err
 	}
+	if v.evalScheme != "" {
+		points := make([]Point, 0, 288)
+		for _, p := range dataset.History[InducedDraftFanCode] {
+			if !p.Time.Before(VaultStart) && p.Time.Before(VaultEnd) {
+				points = append(points, p)
+			}
+		}
+		if len(points) != 288 {
+			return ErrVaultAuth
+		}
+		raw, err := json.Marshal(points)
+		if err != nil {
+			return err
+		}
+		if err := v.seedOne(ctx, TelemetryRefFor(InducedDraftFanCode), profile.ParamsID, raw); err != nil {
+			return err
+		}
+	}
 	for i, content := range sections {
 		if err := v.seedOne(ctx, VaultChapters[i].Ref(), profile.ParamsID, []byte(content)); err != nil {
 			return err
@@ -389,7 +421,7 @@ func (v *Vault) Seed(ctx context.Context, dataset Dataset, handbook []byte) erro
 
 func (v *Vault) seedOne(ctx context.Context, ref VaultRef, params string, plain []byte) error {
 	var existing vaultRecord
-	err := v.collection(ref).FindOne(ctx, bson.M{"_id": ref.ID}).Decode(&existing)
+	err := v.collection(ref).FindOne(ctx, bson.M{"_id": v.recordID(ref)}).Decode(&existing)
 	if err == nil {
 		if existing.ParamsID != params || existing.Policy != ref.Policy {
 			return ErrVaultAuth
@@ -411,7 +443,10 @@ func (v *Vault) seedOne(ctx context.Context, ref VaultRef, params string, plain 
 	if len(wrapped.Payload) == 0 {
 		return ErrVaultCrypto
 	}
-	env := vaultRecord{ID: ref.ID, Kind: ref.Kind, Policy: ref.Policy, ParamsID: params, Wrapped: wrapped.Payload}
+	env := vaultRecord{ID: v.recordID(ref), Kind: ref.Kind, Policy: ref.Policy, ParamsID: params, Wrapped: wrapped.Payload}
+	if v.evalScheme != "" {
+		env.WrappedAuth = v.authenticateWrap(env)
+	}
 	aead, err := vaultAEAD(dek)
 	if err != nil {
 		return err
@@ -422,7 +457,7 @@ func (v *Vault) seedOne(ctx context.Context, ref VaultRef, params string, plain 
 	}
 	encrypted := aead.Seal(slices.Clone(nonce), nonce, plain, env.aad())
 	if ref.Kind == "knowledge_l2" {
-		env.Object = fmt.Sprintf("%s/%x.enc", ref.ID, sha256.Sum256(encrypted))
+		env.Object = fmt.Sprintf("%s/%x.enc", env.ID, sha256.Sum256(encrypted))
 		if _, err := v.objects.PutObject(ctx, vaultBucket, env.Object, bytes.NewReader(encrypted), int64(len(encrypted)),
 			minio.PutObjectOptions{ContentType: "application/octet-stream"}); err != nil {
 			return fmt.Errorf("put MinIO object (%s): %w", minio.ToErrorResponse(err).Code, ErrVaultStorage)

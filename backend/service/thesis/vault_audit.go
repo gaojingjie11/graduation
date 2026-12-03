@@ -61,7 +61,7 @@ func (a *Accounts) RecordVaultAudit(ctx context.Context, audit VaultAudit) error
 		if err := tx.QueryRow(ctx, `SELECT revision FROM access_state WHERE singleton FOR SHARE`).Scan(&revision); err != nil {
 			return err
 		}
-		if !audit.Sandbox && revision != audit.Revision {
+		if revision != audit.Revision {
 			stale = true
 			if audit.Decision == "ALLOW" {
 				audit.Decision = ErrVaultPolicy.Error()

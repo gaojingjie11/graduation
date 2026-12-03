@@ -300,6 +300,7 @@ const crumbCurrent = computed(() => {
     "/profile": "个人中心",
     "/system": "系统管理",
     "/security": "加密与凭证",
+    "/audit-bench": "审计与性能",
     "/no-access": "访问受限",
     "/agent": "AI 分析",
   };

@@ -75,6 +75,7 @@ const primaryItems = [
   { to: "/dataCenter", label: "数据", icon: DataLine },
   { to: "/alerts", label: "告警", icon: Bell },
   { to: "/security", label: "加密与凭证", icon: Lock },
+  { to: "/audit-bench", label: "审计与性能", icon: DataLine },
   { to: "/system", label: "系统管理", icon: Setting },
 ] as const;
 const visibleItems = computed(() => primaryItems.filter(item => hasPermission(pagePermission(item.to))));

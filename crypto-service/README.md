@@ -44,3 +44,20 @@ python -m rcr.benchmark --pbc-version 1.0.0 --out /tmp/phase2a
 ```
 
 [q=2²⁴ 筛选](experiments/2026-12-03-dimension-screen.json)中四档各 100 次恢复完整 DEK，最大噪声分别为 118112、264578、493381、1031991，均低于 4194304。微基准 20 组各热身 10 次、记录 100 次，2000 个记录均通过外层 AES-GCM 认证。每档报告阶段均值、P50、P95，密钥和密文的二进制长度，以及 BSW07 的 HKDF/AES 包裹开销。格密文长度含全部分块和策略，配对体积采用 Charm 群元素序列化加 MessagePack。结果见 [JSON](experiments/2026-12-03-microbench.json) 和 [CSV](experiments/2026-12-03-microbench.csv)。
+
+## Phase 2C 智能体端到端对照
+
+本机保留正常工作台和 Agent 服务（8092、8093）。实验脚本按方案启动独立的签发、解封和只读数据网关。格方案使用 8192、8194、8195，BSW07 使用 8292、8294、8295。两个网关都复用同一 Agent，使用同一账号的实时权限、同一批问题和时间窗。访问任务仍使用原有委派鉴权。试验密文由独立参数和密钥保存在沙箱集合，手册对象按方案与参数隔离，在线业务信封沿用原编号。
+
+```sh
+cd backend
+go build -o /tmp/industrial-thesis-evaluation .
+cd ../crypto-service
+# 在安装了 Charm 的 Phase 2A 虚拟环境中安装服务依赖
+uv pip install --python .venv-bsw07/bin/python -e '.[server,benchmark]'
+.venv-bsw07/bin/python -m rcr.evaluation --gateway /tmp/industrial-thesis-evaluation --repeats 30
+```
+
+启动后输入本地管理员会话令牌。账号同时需要对应设备的采样、告警和 L2 规程访问能力。脚本交替比较两种方案，逐次核对访问审计中的方案和资源。遇到没有取得指定密文证据的回答，会记录为失败样本。按浏览器页面 `/audit-bench` 所用路径写出 JSON 与 CSV。首次签发统计使用确实发生签发的样本。密码占比计算为 ABE 解封与业务 AES 解密耗时之和除以任务总耗时。脚本退出时停止自己启动的网关与密码进程。百炼等模型服务报欠费时，试验立即停止并保存数据。使用原模型时，传入相同参数并加 `--resume` 可继续未完成的样本。更换模型时使用新的输出文件。
+
+对于 BSW07，在线审计中的 ABE 算法阶段仅计配对解密。其它 ABE 服务耗时还包括 HKDF、密钥解包与本地传输。微基准单独列出适配层耗时。

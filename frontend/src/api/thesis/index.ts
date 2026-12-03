@@ -237,7 +237,7 @@ export const saveAccessUser = (user: AccessUser, password?: string) => password 
 export const pagePermissions: Record<string, string> = {
   homePage: permission.assets, device: permission.assets, visualization: permission.assets,
   replay: permission.telemetry, dataCenter: permission.telemetry, alerts: permission.alarms,
-  agent: permission.analysis, system: permission.manage, security: permission.manage,
+  agent: permission.analysis, system: permission.manage, security: permission.manage, "audit-bench": permission.manage,
 };
 export const pagePermission = (path: string) => pagePermissions[path.split("/")[1]];
 
@@ -374,3 +374,23 @@ export interface SandboxResult { case: SandboxCase; policy: string; decision: st
 export const getVaultSecurity = () => get<VaultSecurityView>("/security");
 export const runVaultSandbox = async (scenario: SandboxCase) =>
   (await request.post<Response<SandboxResult>>(`/security/scenarios/${scenario}`)).data.data;
+
+export interface VaultAuditEntry {
+  id: number; username: string; name: string; actor: string; scheme: string; decision: string;
+  resourceId: string; resourceType: string; taskId: string; isSandbox: boolean; handlerMs: number;
+  createdAt: string; timing: { storageMs: number; abeAlgoMs: number; abeRpcMs: number; aesDecMs: number; keyIssueMs: number };
+}
+export interface BenchMetric { mean: number; p50: number; p95: number }
+export interface BenchGroup {
+  series: string; variation: string; scheme: string; trials: number; successes: number; failures: number;
+  providerFailures?: number;
+  metrics: Record<string, BenchMetric>;
+}
+interface BenchArtifact { environment: Record<string, string | number>; groups: BenchGroup[]; stopReason?: string }
+export const getVaultAudits = (params: Record<string, string>) =>
+  get<{ entries: VaultAuditEntry[]; nextBefore: number }>("/audit-bench/audits", params);
+export const getBenchResults = () => get<{ micro: BenchArtifact; online?: BenchArtifact }>("/audit-bench/results");
+export const downloadVaultAudits = async (params: Record<string, string>) =>
+  (await request.get<Blob>("/audit-bench/audits/export", { params, responseType: "blob" })).data;
+export const downloadBenchResults = async (kind: "micro" | "online", format: "csv" | "json") =>
+  (await request.get<Blob>(`/audit-bench/results/${kind}/${format}`, { responseType: "blob" })).data;

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { loadConfig, safeError } from './config.js';
+import { benchmarkApi, loadConfig, safeError, type BenchmarkScheme } from './config.js';
 import { HttpError, IndustrialClient, canUseKnowledge } from './industrial.js';
 import { TaskTiming } from './timing.js';
 import { runTask } from './runtime.js';
@@ -50,7 +50,7 @@ async function verifyDevice(api: IndustrialClient, code: string) {
   if (code.length > 40) throw new HttpError(400, '设备编码过长');
   if (code && !(await api.browserDevices()).some((device) => device.code === code && device.permissions?.includes('analysis.use'))) throw new HttpError(403, '当前账号无权分析该设备');
 }
-async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium') {
+async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium', benchmarkScheme?: BenchmarkScheme) {
   if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
   const owners = [...active.values()].map((entry) => entry.task.owner).concat([...starting.values()]);
   if (owners.length >= 3 || owners.filter((value) => value === owner).length >= 2) throw new HttpError(429, '正在执行的任务较多，请等待当前任务完成');
@@ -66,16 +66,17 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const now = new Date().toISOString();
     const thinking = supportsThinking(config.mainModel);
     const profile = reasoningProfiles[thinking ? reasoningLevel : 'medium'];
+    const taskConfig = benchmarkScheme ? { ...config, industrialApiBaseUrl: benchmarkApi[benchmarkScheme] } : config;
     const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running',
       reasoningLevel: thinking ? reasoningLevel : undefined, thinkingBudget: thinking ? profile.thinkingBudget : undefined,
-      model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
+      benchmarkScheme, model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
     const timing = new TaskTiming();
     const history = await timing.measure('storageMs', () => store.createTurn(task, tags[0]));
     if (!store.available) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
     const controller = new AbortController();
     const entry: Running = { task, controller, draft: '', done: Promise.resolve(), clients: new Set() };
     active.set(task.id, entry);
-    const taskAPI = new IndustrialClient(config.industrialApiBaseUrl, token, controller.signal);
+    const taskAPI = new IndustrialClient(taskConfig.industrialApiBaseUrl, token, controller.signal);
     const access = watchTaskAccess(() => taskAPI.session(), tags[0], controller);
     const closeRevokedStreams = () => {
       if (!(controller.signal.reason instanceof TaskAccessError)) return;
@@ -86,7 +87,7 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     controller.signal.addEventListener('abort', closeRevokedStreams, { once: true });
     const deadline = Date.now() + profile.timeoutSeconds * 1000;
     const timeout = setTimeout(() => controller.abort(new Error(`任务超过 ${profile.timeoutSeconds} 秒执行时限`)), profile.timeoutSeconds * 1000);
-    entry.done = runTask(task, token, config, store, controller.signal,
+    entry.done = runTask(task, token, taskConfig, store, controller.signal,
       (text) => {
         if (controller.signal.aborted) return;
         entry.draft = text;
@@ -184,9 +185,18 @@ const server = createServer(async (request, response) => {
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
       if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
       const deviceCode = typeof input.deviceCode === 'string' ? input.deviceCode : '';
+      const scheme = input.benchmarkScheme;
+      let evaluation: BenchmarkScheme | undefined;
+      if (scheme !== undefined) {
+        if (!session.permissions.includes('access.manage')) throw new HttpError(403, '只有管理员能运行密码基准');
+        if (scheme !== 'lattice_rcr_cpabe' && scheme !== 'pairing_bsw07') throw new HttpError(400, '不支持的密码基准方案');
+        evaluation = scheme;
+      }
+      const level = input.reasoningLevel ?? 'medium';
+      if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');
       await verifyDevice(api, deviceCode);
       const conversation = await store.createConversation(randomUUID(), owner, deviceCode, session.agentScope);
-      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags)); return;
+      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags, level, evaluation)); return;
     }
     const match = path.match(new RegExp(`^/api/agent/tasks/(${uuid})(/(?:cancel|stream))?$`));
     if (!match) throw new HttpError(404, '接口不存在');
