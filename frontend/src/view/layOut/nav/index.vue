@@ -161,7 +161,11 @@
           :class="{ 'is-active': route.path === '/profile' }"
           aria-label="账号菜单"
         >
-          <span class="account-name">{{ activeSession?.name ?? session?.name ?? "账号" }}</span>
+          <span class="account-avatar" aria-hidden="true">
+            <img v-if="activeAvatarURL" :src="activeAvatarURL" alt="" />
+            <span v-else>{{ accountName.slice(0, 1) }}</span>
+          </span>
+          <span class="account-name">{{ accountName }}</span>
           <el-icon class="account-caret"><ArrowDown /></el-icon>
         </button>
         <template #dropdown>
@@ -200,7 +204,7 @@
 import { ArrowDown, ArrowRight, DataAnalysis, Expand, Fold, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { activeSession, clearToken, getSession, hasPermission, permission } from "../../../api/thesis";
+import { activeAvatarURL, activeSession, clearToken, getSession, hasPermission, loadProfileAvatar, permission } from "../../../api/thesis";
 import type { Alert, Device } from "../../../api/thesis";
 import ThemeSwitch from "../../../compoents/identity/ThemeSwitch.vue";
 import AnimatedNumber from "../../../compoents/motion/AnimatedNumber.vue";
@@ -211,6 +215,7 @@ const emit = defineEmits<{ toggleSidebar: []; retryDevices: []; openPalette: [] 
 const route = useRoute();
 const router = useRouter();
 const session = ref<Awaited<ReturnType<typeof getSession>>>();
+const accountName = computed(() => activeSession.value?.name ?? session.value?.name ?? "账号");
 const showDevices = ref(false);
 const pulseTab = ref<"all" | "abnormal">("all");
 const pulseRef = ref<HTMLElement>();
@@ -315,7 +320,10 @@ function primaryReading(device: Device): string {
 onMounted(async () => {
   document.addEventListener("pointerdown", handleOutsidePointer);
   window.addEventListener("keydown", handleEscape);
-  try { session.value = await getSession(); } catch { /* Session interceptor handles expiration. */ }
+  try {
+    session.value = await getSession();
+    if (!session.value.mustChangePassword) void loadProfileAvatar().catch(() => {});
+  } catch { /* Session interceptor handles expiration. */ }
 });
 
 onUnmounted(() => {
@@ -766,6 +774,20 @@ function handleAccountCommand(cmd: string) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.account-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+}
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .account-caret {
   font-size: 11px;
   color: var(--muted);

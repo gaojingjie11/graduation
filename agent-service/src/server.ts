@@ -6,7 +6,7 @@ import { TaskTiming } from './timing.js';
 import { runTask } from './runtime.js';
 import { TaskStore, type Task } from './store.js';
 import { matchesTaskScope, taskAccessCheckMs, TaskAccessError, watchTaskAccess } from './task-access.js';
-import { isReasoningLevel, reasoningProfiles, supportsThinking, type ReasoningLevel } from './reasoning.js';
+import { isReasoningLevel, reasoningProfiles, supportsThinking, supportsTokenThinkingBudget, type ReasoningLevel } from './reasoning.js';
 
 const config = await loadConfig();
 type Running = { task: Task; controller: AbortController; draft: string; done: Promise<void>; clients: Set<ServerResponse> };
@@ -68,7 +68,8 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const profile = reasoningProfiles[thinking ? reasoningLevel : 'medium'];
     const taskConfig = benchmarkScheme ? { ...config, industrialApiBaseUrl: benchmarkApi[benchmarkScheme] } : config;
     const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running',
-      reasoningLevel: thinking ? reasoningLevel : undefined, thinkingBudget: thinking ? profile.thinkingBudget : undefined,
+      reasoningLevel: thinking ? reasoningLevel : undefined,
+      thinkingBudget: supportsTokenThinkingBudget(config.mainModel) ? profile.thinkingBudget : undefined,
       benchmarkScheme, model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
     const timing = new TaskTiming();
     const history = await timing.measure('storageMs', () => store.createTurn(task, tags[0]));

@@ -49,7 +49,7 @@
     </div>
 
     <template v-else>
-      <div v-if="displayMode === 'cards'" class="cards-scroll">
+      <div v-if="displayMode === 'cards'" ref="cardScroll" class="cards-scroll">
         <el-empty v-if="!filtered.length" description="暂无匹配设备" :image-size="68" />
         <div v-else class="device-grid">
           <RouterLink
@@ -112,7 +112,7 @@
       </div>
 
       <div v-else class="panel table-shell">
-        <el-table class="device-table" height="100%" :data="filtered" row-key="code" empty-text="暂无匹配设备">
+        <el-table class="device-table" height="100%" :data="pageDevices" row-key="code" empty-text="暂无匹配设备">
           <el-table-column label="设备" min-width="200">
             <template #default="{ row }: { row: Device }">
               <RouterLink class="table-name" :to="`/device/${encodeURIComponent(row.code)}`">
@@ -144,6 +144,20 @@
           </el-table-column>
         </el-table>
       </div>
+
+      <nav v-if="!busy && pageCount > 1" class="device-pager" aria-label="设备分页">
+        <span class="page-range" aria-live="polite">
+          第 {{ pageStart + 1 }}–{{ pageStart + pageDevices.length }} 台，共 {{ filtered.length }} 台
+        </span>
+        <el-pagination
+          v-model:current-page="page"
+          :page-size="pageSize"
+          :total="filtered.length"
+          :pager-count="5"
+          background
+          layout="prev, pager, next"
+        />
+      </nav>
     </template>
   </section>
 </template>
@@ -176,6 +190,9 @@ const devices = ref<Device[]>([]);
 const alerts = ref<Alert[]>([]);
 const busy = ref(false);
 const error = ref("");
+const pageSize = 8;
+const page = ref(1);
+const cardScroll = ref<HTMLElement>();
 
 const groups = computed(() => [...new Map(devices.value.flatMap(d => d.group ? [[d.group.id, d.group] as const] : [])).values()]);
 const alertCodes = computed(() => new Set(alerts.value.map((a) => a.deviceCode)));
@@ -188,6 +205,9 @@ const filtered = computed(() => {
       (!kw || d.name.toLowerCase().includes(kw) || d.code.toLowerCase().includes(kw)),
   );
 });
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+const pageStart = computed(() => (Math.min(page.value, pageCount.value) - 1) * pageSize);
+const pageDevices = computed(() => filtered.value.slice(pageStart.value, pageStart.value + pageSize));
 
 const equipmentImages: Record<string, string> = {
   "步进梁加热炉": "furnace",
@@ -202,7 +222,7 @@ const equipmentImages: Record<string, string> = {
 
 const trends = shallowReactive<Partial<Record<string, EChartsOption | null>>>({});
 
-const cards = computed(() => filtered.value.map((device) => {
+const cards = computed(() => pageDevices.value.map((device) => {
   const [metric, secondary] = device.metrics;
   const value = metric ? device.latest[metric.key] : undefined;
   const status = dotClass(device);
@@ -287,6 +307,7 @@ async function loadTrends(list: Device[]) {
   const { signal } = request;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   await Promise.all(list.map(async (device) => {
+    if (trends[device.code] !== undefined) return;
     const metric = device.metrics[0];
     const end = Date.parse(device.updatedAt);
     if (!deviceAllows(device, permission.telemetry) || !metric || !Number.isFinite(end)) {
@@ -324,8 +345,12 @@ async function load(force = false) {
     busy.value = false;
   }
 }
-watch([devices, displayMode], ([list, mode]) => {
-  if (mode === "cards" && list.length && !trendRequests) void loadTrends(list);
+watch([selectedArea, selectedGroup, keyword], () => { page.value = 1; });
+watch(pageCount, (count) => { page.value = Math.min(page.value, count); });
+watch(page, () => cardScroll.value?.scrollTo({ top: 0 }));
+watch([pageDevices, displayMode], ([list, mode]) => {
+  if (mode === "cards") void loadTrends(list);
+  else trendRequests?.abort();
 });
 onMounted(() => load());
 onUnmounted(() => trendRequests?.abort());
@@ -350,6 +375,17 @@ onUnmounted(() => trendRequests?.abort());
 }
 .bar-left { display: flex; align-items: baseline; gap: 10px; }
 .count { font-size: 13px; color: var(--muted); }
+.device-pager {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 9px 4px 0;
+  border-top: 1px solid var(--border);
+}
+.page-range { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .bar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .stage-switch {

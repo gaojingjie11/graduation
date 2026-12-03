@@ -109,6 +109,8 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	secure.GET("/audit-bench/audits/export", requirePermission(thesis.ManageAccess), a.exportAudit)
 	secure.GET("/security", requirePermission(thesis.ManageAccess), a.security)
 	secure.POST("/security/scenarios/:id", requirePermission(thesis.ManageAccess), a.securitySandbox)
+	secure.GET("/profile/avatar", a.profileAvatar)
+	secure.PUT("/profile/avatar", a.updateProfileAvatar)
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
 	secure.GET("/overview", requirePermission(thesis.ReadAssets), a.overview)
 	secure.GET("/devices", requirePermission(thesis.ReadAssets), a.devices)

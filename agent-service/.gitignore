@@ -3,3 +3,4 @@ dist/
 config/local.json
 *.log
 config/models.local.yaml
+config/model-selection.local.json

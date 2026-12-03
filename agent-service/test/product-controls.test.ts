@@ -31,6 +31,20 @@ test('a chat-only model receives no provider thinking parameters', () => {
   assert.deepEqual(payload, { messages: [], max_tokens: reasoningProfiles.medium.maxTokens });
 });
 
+test('DeepSeek maps the three analysis strengths and disables thinking for mandatory tools', () => {
+  const deepSeek = { ...model, model: 'deepseek-v4.1-flash' };
+  for (const [level, effort] of [['low', 'low'], ['medium', 'high'], ['high', 'max']] as const) {
+    const payload = reasoningPayload({}, deepSeek, level) as Record<string, unknown>;
+    assert.equal(payload.enable_thinking, true);
+    assert.equal(payload.reasoning_effort, effort);
+    assert.ok(!('thinking_budget' in payload));
+    const forced = reasoningPayload(payload, deepSeek, level, 'get_catalog') as Record<string, unknown>;
+    assert.equal(forced.enable_thinking, false);
+    assert.ok(!('reasoning_effort' in forced));
+    assert.deepEqual(forced.tool_choice, { type: 'function', function: { name: 'get_catalog' } });
+  }
+});
+
 test('memory index reports the same five turns as the default coordinator context', () => {
   const history = Array.from({length:9},(_,i)=>turn(i+1));
   const archive = history.slice(0,4);

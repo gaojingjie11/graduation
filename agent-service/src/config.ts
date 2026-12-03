@@ -36,8 +36,17 @@ export async function loadConfig(): Promise<Config> {
   }
   delete postgres.sslmode;
   if (postgres.port) postgres.port = Number(postgres.port);
-  const mainModel = oncall.ds_think_chat_model;
-  const workerModel = oncall.ds_quick_chat_model;
+  const selection = await readFile(resolve(serviceRoot, 'config/model-selection.local.json'), 'utf8')
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+  const selected = selection === undefined ? undefined : JSON.parse(selection)?.model;
+  if (selection !== undefined && (typeof selected !== 'string' || !/^[\w./-]{1,100}$/.test(selected))) {
+    throw new Error('本机模型选择中的模型名称无效');
+  }
+  const mainModel = selected ? { ...oncall.ds_think_chat_model, model: selected } : oncall.ds_think_chat_model;
+  const workerModel = selected ? { ...oncall.ds_quick_chat_model, model: selected } : oncall.ds_quick_chat_model;
   for (const item of [mainModel, workerModel]) {
     if (!item?.model || !item?.api_key || !item?.base_url) throw new Error('模型配置缺少模型、地址或凭证');
     const endpoint = new URL(item.base_url);

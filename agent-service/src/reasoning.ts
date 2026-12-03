@@ -6,7 +6,10 @@ export const reasoningProfiles = {
   high: { label: '高', description: '深入思考，适合复杂排查', thinkingBudget: 8192, maxTokens: 6144, toolCalls: 36, requests: 16, timeoutSeconds: 300 },
 } as const;
 export function isReasoningLevel(value: unknown): value is ReasoningLevel { return typeof value === 'string' && Object.hasOwn(reasoningProfiles, value); }
-export function supportsThinking(model: ModelConfig) { return /^qwen-(?:flash|plus)(?:-|$)/.test(model.model); }
+const deepSeekEffort = { low: 'low', medium: 'high', high: 'max' } as const;
+const usesThinkingEffort = (model: ModelConfig) => /^deepseek-v4\.1-flash(?:-|$)/.test(model.model);
+export function supportsTokenThinkingBudget(model: ModelConfig) { return /^qwen-(?:flash|plus)(?:-|$)/.test(model.model); }
+export function supportsThinking(model: ModelConfig) { return supportsTokenThinkingBudget(model) || usesThinkingEffort(model); }
 export function reasoningPayload(payload: unknown, model: ModelConfig, level: ReasoningLevel, forcedTool?: string, worker = false) {
   if (!payload || typeof payload !== 'object') return payload;
   const result = { ...payload } as Record<string, unknown>;
@@ -17,7 +20,10 @@ export function reasoningPayload(payload: unknown, model: ModelConfig, level: Re
   result.max_tokens = worker ? Math.min(profile.maxTokens, 3072) : profile.maxTokens;
   if (supportsThinking(model)) {
     result.enable_thinking = !forcedTool;
-    if (!forcedTool) result.thinking_budget = worker ? Math.max(256, Math.floor(profile.thinkingBudget / 2)) : profile.thinkingBudget;
+    if (!forcedTool) {
+      if (usesThinkingEffort(model)) result.reasoning_effort = deepSeekEffort[level];
+      else result.thinking_budget = worker ? Math.max(256, Math.floor(profile.thinkingBudget / 2)) : profile.thinkingBudget;
+    }
   }
   if (forcedTool) result.tool_choice = { type: 'function', function: { name: forcedTool } };
   return result;

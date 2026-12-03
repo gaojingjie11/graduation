@@ -79,6 +79,18 @@ export interface Session {
   accessRevision: number;
 }
 export const activeSession = shallowRef<Session>();
+export const activeAvatarURL = shallowRef<string>();
+let avatarLoad: { token: string; result: Promise<void> } | undefined;
+
+function replaceAvatar(image?: Blob) {
+  if (activeAvatarURL.value) URL.revokeObjectURL(activeAvatarURL.value);
+  activeAvatarURL.value = image ? URL.createObjectURL(image) : undefined;
+}
+
+function clearAvatar() {
+  avatarLoad = undefined;
+  replaceAvatar();
+}
 
 export const permission = {
   assets: "assets.read",
@@ -125,6 +137,7 @@ function currentCache(): SessionCache {
 
 export const clearToken = () => {
   activeSession.value = undefined;
+  clearAvatar();
   cache = { token: "", history: new Map(), deviceSeries: new Map() };
   sessionStorage.removeItem(sessionKey);
 };
@@ -156,7 +169,49 @@ export async function login(username: string, password: string) {
   const response = await request.post<Response<{ token: string }>>("/login", { username, password });
   cache = { token: response.data.data.token, history: new Map(), deviceSeries: new Map() };
   activeSession.value = undefined;
+  clearAvatar();
   sessionStorage.setItem(sessionKey, response.data.data.token);
+}
+
+export function loadProfileAvatar(): Promise<void> {
+  const token = readToken();
+  if (!token) return Promise.resolve();
+  if (avatarLoad?.token === token) return avatarLoad.result;
+  const result = request.get<Blob>("/profile/avatar", { responseType: "blob" }).then((response) => {
+    if (avatarLoad?.result === result && readToken() === token) {
+      replaceAvatar(response.status === 204 ? undefined : response.data);
+    }
+  }).catch((error: unknown) => {
+    if (avatarLoad?.result === result) avatarLoad = undefined;
+    throw error;
+  });
+  avatarLoad = { token, result };
+  return result;
+}
+
+export async function uploadProfileAvatar(image: Blob): Promise<void> {
+  const token = readToken();
+  try {
+    const response = await request.put<Blob>("/profile/avatar", image, {
+      headers: { "Content-Type": image.type },
+      responseType: "blob",
+    });
+    if (token && readToken() === token) {
+      avatarLoad = { token, result: Promise.resolve() };
+      replaceAvatar(response.data);
+    }
+  } catch (error) {
+    let message: string | undefined;
+    if (isAxiosError(error) && error.response?.data instanceof Blob) {
+      try {
+        const body = JSON.parse(await error.response.data.text()) as { message?: string };
+        if (typeof body.message === "string") message = productText(body.message);
+      } catch {
+        // The gateway can also return a non-JSON transport error.
+      }
+    }
+    throw new Error(message ?? errorMessage(error));
+  }
 }
 
 async function get<T>(path: string, params?: Record<string, string>, signal?: AbortSignal) {

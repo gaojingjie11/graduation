@@ -10,7 +10,7 @@
       <section class="profile-card scope-card" aria-labelledby="profile-name">
         <header class="identity-head">
           <div class="identity-left">
-            <span class="avatar-monogram">{{ profile.name.slice(0, 1) }}</span>
+            <ProfileAvatar :name="profile.name" />
             <div>
               <div class="identity-title">
                 <h1 id="profile-name">{{ profile.name }}</h1>
@@ -178,6 +178,7 @@ import {
   type UserProfile,
 } from "../../api/thesis";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
+import ProfileAvatar from "./ProfileAvatar.vue";
 
 interface ScopeGroupItem {
   key: string;
@@ -420,20 +421,6 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 15px;
-}
-
-.avatar-monogram {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  color: var(--accent);
-  font-size: 20px;
-  font-weight: 720;
 }
 
 .identity-title {
