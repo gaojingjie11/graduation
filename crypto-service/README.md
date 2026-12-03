@@ -29,3 +29,18 @@ go run ./cmd/abe-slice -python python -out /tmp/rhf01-2026-11-08.json
 - 实际信封使用系统随机源。双主体测试将各自不满足策略的两个独立私钥分量组合，验证属性并集虽能满足策略，但混合分量无法恢复原 DEK。该结果是特定实验的观察，密码学安全性仍取决于完整证明、参数分析及实现审计。
 
 Agent 明文基线在任务文档中持久化 `timingBreakdown`。从创建任务到生成终态快照计时，对重叠区间按存储、解封、MCP、模型顺序只记入一个阶段。MCP 项包含子进程握手及 RPC 往返，其他应用开销计入 `otherMs`。未命中密文切片的任务两项解封字段为零。命中切片时用网关实际计时划分 MCP 往返。终态落库与客户端网络延迟在此口径之外。
+
+## Phase 2A 密码微基准
+
+已验证 macOS arm64、CPython 3.12.12、Charm v0.63（1ff5c05）、PBC 1.0.0、GMP 6.3.0。SS512 作为双线性对历史性能基线。两套引擎在同一个 Python 进程中轮换测量。
+
+1. 安装 GMP、PBC 1.0.0 和 OpenSSL 3。另建 Python 3.12 虚拟环境，安装本项目的 `benchmark` 可选依赖。
+2. 检出 [Charm v0.63](https://github.com/JHUISI/charm/tree/v0.63)。按上游 Darwin 构建要求提供库路径。使用独立配置构建时，先在该临时源码目录将 `config.dist.py` 复制到 `charm/config.py`，再以 PBC、GMP、OpenSSL 的头文件路径和库路径构建安装。用 `otool -L` 校对 pairing 扩展所链接的 PBC。
+3. 在 `crypto-service` 用同一虚拟环境执行以下命令。
+
+```sh
+python -m rcr.screen --dimensions --seed 20261203 > /tmp/dimension-screen.json
+python -m rcr.benchmark --pbc-version 1.0.0 --out /tmp/phase2a
+```
+
+[q=2²⁴ 筛选](experiments/2026-12-03-dimension-screen.json)中四档各 100 次恢复完整 DEK，最大噪声分别为 118112、264578、493381、1031991，均低于 4194304。微基准 20 组各热身 10 次、记录 100 次，2000 个记录均通过外层 AES-GCM 认证。每档报告阶段均值、P50、P95，密钥和密文的二进制长度，以及 BSW07 的 HKDF/AES 包裹开销。格密文长度含全部分块和策略，配对体积采用 Charm 群元素序列化加 MessagePack。结果见 [JSON](experiments/2026-12-03-microbench.json) 和 [CSV](experiments/2026-12-03-microbench.csv)。

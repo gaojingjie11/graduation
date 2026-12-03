@@ -60,3 +60,27 @@ def test_independent_partial_keys_do_not_restore_dek_when_mixed():
         assert decaps(params, ct, authorized) == dek
         assert decaps(params, unpack(ct.expression, pack(ct)), authorized) == dek
         assert noise_peak(params, ct, authorized, dek) < params.q // 4
+
+
+@pytest.mark.parametrize("n,block_count", [(64, 4), (128, 2), (256, 1), (512, 1)])
+def test_full_dek_round_trip_at_each_dimension(n, block_count, monkeypatch):
+    rng = Random(730 + n)
+    params = Parameters(n=n, subject_mode="ternary")
+    pk, msk = setup(params, {"A", "B"}, rng)
+    key = extract(pk, msk, "reviewed-subject", {"A", "B"}, rng)
+    dek = rng.randbytes(32)
+    vectors = []
+    uniform = Arithmetic.uniform
+
+    def capture_vector(ar, shape):
+        vector = uniform(ar, shape)
+        vectors.append(vector.copy())
+        return vector
+
+    monkeypatch.setattr(Arithmetic, "uniform", capture_vector)
+    ct = encaps(pk, "A AND B", dek, rng)
+    assert ct.c.shape == (block_count, n)
+    assert len(vectors) == block_count
+    assert len({vector.tobytes() for vector in vectors}) == block_count
+    assert decaps(params, ct, key) == dek
+    assert noise_peak(params, ct, key, dek) < params.q // 4

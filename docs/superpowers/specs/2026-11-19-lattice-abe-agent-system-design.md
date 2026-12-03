@@ -19,7 +19,7 @@
 | **主体绑定向量** | 先按 §6.3 的随机向量形式实现均匀参考组。参考组用完规定的参数档位仍达不到正确性门槛时，切换到独立标识的三元短向量实验分支，分别保存两组结果。 |
 | **智能体运行时** | 工程实现继续使用当前 Pi Agent Core + MCP。开题资料和论文登记为相对于任务书 Eino 的技术选型调整。 |
 | **密文与业务链路** | Go 网关负责 AES-256-GCM，Python FastAPI 负责属性密钥签发和数据密钥封装。先加密 2026-11-08（UTC+8）的 RHF-01 采样和一份 L2 文档，用 operator 和 viewer 验证同一密文的授权差异。 |
-| **双线性对照组** | 使用 BSW07，固定 Charm-Crypto v0.63 的 CPabe_BSW07、PBC 0.5.14 和 SS512。以此作为可复跑的历史性能参考，论文分别列出两组参数，比较指定实现的耗时和体积。 |
+| **双线性对照组** | 使用 BSW07，固定 Charm-Crypto v0.63 的 CPabe_BSW07、PBC 1.0.0 和 SS512。以此作为可复跑的历史性能参考，论文分别列出两组参数，比较指定实现的耗时和体积。 |
 
 ---
 
@@ -165,7 +165,7 @@ flowchart TB
 
 | 规范项 | 实施口径 |
 | :--- | :--- |
-| **方案与依赖** | 引擎标识 `pairing_bsw07`，使用 [Charm-Crypto v0.63 的 CPabe_BSW07](https://github.com/JHUISI/charm/blob/v0.63/charm/schemes/abenc/abenc_bsw07.py)，固定 [PBC 0.5.14 后端](https://github.com/JHUISI/charm/blob/v0.63/INSTALL)和 SS512 曲线。SS512 仅用于历史性能基线。 |
+| **方案与依赖** | 引擎标识 `pairing_bsw07`，使用 [Charm-Crypto v0.63 的 CPabe_BSW07](https://github.com/JHUISI/charm/blob/v0.63/charm/schemes/abenc/abenc_bsw07.py)，固定 [PBC 1.0.0 后端](https://github.com/JHUISI/charm/blob/v0.63/README.md#prerequisites)和 SS512 曲线。SS512 仅用于历史性能基线。 |
 | **策略语义** | 两套引擎使用同一业务策略、密钥属性和授权真值表。格方案用小策略矩阵，BSW07 用访问树，属性标签从统一表映射为 `A001` 格式。 |
 | **相同的外层流程** | 两套引擎共用 Go 的业务数据 AES-256-GCM、存储接口、MCP 工具及审计。BSW07 端按策略保护随机目标群元素，通过 HKDF-SHA256 派生包裹密钥，并用 AES-256-GCM 包裹 Go 提供的同一个 32 字节 DEK。分别记录配对算法耗时与基线适配层耗时，业务链路总耗时包含两者。 |
 | **体积口径** | 统计公钥、属性密钥和封装对象的二进制长度，含共同约定的策略元数据。群元素使用库序列化，格多项式按固定系数位宽打包。外层业务密文及 Base64 传输长度单独统计。 |
@@ -338,9 +338,10 @@ sequenceDiagram
      - $T_{\text{llm}}$：智能体向百炼大模型发请求并接收流式响应的净耗时；
      - $T_{\text{mcp\_transport}} = T_{\text{mcp\_client\_rtt}} - T_{\text{go\_handler}}$：MCP stdio 与本地 HTTP 传输净开销（已扣除 Go 服务端执行时间，避免重复计入）；
      - $T_{\text{storage}}$：Go 读写 MongoDB / MinIO 的净耗时；
+     - $T_{\text{key\_issue}}$：网关申请和获取本轮新签发属性私钥的耗时。复用既有属性私钥时为零。
      - $T_{\text{abe\_dec}}$：Go 调用 Python `crypto-service` 执行 ABE 解封装耗时（同步拆记纯算法耗时 `abeAlgoMs` 与本地 RPC 差值 `abeRpcMs`）；
      - $T_{\text{aes\_dec}}$：Go 本地执行 AES-256-GCM 解密校验的净耗时；
-     - $T_{\text{other}} = T_{\text{total}} - (T_{\text{llm}} + T_{\text{mcp\_transport}} + T_{\text{storage}} + T_{\text{abe\_dec}} + T_{\text{aes\_dec}})$：编排、策略检查、证据核验与审计落库等其余净耗时。
+     - $T_{\text{other}} = T_{\text{total}} - (T_{\text{llm}} + T_{\text{mcp\_transport}} + T_{\text{storage}} + T_{\text{key\_issue}} + T_{\text{abe\_dec}} + T_{\text{aes\_dec}})$：编排、策略检查、证据核验与审计落库等其余净耗时。
 
 ---
 

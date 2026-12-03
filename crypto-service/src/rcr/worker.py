@@ -30,8 +30,8 @@ def unpack(expression: str, packed: str) -> Ciphertext:
     coefficients = np.zeros((count, 4), dtype=np.uint8)
     coefficients[:, :3] = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
     flat = coefficients.view("<u4").ravel().astype(np.int64)
-    return Ciphertext(expression, policy, flat[:n], flat[n:(m + 1) * n].reshape(m, n),
-                      flat[(m + 1) * n:].reshape(len(policy.labels), 2 * m, n))
+    return Ciphertext(expression, policy, flat[:n].reshape(1, n), flat[n:(m + 1) * n].reshape(1, m, n),
+                      flat[(m + 1) * n:].reshape(1, len(policy.labels), 2 * m, n))
 
 
 def main() -> None:
