@@ -5,9 +5,9 @@
         <h1 id="audit-title">审计与性能</h1>
         <p>按访问主体和判定追查密文读取，比较两套方案的实测耗时。</p>
       </div>
-      <div class="audit-switch" role="group" aria-label="切换工作区">
-        <el-button :type="active === 'ledger' ? 'primary' : 'default'" @click="active = 'ledger'">访问审计</el-button>
-        <el-button :type="active === 'bench' ? 'primary' : 'default'" @click="active = 'bench'">性能实验</el-button>
+      <div class="audit-segment" role="group" aria-label="切换工作区">
+        <button type="button" :aria-pressed="active === 'ledger'" @click="active = 'ledger'">访问审计</button>
+        <button type="button" :aria-pressed="active === 'bench'" @click="active = 'bench'">性能实验</button>
       </div>
     </header>
 
@@ -26,8 +26,9 @@
         <el-select v-model="draft.scope" aria-label="数据范围" placeholder="全部范围" clearable>
           <el-option label="在线" value="online" /><el-option label="沙箱" value="sandbox" />
         </el-select>
-        <label>起始时间<input v-model="draft.from" type="datetime-local" /></label>
-        <label>结束时间<input v-model="draft.to" type="datetime-local" /></label>
+        <el-date-picker v-model="dateRange" type="datetimerange" class="date-range"
+          start-placeholder="起始时间" end-placeholder="结束时间" range-separator="至"
+          format="MM-DD HH:mm" time-format="HH:mm" aria-label="审计时间范围（本机时区）" />
         <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
         <el-button :loading="exporting" @click="exportRows">导出当前筛选</el-button>
       </form>
@@ -36,21 +37,27 @@
       <el-table :data="entries" v-loading="loading" row-key="id" empty-text="没有符合条件的记录">
         <el-table-column type="expand">
           <template #default="{ row }">
-            <div class="audit-detail">
-              <span>资源 {{ resourceLabel(row) }}</span><span>任务 {{ row.taskId || "—" }}</span>
-              <span>存储 {{ ms(row.timing.storageMs) }}</span><span>签发 {{ ms(row.timing.keyIssueMs) }}</span>
-              <span>ABE 算法 {{ ms(row.timing.abeAlgoMs) }}</span><span>ABE 传输 {{ ms(row.timing.abeRpcMs) }}</span>
-              <span>AES 解密 {{ ms(row.timing.aesDecMs) }}</span>
-            </div>
+            <dl class="audit-detail">
+              <div><dt>任务</dt><dd><code>{{ row.taskId || "—" }}</code></dd></div>
+              <div><dt>凭证指纹</dt><dd><code :title="row.keyId">{{ row.keyId ? row.keyId.slice(0, 16) + "…" : "—" }}</code></dd></div>
+              <div><dt>存储读取</dt><dd>{{ ms(row.timing.storageMs) }}</dd></div>
+              <div><dt>密钥签发</dt><dd>{{ ms(row.timing.keyIssueMs) }}</dd></div>
+              <div><dt>ABE 算法</dt><dd>{{ ms(row.timing.abeAlgoMs) }}</dd></div>
+              <div><dt>ABE 传输</dt><dd>{{ ms(row.timing.abeRpcMs) }}</dd></div>
+              <div><dt>AES 解密</dt><dd>{{ ms(row.timing.aesDecMs) }}</dd></div>
+            </dl>
           </template>
         </el-table-column>
-        <el-table-column label="时间（UTC+8）" min-width="140"><template #default="{ row }">{{ date.format(new Date(row.createdAt)) }}</template></el-table-column>
-        <el-table-column prop="name" label="账号" min-width="102" />
-        <el-table-column label="主体" min-width="90"><template #default="{ row }">{{ actorLabel(row.actor) }}</template></el-table-column>
-        <el-table-column label="方案" min-width="124"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
-        <el-table-column label="判定" min-width="131"><template #default="{ row }"><span :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
-        <el-table-column label="范围" min-width="75"><template #default="{ row }">{{ row.isSandbox ? "沙箱" : "在线" }}</template></el-table-column>
-        <el-table-column label="网关耗时" min-width="104"><template #default="{ row }">{{ ms(row.handlerMs) }}</template></el-table-column>
+        <el-table-column label="时间（UTC+8）" min-width="137"><template #default="{ row }">{{ date.format(new Date(row.createdAt)) }}</template></el-table-column>
+        <el-table-column label="资源" min-width="180">
+          <template #default="{ row }"><strong>{{ resourceLabel(row) }}</strong><span v-if="row.isSandbox" class="cell-secondary">沙箱</span></template>
+        </el-table-column>
+        <el-table-column label="访问主体" min-width="108">
+          <template #default="{ row }"><strong>{{ row.name }}</strong><span class="cell-secondary">{{ actorLabel(row.actor) }}</span></template>
+        </el-table-column>
+        <el-table-column label="判定" min-width="125"><template #default="{ row }"><span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
+        <el-table-column label="方案" min-width="112"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
+        <el-table-column label="网关耗时" min-width="94" align="right"><template #default="{ row }">{{ ms(row.handlerMs) }}</template></el-table-column>
       </el-table>
 
       <footer class="audit-pager" v-if="previous.length || nextBefore">
@@ -62,9 +69,9 @@
 
     <section v-else class="audit-panel bench-panel">
       <div class="audit-head">
-        <div class="audit-switch" role="group" aria-label="实验层级">
-          <el-button :type="benchType === 'micro' ? 'primary' : 'default'" @click="benchType = 'micro'">密码微基准</el-button>
-          <el-button :type="benchType === 'online' ? 'primary' : 'default'" @click="benchType = 'online'">智能体端到端</el-button>
+        <div class="audit-segment" role="group" aria-label="实验层级">
+          <button type="button" :aria-pressed="benchType === 'micro'" @click="benchType = 'micro'">密码微基准</button>
+          <button type="button" :aria-pressed="benchType === 'online'" @click="benchType = 'online'">智能体端到端</button>
         </div>
         <div class="audit-switch">
           <el-button :loading="benchLoading" @click="loadBench">刷新结果</el-button>
@@ -84,6 +91,8 @@
           <el-select v-if="benchType === 'micro'" v-model="metric" aria-label="测量指标">
             <el-option label="初始化" value="setupMs" /><el-option label="密钥签发" value="extractMs" />
             <el-option label="封装" value="encapsMs" /><el-option label="解封" value="decapsMs" />
+            <el-option label="公参体积" value="publicKeyBytes" /><el-option label="主体密钥体积" value="subjectKeyBytes" />
+            <el-option label="密文体积" value="ciphertextBytes" />
           </el-select>
           <el-select v-else v-model="onlineMetric" aria-label="端到端测量指标">
             <el-option label="端到端总耗时" value="totalMs" /><el-option label="首次签发耗时" value="keyIssueMs" />
@@ -93,12 +102,9 @@
           <span v-if="artifact.environment.architecture" class="bench-meta">{{ artifact.environment.architecture }} · Python {{ artifact.environment.python }}</span>
           <span v-if="onlineProgress" class="bench-meta">{{ onlineProgress }}</span>
         </div>
-        <div class="bench-chart" aria-label="各组耗时 P50 对比">
-          <div class="bar-row" v-for="row in chartRows" :key="row.series + row.variation + row.scheme">
-            <span>{{ variationLabel(row) }} · {{ schemeLabel(row.scheme) }}</span>
-            <span class="bar-track"><i :class="{ pairing: row.scheme === 'pairing_bsw07' }" :style="{ width: ((value(row, 'p50') ?? 0) / maxP50) * 100 + '%' }" /></span>
-            <strong>{{ formatMetric(value(row, 'p50')) }}</strong>
-          </div>
+        <div v-if="chartRows.length" class="bench-chart">
+          <div class="bench-chart-head"><strong>P50 方案对比</strong><span class="bench-meta">{{ chartUnit || "次数" }}</span></div>
+          <ChartCanvas class="bench-canvas" :option="chartOption" label="按实验条件比较两套加密方案的中位数，精确值见下表" />
         </div>
         <el-table :data="chartRows" empty-text="当前分组暂无样本">
           <el-table-column label="实验条件" min-width="100"><template #default="{ row }">{{ variationLabel(row) }}</template></el-table-column>
@@ -115,12 +121,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
+import type { EChartsOption } from "echarts";
 import { downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, type BenchGroup, type BenchMetric, type VaultAuditEntry } from "../../api/thesis";
+import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { deviceLabel } from "./displayLabels";
 import { actorLabel, decisionLabel, schemeLabel } from "./securityLabels";
 
 const active = ref<"ledger" | "bench">("ledger");
-const draft = reactive({ username: "", actor: "", scheme: "", decision: "", scope: "", from: "", to: "" });
+const draft = reactive({ username: "", actor: "", scheme: "", decision: "", scope: "" });
+const dateRange = ref<[Date, Date] | null>(null);
 const applied = shallowRef<Record<string, string>>({});
 const entries = shallowRef<VaultAuditEntry[]>([]);
 const before = ref(0);
@@ -145,12 +154,42 @@ const onlineProgress = computed(() => {
   return `已记录 ${done} / ${expected * 6} 次任务`;
 });
 const chartRows = computed(() => artifact.value?.groups.filter((row) => benchType.value === "online" || row.series === series.value) ?? []);
-const maxP50 = computed(() => Math.max(1, ...chartRows.value.map((row) => value(row, "p50") ?? 0)));
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Shanghai" });
 const actors = ["human", "data", "maintenance"];
 const schemes = ["lattice_rcr_cpabe", "pairing_bsw07"];
 const decisions = ["ALLOW", "DENY_POLICY", "DENY_COLLUSION", "DENY_GCM_AUTH", "DENY_CRYPTO_UNAVAILABLE", "DENY_STORAGE_UNAVAILABLE"];
 const ms = (time: number) => `${time.toFixed(2)} ms`;
+const isSize = computed(() => benchType.value === "micro" && metric.value.endsWith("Bytes"));
+const chartUnit = computed(() => {
+  if (isSize.value) return "KiB";
+  if (benchType.value === "online" && onlineMetric.value === "cryptoShare") return "%";
+  if (benchType.value === "online" && onlineMetric.value === "toolCalls") return "";
+  return "ms";
+});
+const chartOption = computed<EChartsOption>(() => {
+  const categories = Array.from(new Map(chartRows.value.map((row) => [row.variation, variationLabel(row)])));
+  return {
+    color: ["#5785a7", "#c67a52"],
+    grid: { left: 66, right: 18, top: 44, bottom: 29 },
+    legend: { top: 4, itemWidth: 15 },
+    tooltip: { trigger: "axis", valueFormatter: (point) =>
+      typeof point === "number" ? `${point.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} ${chartUnit.value}`.trim() : "—" },
+    xAxis: { type: "category", data: categories.map(([, label]) => label) },
+    yAxis: { type: "value", axisLabel: { hideOverlap: true } },
+    series: schemes.filter((scheme) => chartRows.value.some((row) => row.scheme === scheme)).map((scheme) => ({
+      name: schemeLabel(scheme),
+      type: "bar",
+      barMaxWidth: 35,
+      barMinHeight: 4,
+      itemStyle: { borderRadius: [5, 5, 0, 0] },
+      data: categories.map(([variation]) => {
+        const row = chartRows.value.find((entry) => entry.scheme === scheme && entry.variation === variation);
+        const point = row ? value(row, "p50") : null;
+        return point === null ? "-" : isSize.value ? point / 1024 : point;
+      }),
+    })),
+  };
+});
 
 function resourceLabel(row: VaultAuditEntry) {
   if (row.isSandbox && row.resourceType === "sandbox") return "沙箱场景 " + (row.resourceId.split("_")[1] ?? "");
@@ -164,6 +203,7 @@ function value(row: BenchGroup, statistic: keyof BenchMetric) {
 }
 function formatMetric(value: number | null) {
   if (value === null) return "—";
+  if (isSize.value) return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} B · ${(value / 1024).toFixed(2)} KiB`;
   if (benchType.value === "online" && onlineMetric.value === "cryptoShare") return `${value.toFixed(2)}%`;
   if (benchType.value === "online" && onlineMetric.value === "toolCalls") return value.toFixed(1);
   return ms(value);
@@ -192,9 +232,15 @@ async function load() {
 
 function search() {
   if (loading.value) return;
-  applied.value = Object.fromEntries(Object.entries(draft).filter(([, value]) => value).map(([key, value]) => [
-    key, key === "from" || key === "to" ? new Date(value).toISOString() : value,
-  ]));
+  const range = dateRange.value;
+  if (range && !(range[0].getTime() < range[1].getTime())) {
+    ledgerError.value = "结束时间需要晚于起始时间";
+    return;
+  }
+  applied.value = {
+    ...Object.fromEntries(Object.entries(draft).filter(([, value]) => value)),
+    ...(range ? { from: range[0].toISOString(), to: range[1].toISOString() } : {}),
+  };
   before.value = 0;
   previous.value = [];
   void load();
@@ -246,19 +292,25 @@ onMounted(load);
 .audit-head p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
 .audit-panel { min-width: 0; padding: 16px; display: grid; gap: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: var(--elevation); }
 .audit-switch, .audit-filters, .audit-pager, .audit-detail, .bench-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.audit-segment { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--inset); }
+.audit-segment button { min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; transition: background .16s, color .16s; }
+.audit-segment button:hover { color: var(--accent); }
+.audit-segment button[aria-pressed="true"] { border-color: var(--border); background: var(--surface-raised); color: var(--accent); font-weight: 650; box-shadow: var(--elevation); }
 .audit-switch :deep(.el-button + .el-button), .audit-filters :deep(.el-button + .el-button) { margin-left: 0; }
 .audit-filters :deep(.el-input), .audit-filters :deep(.el-select), .bench-toolbar :deep(.el-select) { width: min(150px, 100%); }
-.audit-filters label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
-.audit-filters input[type="datetime-local"] { min-height: 32px; max-width: 180px; padding: 3px 6px; font: inherit; color: var(--ink); border: 1px solid var(--border); border-radius: 7px; background: var(--surface-raised); }
-.audit-detail { padding: 9px 18px; overflow-wrap: anywhere; }
+.audit-filters .date-range { flex: 0 1 290px; min-width: min(230px, 100%); }
+.audit-detail { gap: 5px 21px; margin: 0; padding: 12px 18px; overflow-wrap: anywhere; background: var(--surface-raised); }
+.audit-detail div { display: flex; gap: 6px; }
+.audit-detail dt, .cell-secondary { color: var(--muted); font-size: 13px; }
+.audit-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+.cell-secondary { display: block; }
 .audit-pager { justify-content: flex-end; font-size: 14px; color: var(--muted); }
+.audit-verdict { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 650; }
+.audit-verdict::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .allowed { color: var(--status-normal); }
 .denied { color: var(--status-critical); }
 .bench-meta { color: var(--muted); font-size: 14px; }
-.bench-chart { display: grid; gap: 8px; background: var(--surface-raised); border: 1px solid var(--border); padding: 12px; border-radius: 8px; }
-.bar-row { display: grid; grid-template-columns: minmax(130px, 216px) minmax(30px, 1fr) 98px; align-items: center; gap: 10px; }
-.bar-row strong { text-align: right; font-variant-numeric: tabular-nums; }
-.bar-track { height: 9px; border-radius: 5px; background: var(--inset); overflow: hidden; }
-.bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.bar-track .pairing { background: var(--heat); }
+.bench-chart { min-width: 0; background: var(--surface-raised); border: 1px solid var(--border); padding: 12px; border-radius: 8px; }
+.bench-chart-head { display: flex; justify-content: space-between; gap: 10px; }
+.bench-canvas { height: clamp(218px, 30dvh, 300px); }
 </style>

@@ -36,6 +36,14 @@
           <div class="event-actions">
             <RouterLink v-if="canReadHistory" :to="{ path: '/replay', query: { alert: detail.id } }">回放</RouterLink>
             <RouterLink v-if="canReadHistory" :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">详细趋势</RouterLink>
+            <RouterLink
+              v-if="detail.workorderId"
+              :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }"
+            >查看工单</RouterLink>
+            <RouterLink
+              v-else-if="canCreateWorkorder"
+              :to="{ path: '/operations', query: { tab: 'workorders', create: '1', device: detail.deviceCode, alert: detail.id, title: detail.title } }"
+            >创建工单</RouterLink>
             <RouterLink v-if="agentTarget" class="analysis-action" :to="agentTarget">AI 分析</RouterLink>
           </div>
         </header>
@@ -58,7 +66,13 @@
         </section>
         <section class="event-note" aria-label="现场核查">
           <h3>现场核查</h3><p>{{ detail.action }}</p>
-          <p class="event-disposition">{{ alertState(detail) }}<span v-if="detail.workorderId"> · 关联工单 {{ detail.workorderId }}</span></p>
+          <p class="event-disposition">
+            {{ alertState(detail) }}<template v-if="detail.workorderId"> · 关联工单
+              <RouterLink class="disposition-link mono" :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }">
+                {{ detail.workorderId }}
+              </RouterLink>
+            </template>
+          </p>
           <p v-if="detail.dispositionNote">{{ detail.dispositionNote }}</p>
         </section>
       </template>
@@ -89,6 +103,7 @@ const detail = ref<Alert>();
 const devices = ref<Device[]>([]);
 const eventDevice = computed(() => devices.value.find(device => device.code === detail.value?.deviceCode));
 const canReadHistory = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.telemetry));
+const canCreateWorkorder = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.workorders));
 const points = ref<Point[]>([]);
 const severity = ref<Filter>("");
 const listBusy = ref(false);
@@ -269,7 +284,7 @@ onMounted(() => {
   min-height: 46px; padding: 0 3px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 13px; cursor: pointer;
 }
 .incident-filters button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 620; }
-.incident-filters button span { margin-left: 2px; font-variant-numeric: tabular-nums; font-size: 11px; }
+.incident-filters button span { margin-left: 2px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .alert-list { overflow: auto; flex: 1; min-height: 0; padding: 4px 0; margin: 0; list-style: none; }
 .alert-row {
   display: grid; grid-template-columns: 7px minmax(0, 1fr) max-content; align-items: start; gap: 9px; padding: 12px 16px;
@@ -278,7 +293,7 @@ onMounted(() => {
 .alert-row:hover { background: var(--surface-raised); }
 .alert-row[aria-current] { background: var(--accent-soft); border-left-color: var(--accent); }
 .alert-row strong { display: block; color: var(--ink); font-size: 13px; line-height: 1.4; font-weight: 620; }
-.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .incident-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--status-warning); }
 .alert-row .incident-dot { margin-top: 6px; }
 .incident-dot.critical { background: var(--status-critical); }
@@ -308,11 +323,13 @@ onMounted(() => {
 }
 .event-chart header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .event-chart h3, .event-note h3 { font-size: 13px; font-weight: 650; }
-.event-chart header span { color: var(--muted); font-size: 11px; }
+.event-chart header span { color: var(--muted); font-size: 12px; }
 .event-chart .incident-plot { flex: 1; height: auto; min-height: 155px; }
-.event-note { display: flex; gap: 10px; align-items: baseline; padding-top: 12px; border-top: 1px solid var(--border); }
+.event-note { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding-top: 12px; border-top: 1px solid var(--border); }
 .event-note h3 { flex: none; }
 .event-note p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.disposition-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.disposition-link:hover { color: var(--accent-hover); }
 .incident-message { padding: 16px; color: var(--muted); font-size: 14px; }
 .incident-message button { border: 0; background: none; color: var(--accent); cursor: pointer; margin-left: 8px; }
 .incident-back { display: none; }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { HttpError, type Session } from '../src/industrial.js';
-import { TaskAccessError, watchTaskAccess } from '../src/task-access.js';
+import { TaskAccessError, resolveTurnDeviceCode, watchTaskAccess } from '../src/task-access.js';
 
 const authorized: Session = {
   username: 'test-user', name: '测试', permissions: ['analysis.use'], agentScope: 'flue', legacyAgentScope: false,
@@ -39,4 +39,20 @@ test('the completion check discards output if access changed before the poll', a
   } finally {
     task.stop();
   }
+});
+
+test('turn device focus switches freely across authorized devices and falls back when prior focus is revoked', () => {
+  const devices = [
+    { code: 'RHF-01', name: '1号加热炉', area: '加热区', type: 'furnace', metrics: [], permissions: ['assets.read', 'analysis.use'] },
+    { code: 'IDF-01', name: '1号引风机', area: '烟气区', type: 'fan', metrics: [], permissions: ['assets.read', 'analysis.use'] },
+    { code: 'CLP-01', name: '层流冷却泵', area: '冷却区', type: 'pump', metrics: [], permissions: ['assets.read'] },
+  ];
+  assert.equal(resolveTurnDeviceCode('', '', devices), '');
+  assert.equal(resolveTurnDeviceCode('RHF-01', '', devices), 'RHF-01');
+  assert.equal(resolveTurnDeviceCode('IDF-01', 'RHF-01', devices), 'IDF-01');
+  assert.equal(resolveTurnDeviceCode('', 'IDF-01', devices), '');
+  assert.equal(resolveTurnDeviceCode(undefined, 'RHF-01', devices), 'RHF-01');
+  assert.equal(resolveTurnDeviceCode(undefined, 'CLP-01', devices), '');
+  assert.throws(() => resolveTurnDeviceCode('CLP-01', '', devices), /无权分析该设备/);
+  assert.throws(() => resolveTurnDeviceCode('RM-01', '', devices), /无权分析该设备/);
 });

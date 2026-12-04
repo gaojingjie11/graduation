@@ -235,7 +235,7 @@ export class TaskStore {
         VALUES($1,$2,$3,$4,$5::jsonb - ${taskMetadata},$6,$7,$8)`,
         [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId, task.createdAt, task.updatedAt]);
       await client.query(`UPDATE agent_conversations SET title=CASE WHEN $3=1 THEN LEFT($4,42) ELSE title END,
-        updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt]);
+        device_code=$5, updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt, task.deviceCode]);
       await client.query('COMMIT');
       if (this.connection?.pool !== pool) throw new HttpError(503, '任务数据库连接中断，请稍后重试');
       return { history: recent, memory, archive, accessTag };

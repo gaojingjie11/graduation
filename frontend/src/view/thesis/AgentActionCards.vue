@@ -22,9 +22,14 @@
         <el-button :disabled="busy === proposal.id" @click="decide(proposal, 'reject')">取消</el-button>
         <el-button type="primary" :loading="busy === proposal.id" @click="decide(proposal, 'approve')">确认执行</el-button>
       </footer>
-      <p v-else-if="proposal.result" class="proposal-result" role="status">
-        <el-icon><CircleCheck /></el-icon>{{ resultLabel(proposal) }}
-      </p>
+      <div v-else-if="proposal.result" class="proposal-result-row" role="status">
+        <p class="proposal-result">
+          <el-icon><CircleCheck /></el-icon>{{ resultLabel(proposal) }}
+        </p>
+        <RouterLink v-if="opsTarget(proposal)" :to="opsTarget(proposal)!" class="proposal-jump">
+          前往运维协同查看 →
+        </RouterLink>
+      </div>
     </section>
     <p v-if="error" class="operation-error" role="alert">{{ error }} <button type="button" @click="retry++">重试读取</button></p>
     <div v-if="navigation.length" class="navigation-list">
@@ -64,6 +69,18 @@ function fieldLabel(proposal: ActionProposal, field: string, value: string) {
   if (field === "roleId") return roleLabel(value, proposal.roleName);
   if (field === "deviceCode") return deviceLabel(value);
   return enumFields.has(field) ? values[value] ?? value : value;
+}
+function opsTarget(proposal: ActionProposal) {
+  if (proposal.actionType === "create_workorder" || proposal.actionType === "update_workorder") {
+    return { path: "/operations", query: { tab: "workorders" } };
+  }
+  if (proposal.actionType === "publish_notice") {
+    return { path: "/operations", query: { tab: "notices" } };
+  }
+  if (proposal.actionType === "request_access" || proposal.actionType === "approve_access_request") {
+    return { path: "/operations", query: { tab: "requests" } };
+  }
+  return undefined;
 }
 function resultLabel(proposal:ActionProposal) {
   const result=proposal.result;
@@ -113,7 +130,10 @@ async function decide(proposal:ActionProposal, decision:"approve"|"reject") {
 .proposal dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
 .proposal dd ul { margin:0; padding-inline-start:15px; }
 .proposal footer { display:flex; justify-content:flex-end; border-top:1px solid var(--border); padding-top:10px; }
+.proposal-result-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 14px; border-top:1px solid var(--border); padding-top:10px; }
 .proposal-result,.operation-error { margin:0; font-size:14px; display:flex; align-items:center; gap:5px; }
+.proposal-jump { color:var(--accent); font-size:13.5px; font-weight:600; text-decoration:none; }
+.proposal-jump:hover { text-decoration:underline; }
 .operation-error { color:var(--status-critical); }
 .operation-error button { color:var(--accent); background:none; border:0; text-decoration:underline; cursor:pointer; }
 .navigation-list { display:grid; gap:4px; }

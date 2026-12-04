@@ -425,14 +425,39 @@ export interface VaultSecurityView {
 }
 
 export type SandboxCase = "A" | "B" | "C" | "D";
-export interface SandboxResult { case: SandboxCase; policy: string; decision: string; verified: boolean; attempts: number; elapsedMs: number }
+export interface SandboxSubjectView {
+  label: string;
+  attributes: string[];
+  oHash: string;
+  policyMatched: boolean;
+  decrypted: boolean;
+}
+export interface SandboxCollusionCheck {
+  unionAttributes: string[];
+  unionMatched: boolean;
+  distinctVectors: boolean;
+  splicedDecapsAttempted: boolean;
+  gcmAuthPassed: boolean;
+  controlPassed: boolean;
+  leakedBytes: number;
+}
+export interface SandboxResult {
+  case: SandboxCase;
+  policy: string;
+  decision: string;
+  verified: boolean;
+  attempts: number;
+  elapsedMs: number;
+  subjects?: SandboxSubjectView[];
+  collusionCheck?: SandboxCollusionCheck;
+}
 export const getVaultSecurity = () => get<VaultSecurityView>("/security");
 export const runVaultSandbox = async (scenario: SandboxCase) =>
   (await request.post<Response<SandboxResult>>(`/security/scenarios/${scenario}`)).data.data;
 
 export interface VaultAuditEntry {
   id: number; username: string; name: string; actor: string; scheme: string; decision: string;
-  resourceId: string; resourceType: string; taskId: string; isSandbox: boolean; handlerMs: number;
+  resourceId: string; resourceType: string; taskId: string; keyId?: string; isSandbox: boolean; handlerMs: number;
   createdAt: string; timing: { storageMs: number; abeAlgoMs: number; abeRpcMs: number; aesDecMs: number; keyIssueMs: number };
 }
 export interface BenchMetric { mean: number; p50: number; p95: number }

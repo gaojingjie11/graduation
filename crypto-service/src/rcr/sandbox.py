@@ -1,18 +1,27 @@
 """Isolated security scenarios. Fixtures, keys and plaintext are ephemeral."""
 
+from hashlib import sha256
 import json
 from secrets import token_bytes
 import sys
 from time import perf_counter
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import numpy as np
 
-from .scheme import PolicyDenied, decaps, encaps, extract, setup
+from .scheme import PolicyDenied, SubjectKey, decaps, encaps, extract, setup
 from .worker import PARAMS
 
 POLICY = "actor:data AND cap:telemetry.read@dev:SANDBOX"
 ATTRIBUTES = frozenset({"actor:human", "actor:data", "actor:maintenance", "cap:telemetry.read@dev:SANDBOX"})
 CAPABILITY = "cap:telemetry.read@dev:SANDBOX"
+SUBJECT_LABELS = {
+    "A": ["授权数据智能体"],
+    "B": ["缺少单机采样能力的数据主体"],
+    "C": ["越域访问采样密文的运维主体"],
+    "D": ["合谋主体 A（仅主体身份）", "合谋主体 B（仅单机能力）"],
+}
 
 
 def run(case: str) -> dict:
@@ -32,32 +41,86 @@ def run(case: str) -> dict:
         "C": [{"actor:maintenance", CAPABILITY}],
         "D": [{"actor:data"}, {CAPABILITY}],
     }[case]
+    labels = SUBJECT_LABELS[case]
     extracted = [
         extract(pk, authority, f"sandbox_subject_{index}", attributes)
         for index, attributes in enumerate(subjects, 1)
     ]
     allowed = []
-    for key in extracted:
+    subject_views = []
+    for label, key in zip(labels, extracted):
+        o_hash = sha256(key.o.astype("<i8").tobytes()).hexdigest()[:16]
+        attrs = sorted(key.components)
+        matched = ciphertext.policy.select(set(key.components)) is not None
         try:
             opened = decaps(PARAMS, ciphertext, key)
         except PolicyDenied:
             allowed.append(False)
+            decrypted = False
         else:
-            allowed.append(AESGCM(opened).decrypt(nonce, payload, aad) == sample)
+            decrypted = AESGCM(opened).decrypt(nonce, payload, aad) == sample
+            allowed.append(decrypted)
+        subject_views.append({
+            "label": label,
+            "attributes": attrs,
+            "oHash": o_hash,
+            "policyMatched": matched,
+            "decrypted": decrypted,
+        })
+
+    collusion_check = None
     if case == "D":
-        # A qualified single subject is the positive control. The public reader
-        # accepts exactly one subject key, so each partial credential stays isolated.
+        key_a, key_b = extracted
+        distinct_vectors = not bool(np.array_equal(key_a.o, key_b.o))
+        if not distinct_vectors:
+            raise ValueError("sandbox collusion vectors collided")
+        mixed_components = {**key_a.components, **key_b.components}
+        union_attrs = sorted(mixed_components)
+        union_matched = ciphertext.policy.select(set(mixed_components)) is not None
+        if not union_matched:
+            raise ValueError("collusion attribute union did not match policy")
+        gcm_auth_passed = False
+        for base in (key_a, key_b):
+            spliced = SubjectKey(base.subject, base.o, mixed_components)
+            recovered = decaps(PARAMS, ciphertext, spliced)
+            if recovered == dek:
+                raise ValueError("colluding partial keys recovered DEK")
+            try:
+                AESGCM(recovered).decrypt(nonce, payload, aad)
+                gcm_auth_passed = True
+            except InvalidTag:
+                pass
+        if gcm_auth_passed:
+            raise ValueError("AES-GCM accepted spliced collusion key output")
+        # Single-subject positive control proves ciphertext itself is valid.
         control = extract(pk, authority, "sandbox_control", {"actor:data", CAPABILITY})
         control_dek = decaps(PARAMS, ciphertext, control)
         if AESGCM(control_dek).decrypt(nonce, payload, aad) != sample:
             raise ValueError("the authorized control failed")
+        collusion_check = {
+            "unionAttributes": union_attrs,
+            "unionMatched": union_matched,
+            "distinctVectors": distinct_vectors,
+            "splicedDecapsAttempted": True,
+            "gcmAuthPassed": False,
+            "controlPassed": True,
+            "leakedBytes": 0,
+        }
+
     if any(allowed) != (case == "A"):
         raise ValueError("unexpected sandbox result")
-    return {
-        "case": case, "policy": POLICY,
+    result = {
+        "case": case,
+        "policy": POLICY,
         "decision": "ALLOW" if case == "A" else "DENY_COLLUSION" if case == "D" else "DENY_POLICY",
-        "verified": True, "attempts": len(extracted), "elapsedMs": (perf_counter() - started) * 1000,
+        "verified": True,
+        "attempts": len(extracted),
+        "elapsedMs": (perf_counter() - started) * 1000,
+        "subjects": subject_views,
     }
+    if collusion_check is not None:
+        result["collusionCheck"] = collusion_check
+    return result
 
 
 if __name__ == "__main__":

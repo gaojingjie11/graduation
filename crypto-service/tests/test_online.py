@@ -89,3 +89,22 @@ def test_rotation_rejects_stale_keys_and_preserves_ciphertext(home):
         result = restarted.post("/crypto/decaps", json=request,
                                 headers={**HEADERS, "X-Internal-Access-Revision":"1"})
         assert result.status_code == 403 and result.json()["detail"] == "STALE_KEY"
+
+
+def test_sandbox_scenarios_expose_stepwise_collusion_evidence():
+    from rcr import sandbox
+
+    res_a = sandbox.run("A")
+    assert res_a["decision"] == "ALLOW" and res_a["subjects"][0]["decrypted"] is True
+
+    res_d = sandbox.run("D")
+    assert res_d["decision"] == "DENY_COLLUSION"
+    assert len(res_d["subjects"]) == 2
+    assert all(not item["policyMatched"] and not item["decrypted"] for item in res_d["subjects"])
+    assert res_d["subjects"][0]["oHash"] != res_d["subjects"][1]["oHash"]
+    check = res_d["collusionCheck"]
+    assert check["unionMatched"] is True
+    assert check["distinctVectors"] is True
+    assert check["splicedDecapsAttempted"] is True
+    assert check["gcmAuthPassed"] is False
+    assert check["leakedBytes"] == 0

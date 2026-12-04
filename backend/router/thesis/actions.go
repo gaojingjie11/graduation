@@ -17,6 +17,7 @@ type actionStore interface {
 	CreateProposal(context.Context, thesis.User, string, string, string, string, thesis.ActionPayload) (thesis.Action, error)
 	DecideProposal(context.Context, thesis.User, string, bool) (thesis.Action, error)
 	ReadProposal(context.Context, string, thesis.Access, string) (thesis.ActionView, error)
+	ExecuteHumanAction(context.Context, thesis.User, string, thesis.ActionPayload) (map[string]any, error)
 	ReviewAccessRequest(context.Context, thesis.User, string, string) (map[string]any, error)
 	ActionRecords(context.Context, string, thesis.Access, string, bool) ([]json.RawMessage, error)
 	Dispositions(context.Context, []string) (map[string]thesis.AlertDisposition, error)
@@ -84,10 +85,92 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 			writeAction(c, items, err)
 		})
 	}
+	human.POST("/workorders", func(c *gin.Context) {
+		raw, ok := readRawJSON(c)
+		if !ok {
+			return
+		}
+		p, err := thesis.DecodeAction("create_workorder", raw)
+		if err == nil && p.AlertID != "" && !a.matchesAlert(p.AlertID, p.DeviceCode) {
+			err = thesis.ErrAccessNotFound
+		}
+		if err != nil {
+			writeAction(c, nil, err)
+			return
+		}
+		result, err := store.ExecuteHumanAction(c.Request.Context(), currentAccount(c), "create_workorder", p)
+		writeAction(c, result, err)
+	})
+	human.PATCH("/workorders/:id", func(c *gin.Context) {
+		var input struct {
+			DeviceCode string `json:"deviceCode"`
+			Status     string `json:"status"`
+		}
+		if !accessInput(c, &input) {
+			return
+		}
+		p := thesis.ActionPayload{WorkorderID: c.Param("id"), DeviceCode: input.DeviceCode, Status: input.Status}
+		result, err := store.ExecuteHumanAction(c.Request.Context(), currentAccount(c), "update_workorder", p)
+		writeAction(c, result, err)
+	})
+	human.POST("/notices", func(c *gin.Context) {
+		raw, ok := readRawJSON(c)
+		if !ok {
+			return
+		}
+		p, err := thesis.DecodeAction("publish_notice", raw)
+		if err != nil {
+			writeAction(c, nil, err)
+			return
+		}
+		result, err := store.ExecuteHumanAction(c.Request.Context(), currentAccount(c), "publish_notice", p)
+		writeAction(c, result, err)
+	})
+	human.GET("/access-requests/options", func(c *gin.Context) {
+		groupRoles, err := a.accounts.RequestableGroups(c.Request.Context())
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "暂时无法读取协查申请选项")
+			return
+		}
+		if groupRoles == nil {
+			groupRoles = []thesis.RequestableGroupRole{}
+		}
+		type publicDevice struct {
+			Code string `json:"code"`
+			Name string `json:"name"`
+			Area string `json:"area"`
+		}
+		devices := make([]publicDevice, 0, len(a.dataset.Devices))
+		for _, d := range a.dataset.Devices {
+			devices = append(devices, publicDevice{Code: d.Code, Name: d.Name, Area: d.Area})
+		}
+		ok(c, gin.H{"groupRoles": groupRoles, "devices": devices})
+	})
+	human.POST("/access-requests", func(c *gin.Context) {
+		raw, ok := readRawJSON(c)
+		if !ok {
+			return
+		}
+		p, err := thesis.DecodeAction("request_access", raw)
+		if err != nil {
+			writeAction(c, nil, err)
+			return
+		}
+		result, err := store.ExecuteHumanAction(c.Request.Context(), currentAccount(c), "request_access", p)
+		writeAction(c, result, err)
+	})
 	delegated.GET("/records/:kind", agentRole("coordinator"), func(c *gin.Context) {
 		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), c.Param("kind"), true)
 		writeAction(c, items, err)
 	})
+}
+
+func readRawJSON(c *gin.Context) (json.RawMessage, bool) {
+	var raw json.RawMessage
+	if !accessInput(c, &raw) {
+		return nil, false
+	}
+	return raw, true
 }
 
 func newProposalID() (string, error) {

@@ -33,6 +33,7 @@ type VaultAuditView struct {
 	ResourceID string      `json:"resourceId"`
 	Kind       string      `json:"resourceType"`
 	TaskID     string      `json:"taskId"`
+	KeyID      string      `json:"keyId,omitempty"`
 	Sandbox    bool        `json:"isSandbox"`
 	HandlerMS  float64     `json:"handlerMs"`
 	Timing     VaultTiming `json:"timing"`
@@ -41,7 +42,7 @@ type VaultAuditView struct {
 
 func auditSelect(filter VaultAuditFilter) (string, pgx.NamedArgs) {
 	query := `SELECT l.id,l.username,COALESCE(u.name,l.username),agent_role,scheme,decision,
-		resource_id,resource_type,task_id,is_sandbox,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
+		resource_id,resource_type,task_id,l.key_id,is_sandbox,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
 		aes_dec_ms,key_issue_ms,l.created_at FROM access_audit_logs l LEFT JOIN users u ON u.username=l.username`
 	args := pgx.NamedArgs{}
 	conditions := make([]string, 0, 8)
@@ -82,7 +83,7 @@ func auditSelect(filter VaultAuditFilter) (string, pgx.NamedArgs) {
 func scanAuditRow(row pgx.CollectableRow) (VaultAuditView, error) {
 	var entry VaultAuditView
 	err := row.Scan(&entry.ID, &entry.Username, &entry.Name, &entry.Actor, &entry.Scheme, &entry.Decision,
-		&entry.ResourceID, &entry.Kind, &entry.TaskID, &entry.Sandbox, &entry.HandlerMS,
+		&entry.ResourceID, &entry.Kind, &entry.TaskID, &entry.KeyID, &entry.Sandbox, &entry.HandlerMS,
 		&entry.Timing.Storage, &entry.Timing.ABEAlgo, &entry.Timing.ABERPC, &entry.Timing.AES,
 		&entry.Timing.KeyIssue, &entry.CreatedAt)
 	return entry, err

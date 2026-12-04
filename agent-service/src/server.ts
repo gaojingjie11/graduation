@@ -5,7 +5,7 @@ import { HttpError, IndustrialClient, canUseKnowledge } from './industrial.js';
 import { TaskTiming } from './timing.js';
 import { runTask } from './runtime.js';
 import { TaskStore, type Task } from './store.js';
-import { matchesTaskScope, taskAccessCheckMs, TaskAccessError, watchTaskAccess } from './task-access.js';
+import { matchesTaskScope, resolveTurnDeviceCode, taskAccessCheckMs, TaskAccessError, watchTaskAccess } from './task-access.js';
 import { isReasoningLevel, reasoningProfiles, supportsThinking, supportsTokenThinkingBudget, type ReasoningLevel } from './reasoning.js';
 
 const config = await loadConfig();
@@ -50,7 +50,7 @@ async function verifyDevice(api: IndustrialClient, code: string) {
   if (code.length > 40) throw new HttpError(400, '设备编码过长');
   if (code && !(await api.browserDevices()).some((device) => device.code === code && device.permissions?.includes('analysis.use'))) throw new HttpError(403, '当前账号无权分析该设备');
 }
-async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium', benchmarkScheme?: BenchmarkScheme) {
+async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium', benchmarkScheme?: BenchmarkScheme, requestedDeviceCode?: string) {
   if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
   const owners = [...active.values()].map((entry) => entry.task.owner).concat([...starting.values()]);
   if (owners.length >= 3 || owners.filter((value) => value === owner).length >= 2) throw new HttpError(429, '正在执行的任务较多，请等待当前任务完成');
@@ -62,12 +62,15 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
       throw new HttpError(409, '此会话来自旧版授权模型，请新建会话后继续分析');
     }
     if (!conversation) throw new HttpError(404, '未找到该账号的会话');
-    await verifyDevice(api, conversation.deviceCode);
+    const needLookup = Boolean(requestedDeviceCode || (requestedDeviceCode === undefined && conversation.deviceCode));
+    const turnDeviceCode = needLookup
+      ? resolveTurnDeviceCode(requestedDeviceCode, conversation.deviceCode, await api.browserDevices())
+      : '';
     const now = new Date().toISOString();
     const thinking = supportsThinking(config.mainModel);
     const profile = reasoningProfiles[thinking ? reasoningLevel : 'medium'];
     const taskConfig = benchmarkScheme ? { ...config, industrialApiBaseUrl: benchmarkApi[benchmarkScheme] } : config;
-    const task: Task = { id, owner, conversationId, prompt, deviceCode: conversation.deviceCode, status: 'running',
+    const task: Task = { id, owner, conversationId, prompt, deviceCode: turnDeviceCode, status: 'running',
       reasoningLevel: thinking ? reasoningLevel : undefined,
       thinkingBudget: supportsTokenThinkingBudget(config.mainModel) ? profile.thinkingBudget : undefined,
       benchmarkScheme, model: config.mainModel.model, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
@@ -176,7 +179,8 @@ const server = createServer(async (request, response) => {
         const input = await body(request);
         const level = input.reasoningLevel ?? 'medium';
         if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');
-        json(response, 202, await startTask(typeof input.prompt === 'string' ? input.prompt.trim() : '', conversation.id, owner, authorization, api, tags, level)); return;
+        const deviceCode = typeof input.deviceCode === 'string' ? input.deviceCode : undefined;
+        json(response, 202, await startTask(typeof input.prompt === 'string' ? input.prompt.trim() : '', conversation.id, owner, authorization, api, tags, level, undefined, deviceCode)); return;
       }
       throw new HttpError(405, '请求方法不支持');
     }
@@ -197,7 +201,7 @@ const server = createServer(async (request, response) => {
       if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');
       await verifyDevice(api, deviceCode);
       const conversation = await store.createConversation(randomUUID(), owner, deviceCode, session.agentScope);
-      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags, level, evaluation)); return;
+      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags, level, evaluation, deviceCode)); return;
     }
     const match = path.match(new RegExp(`^/api/agent/tasks/(${uuid})(/(?:cancel|stream))?$`));
     if (!match) throw new HttpError(404, '接口不存在');

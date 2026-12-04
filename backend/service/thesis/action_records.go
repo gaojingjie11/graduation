@@ -61,22 +61,22 @@ func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access
 	switch kind {
 	case "workorders":
 		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',w.id,'deviceCode',w.device_code,'status',w.status,'priority',w.priority,
-			'alertId',w.alert_id,'groupId',w.assignee_group,'groupName',g.name,'updatedAt',w.updated_at,
+			'alertId',w.alert_id,'groupId',w.assignee_group,'groupName',g.name,'createdBy',w.created_by,'createdAt',w.created_at,'updatedAt',w.updated_at,
 			'title',w.title,'summary',w.summary,'checklist',w.checklist)
 			FROM maintenance_workorders w LEFT JOIN asset_groups g ON g.id=w.assignee_group
-			WHERE w.device_code=ANY($1::text[]) ORDER BY w.updated_at DESC,w.id DESC LIMIT 40`, devices)
+			WHERE w.device_code=ANY($1::text[]) ORDER BY w.updated_at DESC,w.id DESC LIMIT 60`, devices)
 	case "notices":
 		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',n.id::text,'groupId',n.group_id,'groupName',g.name,
 			'severity',n.severity,'createdAt',n.created_at,'title',n.title,'content',n.content,'author',n.author)
 			FROM shift_notices n LEFT JOIN asset_groups g ON g.id=n.group_id
 			WHERE n.group_id=ANY($1::text[]) OR (n.group_id IS NULL AND (cardinality($1::text[])>0 OR $2))
-			ORDER BY n.created_at DESC,n.id DESC LIMIT 30`, groups, canManage(access))
+			ORDER BY n.created_at DESC,n.id DESC LIMIT 40`, groups, canManage(access))
 	case "access_requests":
 		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',r.id::text,'requester',r.requester,'roleId',r.requested_role_id,'roleName',p.name,
-			'groupId',r.group_id,'groupName',g.name,'deviceCode',r.device_code,'status',r.status,'reviewedBy',r.reviewed_by,
+			'groupId',r.group_id,'groupName',g.name,'deviceCode',r.device_code,'status',r.status,'reviewedBy',r.reviewed_by,'reviewedAt',r.reviewed_at,
 			'createdAt',r.created_at,'reason',r.reason)
 			FROM access_requests r JOIN access_roles p ON p.id=r.requested_role_id LEFT JOIN asset_groups g ON g.id=r.group_id
-			WHERE r.requester=$1 OR $2 ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id DESC LIMIT 50`, user, canManage(access))
+			WHERE r.requester=$1 OR $2 ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id DESC LIMIT 60`, user, canManage(access))
 	default:
 		return nil, ErrInvalidAccess
 	}

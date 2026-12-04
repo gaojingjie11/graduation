@@ -119,6 +119,7 @@ const router = createRouter({
         { path: "device/:code", component: () => import("./view/thesis/DeviceTwin.vue"), meta: { title: "设备数字孪生" } },
         { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "采样分析" } },
         { path: "alerts/:id?", component: () => import("./view/thesis/Alerts.vue"), meta: { title: "告警中心" } },
+        { path: "operations", component: () => import("./view/thesis/OperationsWorkspace.vue"), meta: { title: "运维协同" } },
         { path: "profile", component: () => import("./view/thesis/PersonalCenter.vue"), meta: { title: "个人中心" } },
         { path: "audit-bench", component: () => import("./view/thesis/AuditBench.vue"), meta: { title: "审计与性能" } },
         { path: "security", component: () => import("./view/thesis/SecurityWorkspace.vue"), meta: { title: "加密与凭证" } },

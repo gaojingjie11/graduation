@@ -140,6 +140,13 @@ func actionTitle(kind string, p ActionPayload) (string, string) {
 func canManage(access Access) bool { return slices.Contains(access.Permissions, ManageAccess) }
 
 func authorizeAction(access Access, kind string, p ActionPayload) error {
+	return authorizeActionWithMode(access, kind, p, true)
+}
+
+func authorizeActionWithMode(access Access, kind string, p ActionPayload, requireAnalysis bool) error {
+	analysisOK := func(code string) bool {
+		return !requireAnalysis || access.Allows(code, UseAnalysis)
+	}
 	switch kind {
 	case "request_access":
 		return nil
@@ -148,10 +155,13 @@ func authorizeAction(access Access, kind string, p ActionPayload) error {
 			return nil
 		}
 	case "acknowledge_alert":
-		if access.Allows(p.DeviceCode, ReadAlarms) && access.Allows(p.DeviceCode, UseAnalysis) {
+		if access.Allows(p.DeviceCode, ReadAlarms) && analysisOK(p.DeviceCode) {
 			return nil
 		}
 	case "publish_notice":
+		if !requireAnalysis && canManage(access) {
+			return nil
+		}
 		if p.GroupID == "" && p.DeviceCode == "" {
 			if canManage(access) {
 				return nil
@@ -160,12 +170,12 @@ func authorizeAction(access Access, kind string, p ActionPayload) error {
 		}
 		for code, d := range access.Devices {
 			if (p.DeviceCode == "" || code == p.DeviceCode) && (p.GroupID == "" || d.Group.ID == p.GroupID) &&
-				access.Allows(code, ManageWorkorders) && access.Allows(code, UseAnalysis) {
+				access.Allows(code, ManageWorkorders) && analysisOK(code) {
 				return nil
 			}
 		}
 	default:
-		if access.Allows(p.DeviceCode, ManageWorkorders) && access.Allows(p.DeviceCode, UseAnalysis) {
+		if access.Allows(p.DeviceCode, ManageWorkorders) && analysisOK(p.DeviceCode) {
 			return nil
 		}
 	}
@@ -417,6 +427,9 @@ func executeAction(ctx context.Context, tx pgx.Tx, actor string, access Access, 
 		group := p.GroupID
 		if group == "" && p.DeviceCode != "" {
 			group = access.Devices[p.DeviceCode].Group.ID
+			if group == "" {
+				_ = tx.QueryRow(ctx, `SELECT group_id FROM asset_group_members WHERE device_code=$1`, p.DeviceCode).Scan(&group)
+			}
 		}
 		var id string
 		err := tx.QueryRow(ctx, `INSERT INTO shift_notices(group_id,title,content,severity,author)
@@ -434,6 +447,31 @@ func executeAction(ctx context.Context, tx pgx.Tx, actor string, access Access, 
 	default:
 		return nil, fmt.Errorf("unsupported action %q", kind)
 	}
+}
+
+// ExecuteHumanAction executes a direct user-initiated operation without requiring AI analysis permission.
+func (a *Accounts) ExecuteHumanAction(ctx context.Context, user User, kind string, p ActionPayload) (map[string]any, error) {
+	switch kind {
+	case "create_workorder", "update_workorder", "acknowledge_alert", "publish_notice", "request_access":
+	default:
+		return nil, ErrInvalidAccess
+	}
+	if !validAction(kind, p) {
+		return nil, ErrInvalidAccess
+	}
+	var value map[string]any
+	err := a.actionTransaction(ctx, user, func(tx pgx.Tx, access Access) error {
+		if err := authorizeActionWithMode(access, kind, p, false); err != nil {
+			return err
+		}
+		if err := validateActionRecords(ctx, tx, kind, p); err != nil {
+			return err
+		}
+		var err error
+		value, err = executeAction(ctx, tx, user.Username, access, kind, p)
+		return err
+	})
+	return value, err
 }
 
 func (a *Accounts) ReviewAccessRequest(ctx context.Context, user User, id, decision string) (map[string]any, error) {

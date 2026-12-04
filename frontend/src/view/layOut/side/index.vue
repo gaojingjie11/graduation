@@ -8,28 +8,70 @@
     </RouterLink>
 
     <nav class="side-navigation" aria-label="核心工作区">
-      <div class="primary-track" :style="{ '--active-index': activePrimaryIndex }">
-        <span
-          class="active-pill"
-          :class="{ visible: activePrimaryIndex >= 0 }"
-          aria-hidden="true"
-        />
-        <RouterLink
-          v-for="item in visibleItems"
-          :key="item.to"
-          :to="item.to"
-          class="nav-item"
-          :class="{ 'is-active': activePath === item.to }"
-          :title="collapsed ? item.label : undefined"
+      <RouterLink
+        v-if="hasPermission(permission.assets)"
+        to="/homePage"
+        class="nav-item direct-item"
+        :class="{ 'is-active': activePath === '/homePage' }"
+        :title="collapsed ? '产线总览' : undefined"
+      >
+        <el-icon class="nav-icon"><House /></el-icon>
+        <span v-if="!collapsed" class="nav-label">产线总览</span>
+      </RouterLink>
+
+      <div class="nav-groups">
+        <section
+          v-for="group in visibleGroups"
+          :key="group.key"
+          class="nav-group"
+          :class="{ 'is-open': isGroupOpen(group.key), 'has-active': groupHasActive(group) }"
         >
-          <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
-          <span v-if="!collapsed" class="nav-label">{{ item.label }}</span>
-          <span
-            v-if="item.to === '/alerts' && abnormalCount > 0"
-            class="alert-dot"
-            :aria-label="`${abnormalCount} 台异常`"
-          />
-        </RouterLink>
+          <button
+            type="button"
+            class="group-trigger"
+            :class="{ 'is-active': collapsed && groupHasActive(group) }"
+            :aria-expanded="collapsed ? flyoutGroup?.key === group.key : isGroupOpen(group.key)"
+            :title="collapsed ? group.label : undefined"
+            @click="onGroupClick($event, group)"
+            @mouseenter="collapsed ? openFlyout($event, group) : undefined"
+            @mouseleave="collapsed ? scheduleCloseFlyout() : undefined"
+          >
+            <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
+            <template v-if="!collapsed">
+              <span class="nav-label">{{ group.label }}</span>
+              <span
+                v-if="group.hasAlertDot && !isGroupOpen(group.key)"
+                class="alert-dot"
+                :aria-label="`${abnormalCount} 台异常`"
+              />
+              <el-icon class="group-chevron" :class="{ open: isGroupOpen(group.key) }">
+                <ArrowRight />
+              </el-icon>
+            </template>
+            <span
+              v-else-if="group.hasAlertDot"
+              class="alert-dot"
+              :aria-label="`${abnormalCount} 台异常`"
+            />
+          </button>
+
+          <div v-if="!collapsed && isGroupOpen(group.key)" class="group-children" role="group" :aria-label="group.label">
+            <RouterLink
+              v-for="item in group.items"
+              :key="item.to"
+              :to="item.to"
+              class="sub-item"
+              :class="{ 'is-active': activePath === item.to }"
+            >
+              <span class="sub-label">{{ item.label }}</span>
+              <span
+                v-if="item.to === '/alerts' && abnormalCount > 0"
+                class="alert-dot"
+                :aria-label="`${abnormalCount} 台异常`"
+              />
+            </RouterLink>
+          </div>
+        </section>
       </div>
 
       <div v-if="hasPermission(permission.analysis)" class="agent-divider" role="separator" aria-hidden="true" />
@@ -54,31 +96,148 @@
       </template>
       <span v-else class="footer-count mono">{{ devices.length }}</span>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="collapsed && flyoutGroup"
+        class="side-flyout"
+        :style="{ top: `${flyoutPos.top}px`, left: `${flyoutPos.left}px` }"
+        role="menu"
+        :aria-label="flyoutGroup.label"
+        @mouseenter="cancelCloseFlyout"
+        @mouseleave="scheduleCloseFlyout"
+      >
+        <div class="flyout-title">{{ flyoutGroup.label }}</div>
+        <RouterLink
+          v-for="item in flyoutGroup.items"
+          :key="item.to"
+          :to="item.to"
+          class="flyout-link"
+          :class="{ 'is-active': activePath === item.to }"
+          role="menuitem"
+          @click="closeFlyout"
+        >
+          <span>{{ item.label }}</span>
+          <span v-if="item.to === '/alerts' && abnormalCount > 0" class="alert-dot" />
+        </RouterLink>
+      </div>
+    </Teleport>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { Bell, Cpu, DataLine, House, Lock, Setting, Tickets, VideoPlay } from "@element-plus/icons-vue";
-import { computed } from "vue";
+import {
+  ArrowRight,
+  Bell,
+  Cpu,
+  DataAnalysis,
+  DataLine,
+  DocumentChecked,
+  House,
+  Lock,
+  Monitor,
+  Setting,
+  Tickets,
+  VideoPlay,
+} from "@element-plus/icons-vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import type { Component } from "vue";
 import { useRoute } from "vue-router";
 import type { Alert, Device } from "../../../api/thesis";
 import { hasPermission, pagePermission, permission } from "../../../api/thesis";
 import ProductMark from "../../../compoents/identity/ProductMark.vue";
 
+interface NavChild {
+  to: string;
+  label: string;
+  icon: Component;
+}
+interface NavGroup {
+  key: "monitor" | "ops" | "governance";
+  label: string;
+  icon: Component;
+  items: NavChild[];
+  hasAlertDot?: boolean;
+}
+
 const props = defineProps<{ devices: Device[]; alerts?: Alert[]; collapsed: boolean }>();
 const route = useRoute();
 
-const primaryItems = [
-  { to: "/homePage", label: "总览", icon: House },
-  { to: "/replay", label: "回放", icon: VideoPlay },
-  { to: "/device", label: "设备", icon: Tickets },
-  { to: "/dataCenter", label: "数据", icon: DataLine },
-  { to: "/alerts", label: "告警", icon: Bell },
-  { to: "/security", label: "加密与凭证", icon: Lock },
-  { to: "/audit-bench", label: "审计与性能", icon: DataLine },
-  { to: "/system", label: "系统管理", icon: Setting },
-] as const;
-const visibleItems = computed(() => primaryItems.filter(item => hasPermission(pagePermission(item.to))));
+const storageKey = "industrial-nav-groups";
+const initialOpen = (() => {
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    if (raw) {
+      const state = JSON.parse(raw);
+      if (state && typeof state === "object" && !Array.isArray(state)) return state as Record<string, boolean>;
+    }
+  } catch { /* Ignore invalid session state */ }
+  return { monitor: true, ops: true, governance: false };
+})();
+
+const openState = reactive<Record<string, boolean>>({
+  monitor: initialOpen.monitor ?? true,
+  ops: initialOpen.ops ?? true,
+  governance: initialOpen.governance ?? false,
+});
+
+function persistGroups() {
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(openState));
+  } catch { /* Ignore storage quota errors */ }
+}
+
+const abnormalCount = computed(
+  () => props.devices.filter((device) => device.status !== "normal").length,
+);
+
+const rawGroups: Omit<NavGroup, "hasAlertDot">[] = [
+  {
+    key: "monitor",
+    label: "生产监控",
+    icon: Monitor,
+    items: [
+      { to: "/device", label: "设备台账", icon: Tickets },
+      { to: "/dataCenter", label: "数据趋势", icon: DataLine },
+      { to: "/replay", label: "时空回放", icon: VideoPlay },
+    ],
+  },
+  {
+    key: "ops",
+    label: "现场运维",
+    icon: Bell,
+    items: [
+      { to: "/alerts", label: "告警中心", icon: Bell },
+      { to: "/operations", label: "运维协同", icon: DocumentChecked },
+    ],
+  },
+  {
+    key: "governance",
+    label: "安全与治理",
+    icon: Lock,
+    items: [
+      { to: "/security", label: "加密与凭证", icon: Lock },
+      { to: "/audit-bench", label: "审计与性能", icon: DataAnalysis },
+      { to: "/system", label: "系统管理", icon: Setting },
+    ],
+  },
+];
+
+const visibleGroups = computed<NavGroup[]>(() =>
+  rawGroups
+    .map((group) => {
+      const items = group.items.filter((item) => {
+        const req = pagePermission(item.to);
+        return !req || hasPermission(req);
+      });
+      return {
+        ...group,
+        items,
+        hasAlertDot: group.key === "ops" && abnormalCount.value > 0 && items.some((i) => i.to === "/alerts"),
+      };
+    })
+    .filter((group) => group.items.length > 0),
+);
 
 const activePath = computed(() => {
   if (route.path.startsWith("/alerts")) return "/alerts";
@@ -86,13 +245,72 @@ const activePath = computed(() => {
   return route.path;
 });
 
-const activePrimaryIndex = computed(() =>
-  visibleItems.value.findIndex((item) => item.to === activePath.value),
+function groupHasActive(group: NavGroup): boolean {
+  return group.items.some((item) => item.to === activePath.value);
+}
+
+function isGroupOpen(key: string): boolean {
+  return Boolean(openState[key]);
+}
+
+const flyoutGroup = ref<NavGroup>();
+const flyoutPos = reactive({ top: 0, left: 0 });
+let flyoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+watch(
+  activePath,
+  (path) => {
+    const matched = rawGroups.find((g) => g.items.some((item) => item.to === path));
+    if (matched && !openState[matched.key]) {
+      openState[matched.key] = true;
+      persistGroups();
+    }
+    closeFlyout();
+  },
+  { immediate: true },
 );
 
-const abnormalCount = computed(
-  () => props.devices.filter((device) => device.status !== "normal").length,
-);
+function openFlyout(event: MouseEvent, group: NavGroup) {
+  cancelCloseFlyout();
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  flyoutPos.top = Math.max(12, Math.min(rect.top, window.innerHeight - 180));
+  flyoutPos.left = rect.right + 10;
+  flyoutGroup.value = group;
+}
+
+function cancelCloseFlyout() {
+  if (flyoutTimer) {
+    clearTimeout(flyoutTimer);
+    flyoutTimer = undefined;
+  }
+}
+
+function scheduleCloseFlyout() {
+  cancelCloseFlyout();
+  flyoutTimer = setTimeout(() => {
+    flyoutGroup.value = undefined;
+  }, 160);
+}
+
+function closeFlyout() {
+  cancelCloseFlyout();
+  flyoutGroup.value = undefined;
+}
+
+function onGroupClick(event: MouseEvent, group: NavGroup) {
+  if (props.collapsed) {
+    if (flyoutGroup.value?.key === group.key) closeFlyout();
+    else openFlyout(event, group);
+    return;
+  }
+  openState[group.key] = !openState[group.key];
+  persistGroups();
+}
+
+watch(() => props.collapsed, () => closeFlyout());
+onBeforeUnmount(() => cancelCloseFlyout());
 </script>
 
 <style scoped>
@@ -110,7 +328,7 @@ const abnormalCount = computed(
   align-items: center;
   flex: none;
   gap: 10px;
-  height: 46px;
+  height: 44px;
   padding: 0 8px;
   border-radius: 11px;
   color: var(--ink);
@@ -146,69 +364,122 @@ const abnormalCount = computed(
 .side-navigation {
   display: flex;
   flex-direction: column;
-  margin-top: 12px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
-.primary-track {
-  position: relative;
+.nav-groups {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-/* Gliding Specular Active Pill */
-.active-pill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 40px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--specular-card), 0 2px 7px rgba(22, 34, 48, 0.06);
-  opacity: 0;
-  pointer-events: none;
-  transform: translate3d(0, calc(max(0, var(--active-index)) * 44px), 0);
-  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
-}
-.active-pill.visible {
-  opacity: 1;
-}
-
-.nav-item {
+.nav-item,
+.group-trigger {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 11px;
-  height: 40px;
+  width: 100%;
+  gap: 10px;
+  height: 38px;
   padding: 0 11px;
+  border: 1px solid transparent;
   border-radius: 10px;
+  background: transparent;
   color: var(--el-text-color-regular);
+  font: inherit;
   font-size: 13.5px;
-  font-weight: 520;
+  font-weight: 560;
+  text-align: left;
   white-space: nowrap;
-  transition: color var(--motion-fast), background-color var(--motion-fast), transform var(--motion-fast);
+  cursor: pointer;
+  transition: color var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast);
 }
-.nav-item:hover:not(.is-active) {
+
+.nav-item:hover:not(.is-active),
+.group-trigger:hover:not(.is-active) {
   color: var(--ink);
   background: var(--rail-raised);
 }
-.nav-item.is-active {
+
+.direct-item.is-active,
+.group-trigger.is-active {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: var(--specular-card), 0 2px 7px rgba(22, 34, 48, 0.06);
+}
+
+.nav-group.has-active:not(.is-open) .group-trigger {
   color: var(--accent);
   font-weight: 640;
 }
+
 .nav-icon {
   flex: none;
   width: 18px;
   font-size: 16px;
-  transition: transform 200ms var(--ease-spring);
 }
-.nav-item:hover .nav-icon {
-  transform: scale(1.06);
-}
+
 .nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-chevron {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease;
+}
+.group-chevron.open {
+  transform: rotate(90deg);
+  color: var(--ink);
+}
+
+.group-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 19px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-strong);
+}
+
+.sub-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 540;
+  white-space: nowrap;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.sub-item:hover:not(.is-active) {
+  color: var(--ink);
+  background: var(--rail-raised);
+}
+
+.sub-item.is-active {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: var(--specular-card), 0 1px 4px rgba(22, 34, 48, 0.05);
+}
+
+.sub-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -218,13 +489,14 @@ const abnormalCount = computed(
   height: 6px;
   margin-left: auto;
   border-radius: 50%;
+  flex: none;
   background: var(--heat);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--heat) 18%, transparent);
 }
 
 .agent-divider {
   height: 1px;
-  margin: 14px 6px;
+  margin: 8px 6px 4px;
   background: var(--border);
 }
 
@@ -232,7 +504,7 @@ const abnormalCount = computed(
   border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
   background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 620;
   box-shadow: var(--specular-card);
 }
 .agent-item:hover:not(.is-active) {
@@ -257,7 +529,7 @@ const abnormalCount = computed(
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface) 52%, transparent);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .status-dot {
   width: 6px;
@@ -278,7 +550,7 @@ const abnormalCount = computed(
 }
 .footer-count {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -291,7 +563,8 @@ const abnormalCount = computed(
   justify-content: center;
   padding: 0;
 }
-.side-compact .nav-item {
+.side-compact .nav-item,
+.side-compact .group-trigger {
   justify-content: center;
   padding: 0;
 }
@@ -309,10 +582,55 @@ const abnormalCount = computed(
 }
 .side-compact .footer-count {
   margin-left: 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .active-pill, .nav-item, .nav-icon, .brand-mark { transition: none; }
+  .nav-item, .group-trigger, .group-chevron, .brand-mark { transition: none; }
+}
+</style>
+
+<style>
+.side-flyout {
+  position: fixed;
+  z-index: 2000;
+  min-width: 164px;
+  padding: 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  box-shadow: var(--specular-top), var(--floating-shadow);
+}
+.side-flyout .flyout-title {
+  padding: 4px 10px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 640;
+}
+.side-flyout .flyout-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 540;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.side-flyout .flyout-link:hover {
+  background: var(--rail-raised);
+}
+.side-flyout .flyout-link.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
 }
 </style>

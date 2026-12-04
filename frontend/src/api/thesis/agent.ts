@@ -11,11 +11,22 @@ export interface AgentEvent {
   title: string; summary?: string; tool?: string; durationMs?: number;
 }
 export interface AgentEvidence { id: string; actor: string; tool: string; title: string; source: string; summary: string; url?: string; data: unknown }
+export interface TaskTimingBreakdown {
+  totalMs: number;
+  otherMs: number;
+  storageMs: number;
+  keyIssueMs?: number;
+  abeDecMs: number;
+  aesDecMs: number;
+  mcpTransportMs: number;
+  llmMs: number;
+}
 export interface AgentTask {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; eventCount?: number; evidenceCount?: number;
   reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  timingBreakdown?: TaskTimingBreakdown;
   model: string; result: string; error: string; draft?: string;
   proposals?: string[]; navigation?: NavigationCard[];
   events: AgentEvent[]; evidence: AgentEvidence[]; actors?: AgentEvent['actor'][]; usage: { input: number; output: number };
@@ -75,8 +86,12 @@ export const getConversations = async () => (await request.get<Response<AgentCon
 export const createConversation = async (deviceCode: string) => (await request.post<Response<AgentConversation>>('/conversations', { deviceCode })).data.data;
 export const getConversation = async (id: string, signal?: AbortSignal) =>
   { const data=(await request.get<Response<ConversationDetail>>(`/conversations/${id}`, { signal })).data.data; return { ...data,turns:data.turns.map(displayTask) }; };
-export const sendConversationMessage = async (id: string, prompt: string, reasoningLevel: ReasoningLevel) =>
-  displayTask((await request.post<Response<AgentTask>>(`/conversations/${id}/messages`, { prompt, reasoningLevel })).data.data);
+export const sendConversationMessage = async (id: string, prompt: string, reasoningLevel: ReasoningLevel, deviceCode?: string) =>
+  displayTask((await request.post<Response<AgentTask>>(`/conversations/${id}/messages`, {
+    prompt,
+    reasoningLevel,
+    ...(deviceCode !== undefined ? { deviceCode } : {}),
+  })).data.data);
 export const deleteConversation = async (id: string) => (await request.delete<Response<{id:string}>>(`/conversations/${id}`)).data.data;
 export const getDeletedConversations = async () => (await request.get<Response<AgentConversation[]>>('/conversations/deleted')).data.data;
 export const restoreConversation = async (id: string) => (await request.post<Response<AgentConversation>>(`/conversations/${id}/restore`)).data.data;

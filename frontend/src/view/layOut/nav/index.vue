@@ -14,9 +14,10 @@
 
       <nav class="crumb-trail" aria-label="当前位置">
         <template v-if="crumbParent">
-          <RouterLink :to="crumbParent.to" class="crumb-parent">
+          <RouterLink v-if="crumbParent.to" :to="crumbParent.to" class="crumb-parent">
             {{ crumbParent.label }}
           </RouterLink>
+          <span v-else class="crumb-parent static">{{ crumbParent.label }}</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </template>
         <Transition name="crumb-glide" mode="out-in">
@@ -262,7 +263,7 @@ const flushWorkspace = computed(() =>
   route.path === "/agent" || route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
 );
 const viewportWorkspace = computed(() =>
-  ["/homePage", "/dataCenter", "/device", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),
+  ["/homePage", "/dataCenter", "/device", "/operations", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),
 );
 
 // Only force-remount active route if accessRevision mutates AFTER initial load
@@ -282,9 +283,18 @@ const stageKey = computed(() => {
   return `${route.path}:${revisionEpoch.value}`;
 });
 
-const crumbParent = computed<{ label: string; to: string } | undefined>(() => {
+const crumbParent = computed<{ label: string; to?: string } | undefined>(() => {
   if (route.path.startsWith("/device/") && route.params.code) {
-    return { label: "设备", to: "/device" };
+    return { label: "设备台账", to: "/device" };
+  }
+  if (["/device", "/dataCenter", "/replay"].includes(route.path)) {
+    return { label: "生产监控" };
+  }
+  if (route.path.startsWith("/alerts") || route.path === "/operations") {
+    return { label: "现场运维" };
+  }
+  if (["/security", "/audit-bench", "/system"].includes(route.path)) {
+    return { label: "安全与治理" };
   }
   return undefined;
 });
@@ -295,13 +305,14 @@ const crumbCurrent = computed(() => {
     return found ? found.name : route.params.code;
   }
   if (route.path.startsWith("/alerts")) {
-    return "告警";
+    return "告警中心";
   }
   const labels: Record<string, string> = {
-    "/homePage": "总览",
-    "/replay": "回放",
-    "/device": "设备",
-    "/dataCenter": "数据",
+    "/homePage": "产线总览",
+    "/replay": "时空回放",
+    "/device": "设备台账",
+    "/dataCenter": "数据趋势",
+    "/operations": "运维协同",
     "/profile": "个人中心",
     "/system": "系统管理",
     "/security": "加密与凭证",
@@ -417,7 +428,7 @@ function handleAccountCommand(cmd: string) {
   font-weight: 500;
   white-space: nowrap;
 }
-.crumb-parent:hover {
+.crumb-parent:hover:not(.static) {
   color: var(--accent);
 }
 .crumb-sep {
@@ -527,7 +538,7 @@ function handleAccountCommand(cmd: string) {
 }
 
 .pulse-chevron {
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.72;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
 }
@@ -611,7 +622,7 @@ function handleAccountCommand(cmd: string) {
   box-shadow: 0 1px 2px rgba(20, 32, 46, 0.06);
 }
 .popover-tabs button span {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.85;
 }
 
@@ -687,7 +698,7 @@ function handleAccountCommand(cmd: string) {
   text-overflow: ellipsis;
 }
 .popover-station small {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -699,7 +710,7 @@ function handleAccountCommand(cmd: string) {
   border-radius: 6px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 560;
   cursor: pointer;
   opacity: 0;
@@ -738,7 +749,7 @@ function handleAccountCommand(cmd: string) {
   padding-inline: 8px 6px;
 }
 .palette-trigger kbd {
-  font-size: 10.5px;
+  font-size: 12px;
   font-family: ui-monospace, monospace;
   color: var(--muted);
 }
@@ -789,7 +800,7 @@ function handleAccountCommand(cmd: string) {
 }
 .account-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .account-caret {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 

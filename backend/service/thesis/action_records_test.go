@@ -46,3 +46,29 @@ func TestAgentRecordPreservesReadableFieldsWithBounds(t *testing.T) {
 		t.Errorf("checklist does not respect its size budget")
 	}
 }
+
+func TestHumanActionAuthorizationDecouplesAnalysisPermission(t *testing.T) {
+	access := Access{
+		Devices: map[string]DeviceAccess{
+			"RHF-01": {Group: AssetGroup{ID: "production"}, Permissions: []string{ReadAssets, ManageWorkorders}},
+			"IDF-01": {Group: AssetGroup{ID: "flue"}, Permissions: []string{ReadAssets}},
+		},
+	}
+	workorder := ActionPayload{DeviceCode: "RHF-01", Title: "检修冷却水阀", Summary: "更换密封垫", Priority: "high"}
+	if err := authorizeActionWithMode(access, "create_workorder", workorder, true); err == nil {
+		t.Fatal("agent proposal should still require analysis.use")
+	}
+	if err := authorizeActionWithMode(access, "create_workorder", workorder, false); err != nil {
+		t.Fatalf("human operator with workorder.manage rejected: %v", err)
+	}
+	if err := authorizeActionWithMode(access, "create_workorder", ActionPayload{DeviceCode: "IDF-01", Title: "越权建单", Summary: "测试", Priority: "low"}, false); err == nil {
+		t.Fatal("human without workorder.manage on IDF-01 should be rejected")
+	}
+	notice := ActionPayload{GroupID: "production", Title: "交接提醒", Content: "关注步进梁水压", Severity: "info"}
+	if err := authorizeActionWithMode(access, "publish_notice", notice, false); err != nil {
+		t.Fatalf("human group notice rejected: %v", err)
+	}
+	if err := authorizeActionWithMode(Access{}, "request_access", ActionPayload{GroupID: "production", RoleID: "operator", Reason: "跨班组协查"}, false); err != nil {
+		t.Fatalf("ungranted user should be allowed to request access: %v", err)
+	}
+}

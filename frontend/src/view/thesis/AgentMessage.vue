@@ -119,6 +119,15 @@
           <button type="button" @click="emit('inspect', 'process')">
             <el-icon><Connection /></el-icon>轨迹
           </button>
+          <button
+            v-if="cryptoSummary"
+            type="button"
+            class="crypto-pill mono"
+            title="查看完整密码与链路分段耗时明细"
+            @click="emit('inspect', 'process')"
+          >
+            <el-icon><Lock /></el-icon>{{ cryptoSummary }}
+          </button>
           <button v-if="task.result" type="button" @click="copy">
             <el-icon><DocumentCopy /></el-icon>{{ copied ? '已复制' : '复制' }}
           </button>
@@ -253,6 +262,20 @@ const totalDurationLabel = computed(() => {
   if (ms > 0) return `${(ms / 1000).toFixed(1)}s`;
   const diff = Date.parse(props.task.updatedAt) - Date.parse(props.task.createdAt);
   return diff > 0 && !active.value ? `${(diff / 1000).toFixed(1)}s` : '';
+});
+
+const cryptoSummary = computed(() => {
+  const t = props.task.timingBreakdown;
+  if (!t) return '';
+  const keyMs = t.keyIssueMs ?? 0;
+  const abeMs = t.abeDecMs ?? 0;
+  const aesMs = t.aesDecMs ?? 0;
+  if (keyMs <= 0 && abeMs <= 0 && aesMs <= 0) return '';
+  const parts: string[] = [];
+  if (keyMs > 0) parts.push(`签发 ${keyMs.toFixed(1)} ms`);
+  if (abeMs > 0) parts.push(`格 ABE ${abeMs.toFixed(1)} ms`);
+  if (aesMs > 0) parts.push(`AES ${aesMs < 1 ? aesMs.toFixed(2) : aesMs.toFixed(1)} ms`);
+  return parts.join(' · ');
 });
 
 const copied = ref(false);
@@ -436,6 +459,13 @@ onBeforeUnmount(() => {
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
 .message-actions button:hover { border-color: var(--border-strong); background: var(--accent-soft); color: var(--accent); }
+.message-actions button.crypto-pill {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-raised));
+  color: var(--accent);
+  font-size: 12.5px;
+}
+.message-actions button.crypto-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
 .message-actions time { margin-left: auto; color: var(--muted); font-size: 13px; }
 
 @keyframes message-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }

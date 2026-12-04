@@ -82,7 +82,7 @@ watch(
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--border);
-  background: #ffffff;
+  background: var(--surface);
   animation: dock-slide 200ms var(--ease-out);
 }
 .docked-header {

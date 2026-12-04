@@ -63,14 +63,36 @@ type VaultSubjectView struct {
 	IssuedAt   time.Time `json:"issuedAt"`
 }
 
+// VaultSandboxSubject describes one isolated subject credential in a sandbox verification.
+type VaultSandboxSubject struct {
+	Label         string   `json:"label"`
+	Attributes    []string `json:"attributes"`
+	OHash         string   `json:"oHash"`
+	PolicyMatched bool     `json:"policyMatched"`
+	Decrypted     bool     `json:"decrypted"`
+}
+
+// VaultCollusionCheck records the cryptographic spliced-key collusion verification in Scenario D.
+type VaultCollusionCheck struct {
+	UnionAttributes        []string `json:"unionAttributes"`
+	UnionMatched           bool     `json:"unionMatched"`
+	DistinctVectors        bool     `json:"distinctVectors"`
+	SplicedDecapsAttempted bool     `json:"splicedDecapsAttempted"`
+	GCMAuthPassed          bool     `json:"gcmAuthPassed"`
+	ControlPassed          bool     `json:"controlPassed"`
+	LeakedBytes            int      `json:"leakedBytes"`
+}
+
 // VaultSandboxResult contains the fixed-case verification result and no secrets.
 type VaultSandboxResult struct {
-	Case      string  `json:"case"`
-	Policy    string  `json:"policy"`
-	Decision  string  `json:"decision"`
-	Verified  bool    `json:"verified"`
-	Attempts  int     `json:"attempts"`
-	ElapsedMS float64 `json:"elapsedMs"`
+	Case           string                `json:"case"`
+	Policy         string                `json:"policy"`
+	Decision       string                `json:"decision"`
+	Verified       bool                  `json:"verified"`
+	Attempts       int                   `json:"attempts"`
+	ElapsedMS      float64               `json:"elapsedMs"`
+	Subjects       []VaultSandboxSubject `json:"subjects,omitempty"`
+	CollusionCheck *VaultCollusionCheck  `json:"collusionCheck,omitempty"`
 }
 
 // SecurityView retrieves public metadata and computes policy matrices in the active engine.

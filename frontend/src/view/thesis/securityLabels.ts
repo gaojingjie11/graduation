@@ -5,7 +5,7 @@ const schemes: Record<string, string> = { lattice_rcr_cpabe: "格 CP-ABE", pairi
 const decisions: Record<string, string> = {
   ALLOW: "授权解密",
   DENY_POLICY: "策略拒绝",
-  DENY_COLLUSION: "独立凭证拒绝",
+  DENY_COLLUSION: "抗合谋拦截",
   DENY_GCM_AUTH: "密文完整性校验失败",
   DENY_CRYPTO_UNAVAILABLE: "密码服务不可用",
   DENY_STORAGE_UNAVAILABLE: "密文存储不可用",
