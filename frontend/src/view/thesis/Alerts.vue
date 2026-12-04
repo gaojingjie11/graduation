@@ -301,7 +301,7 @@ onMounted(() => {
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--inset);
+  background: var(--surface);
 }
 .incident-filters button {
   display: inline-flex;
@@ -316,14 +316,13 @@ onMounted(() => {
   font-size: 13px;
   font-weight: 560;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 .incident-filters button:hover { color: var(--ink); }
 .incident-filters button[aria-pressed="true"] {
-  background: var(--surface);
+  background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 650;
-  box-shadow: var(--elevation);
+  font-weight: 640;
 }
 .incident-filters button span { font-size: 12px; opacity: 0.85; }
 .alert-list { overflow: auto; flex: 1; min-height: 0; padding: 4px 0; margin: 0; list-style: none; }

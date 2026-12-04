@@ -414,16 +414,15 @@ onBeforeUnmount(() => cancelCloseFlyout());
 
 .direct-item.is-active,
 .group-trigger.is-active {
-  border-color: transparent;
-  background: var(--active-grad);
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 630;
-  box-shadow: var(--active-shadow);
 }
 .direct-item.is-active .nav-icon,
 .group-trigger.is-active .nav-icon,
 .agent-item.is-active .nav-icon {
-  color: #ffffff;
+  color: var(--accent);
 }
 
 .nav-group.has-active:not(.is-open) .group-trigger,
@@ -434,9 +433,24 @@ onBeforeUnmount(() => cancelCloseFlyout());
 
 .nav-icon {
   flex: none;
-  font-size: 16px;
+  font-size: 16.5px;
   color: var(--muted);
   transition: color var(--motion-fast);
+}
+.nav-icon :deep(svg) {
+  overflow: visible;
+}
+.nav-icon :deep(path) {
+  stroke: currentColor;
+  stroke-width: 10;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  paint-order: stroke fill;
+}
+.direct-item.is-active .nav-icon :deep(path),
+.group-trigger.is-active .nav-icon :deep(path),
+.agent-item.is-active .nav-icon :deep(path) {
+  stroke-width: 12;
 }
 
 .nav-label {
@@ -451,6 +465,12 @@ onBeforeUnmount(() => cancelCloseFlyout());
   font-size: 12px;
   color: var(--muted);
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease;
+}
+.group-chevron :deep(path) {
+  stroke: currentColor;
+  stroke-width: 10;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .group-chevron.open {
   transform: rotate(90deg);
@@ -487,14 +507,10 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 
 .sub-item.is-active {
-  border-color: transparent;
-  background: var(--active-grad);
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 630;
-  box-shadow: var(--active-shadow);
-}
-.sub-item.is-active .alert-dot {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
 }
 
 .sub-label {
@@ -541,11 +557,10 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--accent);
 }
 .agent-item.is-active {
-  border-color: transparent;
-  background: var(--active-grad);
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 630;
-  box-shadow: var(--active-shadow);
 }
 
 .side-footer {
@@ -611,7 +626,7 @@ onBeforeUnmount(() => cancelCloseFlyout());
   box-shadow: 0 0 0 2px var(--rail);
 }
 .side-compact .group-trigger.is-active .alert-dot {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .side-compact .side-footer {
   flex-direction: column;
@@ -668,12 +683,8 @@ onBeforeUnmount(() => cancelCloseFlyout());
   background: var(--rail-raised);
 }
 .side-flyout .flyout-link.is-active {
-  background: var(--active-grad);
-  color: #ffffff;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 630;
-  box-shadow: var(--active-shadow);
-}
-.side-flyout .flyout-link.is-active .alert-dot {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
 }
 </style>
