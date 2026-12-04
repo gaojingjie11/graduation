@@ -1,6 +1,6 @@
 <template>
-  <!-- Dedicated Independent Top Bar (Separated from Main Canvas) -->
-  <el-header class="nav-header">
+  <!-- Dedicated Independent Top Bar (hidden in /agent to avoid double topbars) -->
+  <el-header v-if="!isAgentRoute" class="nav-header">
     <div class="nav-left">
       <button
         type="button"
@@ -258,9 +258,10 @@ function handleEscape(event: KeyboardEvent) {
 watch(() => route.fullPath, () => {
   showDevices.value = false;
 });
+const isAgentRoute = computed(() => route.path === "/agent");
 const spatialStage = computed(() => route.path === "/homePage");
 const flushWorkspace = computed(() =>
-  route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
+  route.path === "/agent" || route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
 );
 const viewportWorkspace = computed(() =>
   ["/homePage", "/dataCenter", "/device", "/operations", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),

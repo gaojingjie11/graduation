@@ -107,7 +107,6 @@ const router = createRouter({
     { path: "/login", component: () => import("./view/login.vue") },
     { path: "/change-password", component: () => import("./view/thesis/ChangePassword.vue"), meta: { title: "更换密码" } },
     { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
-    { path: "/agent", component: () => import("./view/thesis/AgentWorkbench.vue"), meta: { title: "AI 分析" } },
     {
       path: "/",
       component: () => import("./view/layOut/index.vue"),
@@ -115,6 +114,7 @@ const router = createRouter({
         { path: "", redirect: "/homePage" },
         { path: "homePage", component: () => import("./view/homePage/index.vue"), meta: { title: "运行总览" } },
         { path: "replay", component: () => import("./view/thesis/ReplayTheater.vue"), meta: { title: "时空回放" } },
+        { path: "agent", component: () => import("./view/thesis/AgentWorkbench.vue"), meta: { title: "AI 分析" } },
         { path: "device", component: () => import("./view/device/index.vue"), meta: { title: "设备档案" } },
         { path: "device/:code", component: () => import("./view/thesis/DeviceTwin.vue"), meta: { title: "设备数字孪生" } },
         { path: "dataCenter", component: () => import("./view/dataCenter/index.vue"), meta: { title: "采样分析" } },
@@ -201,7 +201,6 @@ const LAST_PLATFORM_PATH_KEY = "industrial-last-platform-path";
 const shellTransition = ref<"shell-push" | "shell-pop" | "shell-fade">("shell-fade");
 
 function shellKey(path: string): string {
-  if (path === "/agent") return "agent";
   if (path === "/visualization") return "visualization";
   if (path === "/login") return "login";
   if (path === "/change-password") return "change-password";
@@ -224,7 +223,7 @@ router.beforeResolve((to, from) => {
   const fromKey = shellKey(from.path);
   const toKey = shellKey(to.path);
   if (fromKey === toKey) return;
-  if (fromKey === "workspace" && (toKey === "agent" || toKey === "visualization")) {
+  if (fromKey === "workspace" && toKey === "visualization") {
     shellTransition.value = "shell-push";
     if (from.path !== "/no-access") {
       try {
@@ -233,7 +232,7 @@ router.beforeResolve((to, from) => {
         /* ignore storage failures */
       }
     }
-  } else if ((fromKey === "agent" || fromKey === "visualization") && toKey === "workspace") {
+  } else if (fromKey === "visualization" && toKey === "workspace") {
     shellTransition.value = "shell-pop";
   } else {
     shellTransition.value = "shell-fade";

@@ -11,15 +11,15 @@
     <!-- ==================== SINGLE LEFT SIDEBAR ==================== -->
     <aside class="chat-sidebar" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
       <header class="sidebar-top">
-        <RouterLink :to="returnTarget" class="return-platform-btn" title="返回运维平台工作台">
-          <el-icon class="return-arrow"><ArrowLeft /></el-icon>
-          <span>返回运维平台</span>
-        </RouterLink>
+        <div class="sidebar-brand">
+          <ProductMark class="sidebar-mark" />
+          <span class="sidebar-brand-name">AI 分析</span>
+        </div>
         <button
           type="button"
           class="chrome-icon-btn"
-          aria-label="收起侧边栏"
-          title="收起侧边栏"
+          aria-label="收起对话列表"
+          title="收起对话列表"
           @click="sidebarOpen = false"
         >
           <el-icon><Fold /></el-icon>
@@ -96,6 +96,10 @@
       </nav>
 
       <footer class="sidebar-footer">
+        <RouterLink to="/homePage" class="sidebar-foot-item mobile-return-link">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回产线总览</span>
+        </RouterLink>
         <button type="button" class="sidebar-foot-item" @click="openTrash">
           <el-icon><Delete /></el-icon>
           <span>最近删除</span>
@@ -119,15 +123,11 @@
       <header class="chat-topbar" :class="{ 'has-border': !showWelcome }">
         <div class="topbar-left">
           <template v-if="!sidebarOpen">
-            <RouterLink :to="returnTarget" class="return-platform-btn compact" title="返回运维平台工作台">
-              <el-icon class="return-arrow"><ArrowLeft /></el-icon>
-              <span>返回平台</span>
-            </RouterLink>
             <button
               type="button"
               class="chrome-icon-btn"
-              aria-label="展开侧边栏"
-              title="展开侧边栏"
+              aria-label="展开对话列表"
+              title="展开对话列表"
               @click="sidebarOpen = true"
             >
               <el-icon><Expand /></el-icon>
@@ -307,6 +307,88 @@
                             <small class="mono">{{ device.code }}</small>
                           </span>
                           <el-icon v-if="deviceCode === device.code" class="opt-check"><Check /></el-icon>
+                        </button>
+                      </div>
+                    </div>
+                  </Transition>
+                </div>
+
+                <!-- Context Reference Pill (Alerts & Live Device Snapshots) -->
+                <div class="pill-menu-anchor">
+                  <button
+                    type="button"
+                    class="composer-pill"
+                    :class="{ active: !!attachedContext, open: openComposerMenu === 'context' }"
+                    :disabled="sending || loading"
+                    :aria-expanded="openComposerMenu === 'context'"
+                    title="无需离开当前对话，直接引用越限告警或设备工况"
+                    @click="toggleComposerMenu('context')"
+                  >
+                    <el-icon><Link /></el-icon>
+                    <span class="pill-text">{{ attachedContext ? '更换工况' : '引用工况' }}</span>
+                  </button>
+
+                  <Transition name="menu-pop">
+                    <div
+                      v-if="openComposerMenu === 'context'"
+                      class="composer-popover context-popover"
+                      role="dialog"
+                      aria-label="引用越限告警或设备工况"
+                    >
+                      <div class="context-popover-tabs" role="tablist">
+                        <button
+                          type="button"
+                          role="tab"
+                          :aria-selected="contextTab === 'alerts'"
+                          @click="contextTab = 'alerts'"
+                        >
+                          越限告警 <em class="mono">{{ contextAlerts.length }}</em>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          :aria-selected="contextTab === 'devices'"
+                          @click="contextTab = 'devices'"
+                        >
+                          设备工况 <em class="mono">{{ analysisDevices.length }}</em>
+                        </button>
+                      </div>
+
+                      <div v-if="contextTab === 'alerts'" class="popover-scroll">
+                        <p v-if="!contextAlerts.length" class="popover-empty">
+                          当前权限范围内暂无越限告警
+                        </p>
+                        <button
+                          v-for="al in contextAlerts"
+                          :key="al.id"
+                          type="button"
+                          class="popover-option context-item"
+                          @click="attachAlertContext(al)"
+                        >
+                          <i class="scope-dot" :class="al.severity" />
+                          <span class="opt-main">
+                            <strong>{{ al.title }}</strong>
+                            <small class="mono">{{ al.deviceName }} · {{ formatValue(al.value) }} {{ al.unit }} · {{ formatTick(Date.parse(al.occurredAt)) }}</small>
+                          </span>
+                        </button>
+                      </div>
+
+                      <div v-else class="popover-scroll">
+                        <p v-if="!analysisDevices.length" class="popover-empty">
+                          暂无可分析的授权设备
+                        </p>
+                        <button
+                          v-for="dev in analysisDevices"
+                          :key="dev.code"
+                          type="button"
+                          class="popover-option context-item"
+                          @click="attachDeviceContext(dev)"
+                        >
+                          <i class="scope-dot" :class="dev.status" />
+                          <span class="opt-main">
+                            <strong>{{ dev.name }}</strong>
+                            <small class="mono">{{ dev.code }} · {{ statusText[dev.status] }} · {{ primaryReading(dev) }}</small>
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -506,6 +588,7 @@ import {
   EditPen,
   Expand,
   Fold,
+  Link,
   Loading,
   Plus,
   Refresh,
@@ -516,10 +599,13 @@ import {
   activeAvatarURL,
   activeSession,
   deviceAllows,
+  getAlerts,
   getDevices,
   getSession,
+  hasPermission,
   loadProfileAvatar,
   permission,
+  type Alert,
   type Device,
 } from '../../api/thesis';
 import {
@@ -544,7 +630,7 @@ import {
 } from '../../api/thesis/agent';
 import ProductMark from '../../compoents/identity/ProductMark.vue';
 import ThemeSwitch from '../../compoents/identity/ThemeSwitch.vue';
-import { formatValue, statusText } from './format';
+import { formatDate, formatTick, formatValue, statusText } from './format';
 import AgentMessage from './AgentMessage.vue';
 import AgentMemoryPanel from './AgentMemoryPanel.vue';
 import AgentEvidencePanel from './AgentEvidencePanel.vue';
@@ -561,6 +647,7 @@ const conversations = ref<AgentConversation[]>([]);
 const conversation = ref<AgentConversation>();
 const turns = ref<AgentTask[]>([]);
 const devices = ref<Device[]>([]);
+const alerts = ref<Alert[]>([]);
 const status = ref<AgentStatus>();
 const selectedId = ref('');
 const question = ref('');
@@ -568,7 +655,8 @@ const deviceCode = ref('');
 const atBottom = ref(true);
 
 const composerMenusRef = ref<HTMLElement>();
-const openComposerMenu = ref<'scope' | 'reasoning' | null>(null);
+const openComposerMenu = ref<'scope' | 'context' | 'reasoning' | null>(null);
+const contextTab = ref<'alerts' | 'devices'>('alerts');
 
 const loading = ref(false);
 const listLoading = ref(false);
@@ -638,23 +726,20 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let renderFrame = 0;
 
 const accountName = computed(() => activeSession.value?.name || status.value?.username || '账号');
-const returnTarget = computed(() => {
-  try {
-    const saved = sessionStorage.getItem('industrial-last-platform-path');
-    if (saved && saved.startsWith('/') && !saved.startsWith('/agent') && !saved.startsWith('/login')) {
-      return saved;
-    }
-  } catch {
-    /* ignore storage errors */
-  }
-  return '/homePage';
-});
 const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
 const currentTask = computed(() => turns.value.find(active));
 const showWelcome = computed(() => !turns.value.length && !loading.value && !conversation.value?.readOnly);
 const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.archivedTurnCount));
 const analysisDevices = computed(() => devices.value.filter((device) => deviceAllows(device, permission.analysis)));
 const abnormalDevices = computed(() => analysisDevices.value.filter((device) => device.status !== 'normal'));
+const contextAlerts = computed(() => {
+  const allowedCodes = new Set(analysisDevices.value.map((d) => d.code));
+  const list = alerts.value.filter((al) => !allowedCodes.size || allowedCodes.has(al.deviceCode));
+  return [...list].sort((a, b) => {
+    if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
+    return Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
+  });
+});
 
 const scopePillLabel = computed(() => {
   if (!deviceCode.value) return '全部授权设备';
@@ -791,8 +876,43 @@ const dateLabel = (value: string) =>
     new Date(value),
   );
 
-function toggleComposerMenu(kind: 'scope' | 'reasoning') {
-  openComposerMenu.value = openComposerMenu.value === kind ? null : kind;
+function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning') {
+  if (openComposerMenu.value === kind) {
+    openComposerMenu.value = null;
+    return;
+  }
+  if (kind === 'context') {
+    contextTab.value = contextAlerts.value.length > 0 ? 'alerts' : 'devices';
+  }
+  openComposerMenu.value = kind;
+}
+
+function attachAlertContext(alert: Alert) {
+  attachedContext.value = {
+    label: `${alert.deviceCode} · ${formatTick(Date.parse(alert.occurredAt))}`,
+    spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，读数 ${formatValue(alert.value)} ${alert.unit}，阈值 ${formatValue(alert.threshold)} ${alert.unit}`,
+  };
+  if (analysisDevices.value.some((d) => d.code === alert.deviceCode)) {
+    deviceCode.value = alert.deviceCode;
+  }
+  if (!question.value.trim()) {
+    question.value = '分析该越限告警的变化过程、关联设备影响及排查步骤。';
+  }
+  openComposerMenu.value = null;
+  void nextTick(() => composerInput.value?.focus());
+}
+
+function attachDeviceContext(device: Device) {
+  const readings = device.metrics
+    .map((m) => `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}`)
+    .join('，');
+  attachedContext.value = {
+    label: `${device.code} · 末次工况`,
+    spec: `设备 ${device.name}（${device.code}），当前状态：${statusText[device.status]}${readings ? `，末次观测：${readings}` : ''}`,
+  };
+  deviceCode.value = device.code;
+  openComposerMenu.value = null;
+  void nextTick(() => composerInput.value?.focus());
 }
 
 function selectDeviceScope(code: string) {
@@ -879,7 +999,11 @@ async function refreshList() {
 async function initialize() {
   pageError.value = '';
   try {
-    const [connection, assets] = await Promise.all([getAgentStatus(), getDevices()]);
+    const [connection, assets, alertList] = await Promise.all([
+      getAgentStatus(),
+      getDevices(),
+      hasPermission(permission.alarms) ? getAlerts().catch(() => [] as Alert[]) : Promise.resolve([] as Alert[]),
+    ]);
     void getSession()
       .then((session) => {
         if (!session.mustChangePassword) void loadProfileAvatar().catch(() => {});
@@ -888,6 +1012,7 @@ async function initialize() {
     if (stopped) return;
     status.value = connection;
     devices.value = assets;
+    alerts.value = alertList;
     if (analysisDevices.value.length === 1 && !deviceCode.value) {
       deviceCode.value = analysisDevices.value[0].code;
     }

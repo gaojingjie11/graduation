@@ -1,5 +1,5 @@
 <template>
-  <el-container class="layout" :class="{ 'is-collapsed': collapsed }">
+  <el-container class="layout" :class="{ 'is-collapsed': effectiveCollapsed, 'is-agent-mode': isAgentRoute }">
     <button
       v-if="narrow && !collapsed"
       class="sidebar-backdrop"
@@ -8,11 +8,11 @@
       @click="collapsed = true"
     />
     <el-aside class="sidebar-pane">
-      <SideBar :devices="devices" :alerts="alerts" :collapsed="collapsed && !narrow" />
+      <SideBar :devices="devices" :alerts="alerts" :collapsed="sidebarCompact" />
     </el-aside>
     <el-container direction="vertical" class="main-column">
       <NavBar
-        :collapsed="collapsed"
+        :collapsed="effectiveCollapsed"
         :devices="devices"
         :alerts="alerts"
         :devices-error="devicesError"
@@ -27,7 +27,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import SideBar from "./side/index.vue";
 import NavBar from "./nav/index.vue";
@@ -39,6 +39,9 @@ const route = useRoute();
 const viewport = window.matchMedia("(max-width: 760px)");
 const narrow = ref(viewport.matches);
 const collapsed = ref(narrow.value);
+const isAgentRoute = computed(() => route.path === "/agent");
+const effectiveCollapsed = computed(() => (narrow.value ? collapsed.value : collapsed.value || isAgentRoute.value));
+const sidebarCompact = computed(() => !narrow.value && (collapsed.value || isAgentRoute.value));
 const devices = ref<Device[]>([]);
 const alerts = ref<Alert[]>([]);
 const devicesError = ref("");
@@ -110,6 +113,9 @@ onUnmounted(() => {
 }
 .layout.is-collapsed {
   --sidebar-width: 68px;
+}
+.layout.is-agent-mode {
+  --sidebar-width: 64px;
 }
 
 .sidebar-pane {
