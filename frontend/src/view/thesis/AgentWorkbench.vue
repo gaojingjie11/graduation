@@ -143,15 +143,30 @@
             </button>
           </template>
 
+          <button
+            v-if="availableModels.length"
+            ref="modelTriggerRef"
+            type="button"
+            class="topbar-model-btn"
+            :class="{ open: openComposerMenu === 'model' }"
+            :disabled="sending || !!currentTask"
+            :aria-expanded="openComposerMenu === 'model'"
+            title="切换分析模型与思考强度"
+            @click="toggleComposerMenu('model', $event)"
+          >
+            <span class="model-live-dot" />
+            <span class="model-btn-name">{{ selectedModelOption?.label || status?.model }}</span>
+            <el-icon class="model-btn-caret"><ArrowDown /></el-icon>
+          </button>
+
+          <span v-if="availableModels.length && selectedId && conversation?.title" class="topbar-sep" aria-hidden="true">/</span>
+
           <h1 v-if="selectedId && conversation?.title" class="topbar-title" :title="conversation.title">
             {{ conversation.title }}
           </h1>
         </div>
 
         <div class="topbar-right">
-          <span v-if="status" class="topbar-model mono" :title="`当前推理模型：${status.model}`">
-            <i />{{ status.model }}
-          </span>
           <button
             v-if="selectedId && turns.length"
             type="button"
@@ -287,17 +302,17 @@
                   type="button"
                   class="composer-pill"
                   :class="{
-                    active: reasoningLevel === 'high',
-                    subtle: reasoningLevel === 'medium',
+                    active: selectedModelSupportsThinking && reasoningLevel === 'high',
+                    subtle: selectedModelSupportsThinking && reasoningLevel === 'medium',
                     open: openComposerMenu === 'reasoning',
                   }"
-                  :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
+                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
                   :aria-expanded="openComposerMenu === 'reasoning'"
-                  title="调节分析推理深度"
+                  title="拉动调节本轮思考强度"
                   @click="toggleComposerMenu('reasoning', $event)"
                 >
                   <el-icon><Cpu /></el-icon>
-                  <span class="pill-text">{{ activeReasoningLabel }}</span>
+                  <span class="pill-text">{{ selectedModelSupportsThinking ? activeReasoningLabel : '标准对话' }}</span>
                   <el-icon class="pill-caret"><ArrowDown /></el-icon>
                 </button>
 
@@ -396,15 +411,81 @@
           :style="popoverStyle"
           role="dialog"
           :aria-label="
-            openComposerMenu === 'scope'
-              ? '选择本轮关注设备'
-              : openComposerMenu === 'context'
-                ? '引用越限告警或设备工况'
-                : '选择思考强度'
+            openComposerMenu === 'model'
+              ? '选择分析模型与思考强度'
+              : openComposerMenu === 'scope'
+                ? '选择本轮关注设备'
+                : openComposerMenu === 'context'
+                  ? '引用越限告警或设备工况'
+                  : '调节思考强度'
           "
         >
+          <!-- Model Selector Popover (ChatGPT style + embedded draggable slider) -->
+          <template v-if="openComposerMenu === 'model'">
+            <div class="acp-caption">选择分析模型</div>
+            <div class="acp-scroll">
+              <button
+                v-for="item in availableModels"
+                :key="item.id"
+                type="button"
+                class="acp-option"
+                :class="{ selected: selectedModel === item.id }"
+                role="menuitemradio"
+                :aria-checked="selectedModel === item.id"
+                @click="selectModel(item.id)"
+              >
+                <span class="acp-main">
+                  <span class="acp-model-head">
+                    <strong>{{ item.label }}</strong>
+                    <span v-if="item.supportsThinking" class="acp-badge">可调思考</span>
+                    <span v-else class="acp-badge muted">标准</span>
+                  </span>
+                  <small>{{ item.subtitle }}</small>
+                </span>
+                <el-icon v-if="selectedModel === item.id" class="acp-check"><Check /></el-icon>
+              </button>
+            </div>
+
+            <div class="acp-slider-section" :class="{ disabled: !selectedModelSupportsThinking }">
+              <div class="acp-slider-head">
+                <span>思考强度</span>
+                <strong class="acp-slider-badge">{{ selectedModelSupportsThinking ? activeReasoningBadge : '当前模型不支持' }}</strong>
+              </div>
+              <div class="acp-slider-track-wrap" :style="{ '--slider-pct': `${reasoningIndex * 50}%` }">
+                <div class="acp-slider-rail">
+                  <div class="acp-slider-fill" />
+                  <span v-for="idx in [0, 1, 2]" :key="idx" class="acp-slider-dot" :class="{ filled: idx <= reasoningIndex }" :style="{ left: `${idx * 50}%` }" />
+                </div>
+                <input
+                  type="range"
+                  class="acp-slider-input"
+                  min="0"
+                  max="2"
+                  step="1"
+                  :value="reasoningIndex"
+                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
+                  aria-label="拖动调节思考强度"
+                  @input="onReasoningSliderInput"
+                />
+              </div>
+              <div class="acp-slider-stops">
+                <button
+                  v-for="(mode, idx) in reasoningOptions"
+                  :key="mode.value"
+                  type="button"
+                  :class="{ active: reasoningIndex === idx }"
+                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
+                  @click="setReasoning(mode.value)"
+                >
+                  {{ mode.shortLabel }}
+                </button>
+              </div>
+              <p class="acp-slider-meta mono">{{ reasoningDetailLine }}</p>
+            </div>
+          </template>
+
           <!-- Scope Popover -->
-          <template v-if="openComposerMenu === 'scope'">
+          <template v-else-if="openComposerMenu === 'scope'">
             <div class="acp-caption">本轮分析范围 · 切换不新建会话</div>
             <div class="acp-scroll">
               <button
@@ -502,26 +583,56 @@
             </div>
           </template>
 
-          <!-- Reasoning Mode Popover -->
+          <!-- Reasoning Slider Popover -->
           <template v-else>
-            <div class="acp-caption">推理思考强度</div>
-            <div class="acp-scroll">
-              <button
-                v-for="mode in reasoningOptions"
-                :key="mode.value"
-                type="button"
-                class="acp-option"
-                :class="{ selected: reasoningLevel === mode.value }"
-                role="menuitemradio"
-                :aria-checked="reasoningLevel === mode.value"
-                @click="pickReasoning(mode.value)"
-              >
-                <span class="acp-main">
-                  <strong>{{ mode.title }}</strong>
-                  <small>{{ mode.description }}</small>
-                </span>
-                <el-icon v-if="reasoningLevel === mode.value" class="acp-check"><Check /></el-icon>
-              </button>
+            <div class="acp-slider-panel" :class="{ disabled: !selectedModelSupportsThinking }">
+              <div class="acp-slider-head">
+                <span>拖动调节思考强度</span>
+                <strong class="acp-slider-badge">{{ selectedModelSupportsThinking ? activeReasoningBadge : '不支持' }}</strong>
+              </div>
+
+              <div class="acp-slider-track-wrap" :style="{ '--slider-pct': `${reasoningIndex * 50}%` }">
+                <div class="acp-slider-rail">
+                  <div class="acp-slider-fill" />
+                  <span
+                    v-for="idx in [0, 1, 2]"
+                    :key="idx"
+                    class="acp-slider-dot"
+                    :class="{ filled: idx <= reasoningIndex }"
+                    :style="{ left: `${idx * 50}%` }"
+                  />
+                </div>
+                <input
+                  type="range"
+                  class="acp-slider-input"
+                  min="0"
+                  max="2"
+                  step="1"
+                  :value="reasoningIndex"
+                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
+                  aria-label="拖动调节思考强度"
+                  @input="onReasoningSliderInput"
+                />
+              </div>
+
+              <div class="acp-slider-stops">
+                <button
+                  v-for="(mode, idx) in reasoningOptions"
+                  :key="mode.value"
+                  type="button"
+                  :class="{ active: reasoningIndex === idx }"
+                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
+                  @click="setReasoning(mode.value)"
+                >
+                  {{ mode.shortLabel }}
+                </button>
+              </div>
+
+              <div class="acp-slider-card">
+                <strong>{{ activeReasoningOption.title }}</strong>
+                <p>{{ activeReasoningOption.description }}</p>
+                <span class="mono">{{ reasoningDetailLine }}</span>
+              </div>
             </div>
           </template>
         </div>
@@ -621,6 +732,7 @@ import {
   sendConversationMessage,
   streamAgentTask,
   type AgentConversation,
+  type AgentModelOption,
   type AgentStatus,
   type AgentTask,
   type ConversationMemory,
@@ -653,11 +765,13 @@ const deviceCode = ref('');
 const atBottom = ref(true);
 
 const composerMenusRef = ref<HTMLElement>();
+const modelTriggerRef = ref<HTMLElement>();
 const popoverElRef = ref<HTMLElement>();
-const openComposerMenu = ref<'scope' | 'context' | 'reasoning' | null>(null);
+const openComposerMenu = ref<'model' | 'scope' | 'context' | 'reasoning' | null>(null);
 const popoverDirection = ref<'up' | 'down'>('up');
 const popoverStyle = ref<Record<string, string>>({});
 const contextTab = ref<'alerts' | 'devices'>('alerts');
+const selectedModel = ref('');
 
 const loading = ref(false);
 const listLoading = ref(false);
@@ -677,11 +791,12 @@ const panelTask = ref<AgentTask>();
 const panelTab = ref<'sources' | 'process'>('sources');
 const focusReference = ref('');
 
+const reasoningLevels: ReasoningLevel[] = ['low', 'medium', 'high'];
 const reasoningLevel = ref<ReasoningLevel>('medium');
-const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; title: string; description: string; thinkingBudget: number }[] = [
-  { value: 'low', shortLabel: '快速', title: '快速响应', description: '轻量思考，优先输出速度', thinkingBudget: 512 },
-  { value: 'medium', shortLabel: '均衡', title: '均衡分析', description: '平衡思考深度与响应速度（默认）', thinkingBudget: 2048 },
-  { value: 'high', shortLabel: '深度思考', title: '深度思考', description: '增加推理预算，适合复杂跨设备根因分析', thinkingBudget: 8192 },
+const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; title: string; description: string; thinkingBudget: number; toolCalls: number }[] = [
+  { value: 'low', shortLabel: '低 · 快速', title: '快速响应', description: '轻量思考，优先输出速度', thinkingBudget: 512, toolCalls: 12 },
+  { value: 'medium', shortLabel: '中 · 均衡', title: '均衡分析', description: '平衡思考深度与响应速度（默认）', thinkingBudget: 2048, toolCalls: 24 },
+  { value: 'high', shortLabel: '高 · 深入', title: '深度思考', description: '增加推理预算，适合复杂跨设备根因分析', thinkingBudget: 8192, toolCalls: 36 },
 ];
 const reasoningOptions = computed(() => {
   const profiles = status.value?.reasoningProfiles;
@@ -689,15 +804,58 @@ const reasoningOptions = computed(() => {
   return defaultReasoningOptions.map((fallback) => {
     const remote = profiles.find((item) => item.value === fallback.value);
     return remote
-      ? { ...fallback, title: remote.label, description: remote.description, thinkingBudget: remote.thinkingBudget }
+      ? { ...fallback, description: remote.description, thinkingBudget: remote.thinkingBudget }
       : fallback;
   });
 });
+
+const availableModels = computed<AgentModelOption[]>(() => {
+  if (status.value?.availableModels?.length) return status.value.availableModels;
+  if (!status.value?.model) return [];
+  return [
+    {
+      id: status.value.model,
+      label: status.value.model,
+      subtitle: '当前已配置的分析模型',
+      supportsThinking: status.value.supportsThinking,
+      thinkingMode: status.value.supportsThinking ? 'budget' : 'none',
+      isDefault: true,
+    },
+  ];
+});
+
+const selectedModelOption = computed(() =>
+  availableModels.value.find((item) => item.id === selectedModel.value) ?? availableModels.value[0],
+);
+
+const selectedModelSupportsThinking = computed(() =>
+  selectedModelOption.value ? selectedModelOption.value.supportsThinking : (status.value?.supportsThinking ?? true),
+);
+
+const reasoningIndex = computed(() => {
+  const idx = reasoningLevels.indexOf(reasoningLevel.value);
+  return idx >= 0 ? idx : 1;
+});
+
+const activeReasoningOption = computed(() => reasoningOptions.value[reasoningIndex.value] ?? defaultReasoningOptions[1]);
 
 const activeReasoningLabel = computed(() => {
   if (reasoningLevel.value === 'high') return '深度思考';
   if (reasoningLevel.value === 'low') return '快速响应';
   return '思考 · 均衡';
+});
+
+const activeReasoningBadge = computed(() => activeReasoningOption.value.shortLabel);
+
+const reasoningDetailLine = computed(() => {
+  const mode = selectedModelOption.value?.thinkingMode ?? (selectedModelSupportsThinking.value ? 'budget' : 'none');
+  const opt = activeReasoningOption.value;
+  if (mode === 'none') return '当前模型不支持思考档位调节';
+  if (mode === 'effort') {
+    const effortMap: Record<ReasoningLevel, string> = { low: 'low（轻量）', medium: 'high（均衡）', high: 'max（极致）' };
+    return `推理档位 ${effortMap[reasoningLevel.value]} · 工具上限 ${opt.toolCalls} 次`;
+  }
+  return `思考预算 ${opt.thinkingBudget.toLocaleString('zh-CN')} tokens · 工具上限 ${opt.toolCalls} 次`;
 });
 
 const trashOpen = ref(false);
@@ -884,7 +1042,7 @@ function alertMetricSummary(al: Alert): string {
   return `阈值 ${formatValue(al.threshold)} ${al.unit}`;
 }
 
-function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning', event: MouseEvent) {
+function toggleComposerMenu(kind: 'model' | 'scope' | 'context' | 'reasoning', event: MouseEvent) {
   if (openComposerMenu.value === kind) {
     openComposerMenu.value = null;
     return;
@@ -894,25 +1052,29 @@ function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning', event: Mous
   }
   const trigger = event.currentTarget as HTMLElement | null;
   if (trigger) {
-    const desiredWidth = kind === 'context' ? 360 : kind === 'scope' ? 304 : 272;
+    const desiredWidth = kind === 'context' ? 360 : kind === 'model' ? 344 : kind === 'scope' ? 304 : 304;
     const rect = trigger.getBoundingClientRect();
     const pad = 12;
     const gap = 8;
     const spaceAbove = rect.top - pad - gap;
     const spaceBelow = window.innerHeight - rect.bottom - pad - gap;
-    const preferDown = showWelcome.value
-      ? spaceBelow >= 240
-      : spaceAbove < 280 && spaceBelow > spaceAbove;
+    const preferDown =
+      kind === 'model'
+        ? true
+        : showWelcome.value
+          ? spaceBelow >= 240
+          : spaceAbove < 280 && spaceBelow > spaceAbove;
     const clampedWidth = Math.min(desiredWidth, window.innerWidth - pad * 2);
     const anchorLeft = kind === 'reasoning' ? rect.right - clampedWidth : rect.left;
     const left = Math.max(pad, Math.min(anchorLeft, window.innerWidth - clampedWidth - pad));
+    const maxCap = kind === 'model' ? 500 : 360;
     if (preferDown) {
       popoverDirection.value = 'down';
       popoverStyle.value = {
         top: `${Math.round(rect.bottom + gap)}px`,
         left: `${Math.round(left)}px`,
         width: `${Math.round(clampedWidth)}px`,
-        maxHeight: `${Math.max(180, Math.min(360, Math.floor(spaceBelow)))}px`,
+        maxHeight: `${Math.max(200, Math.min(maxCap, Math.floor(spaceBelow)))}px`,
       };
     } else {
       popoverDirection.value = 'up';
@@ -920,11 +1082,25 @@ function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning', event: Mous
         bottom: `${Math.round(window.innerHeight - rect.top + gap)}px`,
         left: `${Math.round(left)}px`,
         width: `${Math.round(clampedWidth)}px`,
-        maxHeight: `${Math.max(180, Math.min(360, Math.floor(spaceAbove)))}px`,
+        maxHeight: `${Math.max(200, Math.min(maxCap, Math.floor(spaceAbove)))}px`,
       };
     }
   }
   openComposerMenu.value = kind;
+}
+
+function selectModel(modelId: string) {
+  selectedModel.value = modelId;
+  if (status.value) {
+    localStorage.setItem('industrial-model:' + status.value.username, modelId);
+  }
+}
+
+function onReasoningSliderInput(event: Event) {
+  const input = event.target as HTMLInputElement | null;
+  if (!input) return;
+  const level = reasoningLevels[Number(input.value)];
+  if (level) setReasoning(level);
 }
 
 function attachAlertContext(alert: Alert) {
@@ -964,14 +1140,15 @@ function selectDeviceScope(code: string) {
   openComposerMenu.value = null;
 }
 
-function pickReasoning(value: ReasoningLevel) {
-  setReasoning(value);
-  openComposerMenu.value = null;
-}
-
 function closeOnOutside(event: PointerEvent) {
   if (!openComposerMenu.value || !(event.target instanceof Node)) return;
-  if (composerMenusRef.value?.contains(event.target) || popoverElRef.value?.contains(event.target)) return;
+  if (
+    composerMenusRef.value?.contains(event.target) ||
+    modelTriggerRef.value?.contains(event.target) ||
+    popoverElRef.value?.contains(event.target)
+  ) {
+    return;
+  }
   openComposerMenu.value = null;
 }
 
@@ -1064,6 +1241,9 @@ async function initialize() {
     if (analysisDevices.value.length === 1 && !deviceCode.value) {
       deviceCode.value = analysisDevices.value[0].code;
     }
+    const savedModel = localStorage.getItem('industrial-model:' + connection.username);
+    const validModels = connection.availableModels?.map((item) => item.id) ?? [connection.model];
+    selectedModel.value = savedModel && validModels.includes(savedModel) ? savedModel : connection.model;
     const savedLevel = localStorage.getItem('industrial-reasoning:' + connection.username);
     if (savedLevel && ['low', 'medium', 'high'].includes(savedLevel)) {
       reasoningLevel.value = savedLevel as ReasoningLevel;
@@ -1252,7 +1432,13 @@ async function submit() {
     const outboundText = attachedContext.value
       ? `${text}\n\n【工况：${attachedContext.value.label}｜${attachedContext.value.spec}】`
       : text;
-    const task = await sendConversationMessage(selectedId.value, outboundText, reasoningLevel.value, deviceCode.value);
+    const task = await sendConversationMessage(
+      selectedId.value,
+      outboundText,
+      reasoningLevel.value,
+      deviceCode.value,
+      selectedModel.value || undefined,
+    );
     if (stopped) return;
     upsert(task);
     question.value = '';
@@ -1309,7 +1495,7 @@ function useSuggestion(prompt: string, scopedDevice?: string) {
 }
 
 function setReasoning(value: ReasoningLevel) {
-  if ((status.value && !status.value.supportsThinking) || currentTask.value || sending.value) return;
+  if (!selectedModelSupportsThinking.value || currentTask.value || sending.value) return;
   reasoningLevel.value = value;
   if (status.value) localStorage.setItem('industrial-reasoning:' + status.value.username, value);
 }
@@ -1668,6 +1854,199 @@ onBeforeUnmount(() => {
   flex: none;
   color: var(--accent);
   font-size: 15px;
+}
+.agent-composer-popover .acp-model-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-composer-popover .acp-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.agent-composer-popover .acp-badge.muted {
+  background: var(--inset);
+  color: var(--muted);
+}
+
+/* Tactile Draggable Thinking Effort Slider */
+.agent-composer-popover .acp-slider-section {
+  flex: none;
+  margin-top: 6px;
+  padding: 10px 10px 6px;
+  border-top: 1px solid var(--border);
+}
+.agent-composer-popover .acp-slider-panel {
+  padding: 6px 8px 6px;
+}
+.agent-composer-popover .acp-slider-section.disabled,
+.agent-composer-popover .acp-slider-panel.disabled {
+  opacity: 0.55;
+}
+.agent-composer-popover .acp-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.agent-composer-popover .acp-slider-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+.agent-composer-popover .acp-slider-track-wrap {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  margin: 0 8px;
+}
+.agent-composer-popover .acp-slider-rail {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--inset);
+}
+.agent-composer-popover .acp-slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--slider-pct, 50%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 68%, var(--action)), var(--accent));
+  transition: width 150ms var(--ease-out);
+}
+.agent-composer-popover .acp-slider-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--border-strong);
+  transform: translate(-50%, -50%);
+  transition: background 150ms ease;
+}
+.agent-composer-popover .acp-slider-dot.filled {
+  background: var(--accent);
+}
+.agent-composer-popover .acp-slider-input {
+  position: absolute;
+  inset: 0 -10px;
+  width: calc(100% + 20px);
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.agent-composer-popover .acp-slider-input:disabled {
+  cursor: not-allowed;
+}
+.agent-composer-popover .acp-slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(15, 25, 40, 0.24);
+  cursor: grab;
+  transition: transform 140ms var(--ease-out), box-shadow 140ms ease;
+}
+.agent-composer-popover .acp-slider-input:not(:disabled)::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), 0 3px 10px rgba(15, 25, 40, 0.26);
+}
+.agent-composer-popover .acp-slider-input:not(:disabled):active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.18);
+}
+.agent-composer-popover .acp-slider-input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(15, 25, 40, 0.24);
+  cursor: grab;
+}
+.agent-composer-popover .acp-slider-stops {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 6px;
+}
+.agent-composer-popover .acp-slider-stops button {
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+.agent-composer-popover .acp-slider-stops button:first-child {
+  text-align: left;
+}
+.agent-composer-popover .acp-slider-stops button:last-child {
+  text-align: right;
+}
+.agent-composer-popover .acp-slider-stops button.active {
+  color: var(--accent);
+  font-weight: 660;
+}
+.agent-composer-popover .acp-slider-stops button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.agent-composer-popover .acp-slider-meta {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.agent-composer-popover .acp-slider-card {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.agent-composer-popover .acp-slider-card strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.agent-composer-popover .acp-slider-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.agent-composer-popover .acp-slider-card span {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 560;
 }
 .agent-pop-up-enter-active,
 .agent-pop-up-leave-active,

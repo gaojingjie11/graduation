@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reasoningPayload, reasoningProfiles, isReasoningLevel } from '../src/reasoning.js';
+import { reasoningPayload, reasoningProfiles, isReasoningLevel, thinkingMode } from '../src/reasoning.js';
+import { buildAvailableModels, resolveModelOption, safeError, type Config } from '../src/config.js';
 import { memoryState, recallMemory, updateMemory, archiveQuestion } from '../src/memory.js';
 import { conversationContext } from '../src/context.js';
 import { completionIssues } from '../src/runtime.js';
@@ -80,4 +81,32 @@ test('archive summary batches four records and recall adds only retrieved eviden
   const task={...turn(13),prompt:'回顾第1轮早期证据',evidence:[]};
   assert.deepEqual(completionIssues(task,'早期证据 [H1E1]',context,true),[]);
   assert.ok(completionIssues(task,'无对应证据 [H2E1]',context,true).some(item=>item.includes('不存在')));
+});
+
+test('model catalog deduplicates presets, resolves allowed choices, rejects unknown IDs, and redacts keys', () => {
+  const base = { model: 'deepseek-v4.1-flash', api_key: 'sk-primary-secret', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' };
+  const catalog = buildAvailableModels(base, base, [
+    { id: 'custom-fast', label: '自定义高速模型', api_key: 'sk-custom-secret' },
+  ]);
+  assert.deepEqual(catalog.map((item) => item.id), ['deepseek-v4.1-flash', 'custom-fast', 'qwen-flash', 'qwen-plus', 'qwen3-max', 'deepseek-v3.2']);
+  assert.equal(catalog[0].isDefault, true);
+  assert.equal(thinkingMode(catalog[0].mainModel), 'effort');
+  assert.equal(thinkingMode(catalog[1].mainModel), 'none');
+  assert.equal(thinkingMode(catalog[2].mainModel), 'budget');
+  assert.equal(thinkingMode(catalog[4].mainModel), 'budget');
+  assert.equal(thinkingMode(catalog[5].mainModel), 'budget');
+
+  const cfg: Config = {
+    port: 8093,
+    industrialApiBaseUrl: 'http://127.0.0.1:8092/api/thesis',
+    postgres: {},
+    mainModel: base,
+    workerModel: base,
+    availableModels: catalog,
+  };
+  assert.equal(resolveModelOption(cfg)?.id, 'deepseek-v4.1-flash');
+  assert.equal(resolveModelOption(cfg, 'qwen-flash')?.id, 'qwen-flash');
+  assert.equal(resolveModelOption(cfg, 'gpt-nonexistent'), undefined);
+  assert.equal(resolveModelOption(cfg, '__proto__'), undefined);
+  assert.equal(safeError(new Error('leak sk-custom-secret and sk-primary-secret'), cfg), 'leak [redacted] and [redacted]');
 });

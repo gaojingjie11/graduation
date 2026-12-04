@@ -125,7 +125,10 @@
           <button v-if="task.result" type="button" @click="copy">
             <el-icon><DocumentCopy /></el-icon>{{ copied ? '已复制' : '复制' }}
           </button>
-          <time class="mono">{{ clock(task.createdAt) }}</time>
+          <span class="action-meta mono">
+            <span v-if="task.model" class="model-tag">{{ task.model }}</span>
+            <time>{{ clock(task.createdAt) }}</time>
+          </span>
         </footer>
       </div>
     </div>
@@ -460,7 +463,8 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
 }
 .message-actions button.crypto-pill:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.message-actions time { margin-left: auto; color: var(--muted); font-size: 12px; }
+.message-actions .action-meta { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.message-actions .model-tag { padding: 1px 6px; border-radius: 5px; background: var(--inset); color: var(--muted); font-size: 12px; }
 
 @keyframes message-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes agent-spin { to { transform: rotate(360deg); } }

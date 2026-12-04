@@ -419,15 +419,69 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.topbar-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  max-width: 240px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.topbar-model-btn:hover:not(:disabled),
+.topbar-model-btn.open {
+  background: var(--inset);
+  border-color: var(--border);
+}
+.topbar-model-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.model-live-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--status-normal);
+}
+.model-btn-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-btn-caret {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  transition: transform 0.16s;
+}
+.topbar-model-btn.open .model-btn-caret {
+  transform: rotate(180deg);
+}
+
+.topbar-sep {
+  flex: none;
+  color: var(--border-strong);
+  font-size: 13px;
+  user-select: none;
 }
 
 .topbar-title {
   margin: 0;
-  padding-left: 4px;
-  font-size: 14.5px;
-  font-weight: 620;
-  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 540;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

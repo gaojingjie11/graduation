@@ -4,6 +4,15 @@ import { createRequest } from '../../utils/httpClient';
 import { readToken, clearToken } from './index';
 import { productText } from '../../utils/productText';
 export type ReasoningLevel = 'low' | 'medium' | 'high';
+export type ThinkingMode = 'effort' | 'budget' | 'none';
+export interface AgentModelOption {
+  id: string;
+  label: string;
+  subtitle: string;
+  supportsThinking: boolean;
+  thinkingMode: ThinkingMode;
+  isDefault: boolean;
+}
 
 export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export interface AgentEvent {
@@ -46,6 +55,7 @@ export interface AgentStatus {
   runtime: string; model: string; workerModel: string; modelConnection: string;
   mcp: string; database: string; knowledge: string; maxToolCalls: number; taskTimeoutSeconds: number;
   supportsThinking: boolean; username: string;
+  availableModels?: AgentModelOption[];
   reasoningProfiles: { value: ReasoningLevel; label: string; description: string; thinkingBudget: number }[];
 }
 function displayTask(task: AgentTask): AgentTask {
@@ -86,11 +96,18 @@ export const getConversations = async () => (await request.get<Response<AgentCon
 export const createConversation = async (deviceCode: string) => (await request.post<Response<AgentConversation>>('/conversations', { deviceCode })).data.data;
 export const getConversation = async (id: string, signal?: AbortSignal) =>
   { const data=(await request.get<Response<ConversationDetail>>(`/conversations/${id}`, { signal })).data.data; return { ...data,turns:data.turns.map(displayTask) }; };
-export const sendConversationMessage = async (id: string, prompt: string, reasoningLevel: ReasoningLevel, deviceCode?: string) =>
+export const sendConversationMessage = async (
+  id: string,
+  prompt: string,
+  reasoningLevel: ReasoningLevel,
+  deviceCode?: string,
+  model?: string,
+) =>
   displayTask((await request.post<Response<AgentTask>>(`/conversations/${id}/messages`, {
     prompt,
     reasoningLevel,
     ...(deviceCode !== undefined ? { deviceCode } : {}),
+    ...(model ? { model } : {}),
   })).data.data);
 export const deleteConversation = async (id: string) => (await request.delete<Response<{id:string}>>(`/conversations/${id}`)).data.data;
 export const getDeletedConversations = async () => (await request.get<Response<AgentConversation[]>>('/conversations/deleted')).data.data;
