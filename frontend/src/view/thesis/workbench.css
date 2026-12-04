@@ -205,6 +205,56 @@ html.theme-reveal::view-transition-new(workbench-theme-switch) { animation: none
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: var(--shell-bg); color: var(--ink); }
+#app { min-height: 100dvh; overflow-x: hidden; background: var(--shell-bg); }
+
+/* Smooth full-screen shell transitions (Platform <-> AI Workspace <-> Visualization) */
+.shell-push-enter-active,
+.shell-pop-enter-active,
+.shell-fade-enter-active {
+  transition:
+    opacity 240ms var(--ease-out),
+    transform 280ms var(--ease-spring);
+  will-change: transform, opacity;
+}
+.shell-push-leave-active,
+.shell-pop-leave-active,
+.shell-fade-leave-active {
+  transition:
+    opacity 130ms ease-out,
+    transform 130ms ease-out;
+  will-change: transform, opacity;
+}
+.shell-push-enter-from {
+  opacity: 0;
+  transform: translate3d(18px, 0, 0) scale(0.992);
+}
+.shell-push-leave-to {
+  opacity: 0;
+  transform: scale(0.986);
+}
+.shell-pop-enter-from {
+  opacity: 0;
+  transform: scale(0.986);
+}
+.shell-pop-leave-to {
+  opacity: 0;
+  transform: translate3d(18px, 0, 0) scale(0.992);
+}
+.shell-fade-enter-from,
+.shell-fade-leave-to {
+  opacity: 0;
+  transform: scale(0.992);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell-push-enter-active,
+  .shell-push-leave-active,
+  .shell-pop-enter-active,
+  .shell-pop-leave-active,
+  .shell-fade-enter-active,
+  .shell-fade-leave-active {
+    transition: none;
+  }
+}
 ::selection { background: #dbe7f3; color: #1a3752; }
 html.dark ::selection { background: #2d4b69; color: #f1f7ff; }
 :focus-visible { outline-color: var(--accent); }

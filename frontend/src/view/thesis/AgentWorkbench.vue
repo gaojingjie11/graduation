@@ -11,10 +11,9 @@
     <!-- ==================== SINGLE LEFT SIDEBAR ==================== -->
     <aside class="chat-sidebar" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
       <header class="sidebar-top">
-        <RouterLink to="/homePage" class="sidebar-brand" title="返回热轧智维平台">
-          <ProductMark class="sidebar-mark" />
-          <span class="sidebar-brand-name">热轧智维</span>
-          <span class="sidebar-brand-tag">AI</span>
+        <RouterLink :to="returnTarget" class="return-platform-btn" title="返回运维平台工作台">
+          <el-icon class="return-arrow"><ArrowLeft /></el-icon>
+          <span>返回运维平台</span>
         </RouterLink>
         <button
           type="button"
@@ -102,11 +101,6 @@
           <span>最近删除</span>
         </button>
 
-        <RouterLink to="/homePage" class="sidebar-foot-item return-link">
-          <el-icon><ArrowLeft /></el-icon>
-          <span>返回运维平台</span>
-        </RouterLink>
-
         <div class="sidebar-user-row">
           <RouterLink to="/profile" class="sidebar-user" title="个人中心">
             <span class="user-avatar">
@@ -125,6 +119,10 @@
       <header class="chat-topbar" :class="{ 'has-border': !showWelcome }">
         <div class="topbar-left">
           <template v-if="!sidebarOpen">
+            <RouterLink :to="returnTarget" class="return-platform-btn compact" title="返回运维平台工作台">
+              <el-icon class="return-arrow"><ArrowLeft /></el-icon>
+              <span>返回平台</span>
+            </RouterLink>
             <button
               type="button"
               class="chrome-icon-btn"
@@ -181,7 +179,10 @@
       <div class="chat-body" :class="{ 'welcome-body': showWelcome }">
         <!-- WELCOME HERO -->
         <section v-if="showWelcome" class="welcome-hero">
-          <ProductMark class="welcome-mark" />
+          <div class="welcome-brand-chip">
+            <ProductMark class="welcome-mark" />
+            <span>热轧智维 · AI 分析</span>
+          </div>
           <h2>有什么可以帮你？</h2>
         </section>
 
@@ -637,6 +638,17 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let renderFrame = 0;
 
 const accountName = computed(() => activeSession.value?.name || status.value?.username || '账号');
+const returnTarget = computed(() => {
+  try {
+    const saved = sessionStorage.getItem('industrial-last-platform-path');
+    if (saved && saved.startsWith('/') && !saved.startsWith('/agent') && !saved.startsWith('/login')) {
+      return saved;
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return '/homePage';
+});
 const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
 const currentTask = computed(() => turns.value.find(active));
 const showWelcome = computed(() => !turns.value.length && !loading.value && !conversation.value?.readOnly);

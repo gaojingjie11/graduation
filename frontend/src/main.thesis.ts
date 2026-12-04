@@ -1,4 +1,4 @@
-import { createApp, h } from "vue";
+import { createApp, h, ref, Transition } from "vue";
 import { createRouter, createWebHistory, RouterView } from "vue-router";
 import {
   ElAlert,
@@ -197,6 +197,17 @@ router.onError((error, to) => {
   const targetUrl = new URL(router.resolve(to).href, window.location.href).href;
   recoverFromChunkLoadError(error, targetUrl);
 });
+const LAST_PLATFORM_PATH_KEY = "industrial-last-platform-path";
+const shellTransition = ref<"shell-push" | "shell-pop" | "shell-fade">("shell-fade");
+
+function shellKey(path: string): string {
+  if (path === "/agent") return "agent";
+  if (path === "/visualization") return "visualization";
+  if (path === "/login") return "login";
+  if (path === "/change-password") return "change-password";
+  return "workspace";
+}
+
 router.afterEach((to, _from, failure) => {
   if (!failure) {
     clearChunkReloadMarker();
@@ -204,10 +215,50 @@ router.afterEach((to, _from, failure) => {
     document.title = pageTitle ? `${pageTitle} · 工业智能平台` : "工业智能平台";
   }
 });
+
+router.beforeResolve((to, from) => {
+  if (!from.matched.length) {
+    shellTransition.value = "shell-fade";
+    return;
+  }
+  const fromKey = shellKey(from.path);
+  const toKey = shellKey(to.path);
+  if (fromKey === toKey) return;
+  if (fromKey === "workspace" && (toKey === "agent" || toKey === "visualization")) {
+    shellTransition.value = "shell-push";
+    if (from.path !== "/no-access") {
+      try {
+        sessionStorage.setItem(LAST_PLATFORM_PATH_KEY, from.fullPath);
+      } catch {
+        /* ignore storage failures */
+      }
+    }
+  } else if ((fromKey === "agent" || fromKey === "visualization") && toKey === "workspace") {
+    shellTransition.value = "shell-pop";
+  } else {
+    shellTransition.value = "shell-fade";
+  }
+});
+
 window.addEventListener("thesis-session-expired", () => {
   void router.replace({ path: "/login", query: { next: router.currentRoute.value.fullPath, expired: "1" } });
 });
-const app = createApp({ render: () => h(RouterView) }).use(router);
+
+const RootApp = {
+  setup() {
+    return () =>
+      h(RouterView, null, {
+        default: ({ Component, route }: { Component?: unknown; route: { path: string } }) =>
+          h(
+            Transition,
+            { name: shellTransition.value, mode: "out-in" },
+            () => (Component ? h(Component as never, { key: shellKey(route.path) }) : null),
+          ),
+      });
+  },
+};
+
+const app = createApp(RootApp).use(router);
 for (const plugin of elementPlugins) {
   app.use(plugin as never);
 }

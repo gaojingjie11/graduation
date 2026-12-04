@@ -56,39 +56,46 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 12px 0 14px;
+  padding: 0 10px 0 12px;
 }
 
-.sidebar-brand {
+.return-platform-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
   color: var(--ink);
+  font-size: 13px;
+  font-weight: 620;
   text-decoration: none;
-}
-
-.sidebar-mark {
-  width: 24px;
-  height: 24px;
-  flex: none;
-}
-
-.sidebar-brand-name {
-  font-size: 14.5px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
   white-space: nowrap;
+  box-shadow: var(--specular-card), 0 1px 3px rgba(20, 32, 46, 0.06);
+  transition: background 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s;
 }
-
-.sidebar-brand-tag {
-  padding: 1px 6px;
-  border-radius: 999px;
+.return-platform-btn.compact {
+  height: 32px;
+  padding: 0 10px 0 8px;
+  margin-right: 4px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.return-platform-btn .return-arrow {
+  font-size: 14px;
+  color: var(--accent);
+  transition: transform 0.18s var(--ease-out);
+}
+.return-platform-btn:hover {
+  border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.4;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.return-platform-btn:hover .return-arrow {
+  transform: translateX(-2px);
 }
 
 .chrome-icon-btn {
@@ -533,13 +540,25 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   margin-bottom: 24px;
   text-align: center;
 }
+.welcome-brand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
 .welcome-mark {
-  width: 38px;
-  height: 38px;
+  width: 22px;
+  height: 22px;
 }
 .welcome-hero h2 {
   margin: 0;
