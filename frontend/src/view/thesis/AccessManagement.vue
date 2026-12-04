@@ -69,19 +69,20 @@
     <div v-if="settings && !error" class="admin-body">
       <Transition name="view-swap" mode="out-in">
         <!-- ==================== SUBVIEW 1: ACCOUNTS & MERGED GRANTS ==================== -->
-        <div v-if="tab === 'users'" key="users" class="surface-sheet">
-          <table class="full-ledger">
-            <thead>
-              <tr>
-                <th scope="col" class="col-user">账号</th>
-                <th scope="col" class="col-state">状态</th>
-                <th scope="col" class="col-grants">已绑定角色与管辖范围</th>
-                <th scope="col" class="col-cov num">设备覆盖</th>
-                <th scope="col" class="col-act num">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="user in filteredUsers" :key="user.username">
+        <div v-if="tab === 'users'" key="users" class="surface-sheet table-sheet">
+          <div class="sheet-scroll">
+            <table class="full-ledger">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-user">账号</th>
+                  <th scope="col" class="col-state">状态</th>
+                  <th scope="col" class="col-grants">已绑定角色与管辖范围</th>
+                  <th scope="col" class="col-cov num">设备覆盖</th>
+                  <th scope="col" class="col-act num">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="user in pagedUsers" :key="user.username">
                 <td class="col-user">
                   <div class="user-cell">
                     <span class="user-monogram">{{ user.name.slice(0, 1) }}</span>
@@ -143,11 +144,26 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="!filteredUsers.length">
-                <td colspan="5" class="empty-cell">没有匹配的账号记录</td>
-              </tr>
-            </tbody>
-          </table>
+                <tr v-if="!filteredUsers.length">
+                  <td colspan="5" class="empty-cell">没有匹配的账号记录</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <footer class="table-footer" aria-label="账号分页栏">
+            <span class="table-footer-meta mono" aria-live="polite">
+              共 <strong>{{ filteredUsers.length }}</strong> 个账号 · 第 <strong>{{ userPage }}</strong> / <strong>{{ userTotalPages }}</strong> 页
+            </span>
+            <el-pagination
+              v-model:current-page="userPage"
+              v-model:page-size="userPageSize"
+              :page-sizes="[10, 20, 50]"
+              :total="filteredUsers.length"
+              background
+              layout="total, sizes, prev, pager, next, jumper"
+              @size-change="userPage = 1"
+            />
+          </footer>
         </div>
 
         <!-- ==================== SUBVIEW 2: EQUAL-COLUMN ASSET GROUPS BOARD ==================== -->
@@ -232,21 +248,22 @@
           <div v-if="!filteredGroups.length" class="surface-sheet empty-cell">没有匹配的设备分组</div>
         </div>
 
-        <div v-else key="roles" class="surface-sheet role-matrix">
-          <table class="full-ledger role-ledger">
-            <thead>
-              <tr>
-                <th scope="col" class="role-column">角色</th>
-                <th v-for="cap in devicePermissions" :key="cap.id" scope="col" class="role-capability" :title="cap.description">
-                  {{ capabilityTitles[cap.id] ?? cap.name }}
-                </th>
-                <th scope="col" class="role-narrow">功能权限</th>
-                <th scope="col" class="role-count">关联账号</th>
-                <th scope="col" class="role-actions">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="role in filteredRoles" :key="role.id">
+        <div v-else key="roles" class="surface-sheet table-sheet role-matrix">
+          <div class="sheet-scroll">
+            <table class="full-ledger role-ledger">
+              <thead>
+                <tr>
+                  <th scope="col" class="role-column">角色</th>
+                  <th v-for="cap in devicePermissions" :key="cap.id" scope="col" class="role-capability" :title="cap.description">
+                    {{ capabilityTitles[cap.id] ?? cap.name }}
+                  </th>
+                  <th scope="col" class="role-narrow">功能权限</th>
+                  <th scope="col" class="role-count">关联账号</th>
+                  <th scope="col" class="role-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="role in pagedRoles" :key="role.id">
                 <td>
                   <div class="role-title-cell">
                     <strong>{{ role.name }}</strong>
@@ -282,11 +299,26 @@
                   <span v-else class="muted-text">内置锁定</span>
                 </td>
               </tr>
-              <tr v-if="!filteredRoles.length">
-                <td :colspan="devicePermissions.length + 4" class="empty-cell">没有匹配的角色记录</td>
-              </tr>
-            </tbody>
-          </table>
+                <tr v-if="!filteredRoles.length">
+                  <td :colspan="devicePermissions.length + 4" class="empty-cell">没有匹配的角色记录</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <footer class="table-footer" aria-label="角色分页栏">
+            <span class="table-footer-meta mono" aria-live="polite">
+              共 <strong>{{ filteredRoles.length }}</strong> 个角色 · 第 <strong>{{ rolePage }}</strong> / <strong>{{ roleTotalPages }}</strong> 页
+            </span>
+            <el-pagination
+              v-model:current-page="rolePage"
+              v-model:page-size="rolePageSize"
+              :page-sizes="[10, 20, 50]"
+              :total="filteredRoles.length"
+              background
+              layout="total, sizes, prev, pager, next, jumper"
+              @size-change="rolePage = 1"
+            />
+          </footer>
         </div>
       </Transition>
     </div>
@@ -501,7 +533,7 @@
 <script setup lang="ts">
 import { ArrowDown, Check, Plus, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { deviceLabel, groupLabel, roleLabel } from "./displayLabels";
 import { getBusinessRecords, reviewAccessRequest, type BusinessRecord } from "../../api/thesis/actions";
 import {
@@ -542,6 +574,10 @@ const idPattern = /^[a-z][a-z0-9_-]{1,39}$/;
 
 const tab = ref<TabKey>("users");
 const keyword = ref("");
+const userPage = ref(1);
+const userPageSize = ref(10);
+const rolePage = ref(1);
+const rolePageSize = ref(10);
 const settings = ref<AccessSettings>();
 const pendingRequests = ref<BusinessRecord[]>([]);
 const requestsOpen = ref(false);
@@ -612,6 +648,12 @@ const filteredUsers = computed(() => {
   });
 });
 
+const userTotalPages = computed(() => Math.max(1, Math.ceil(filteredUsers.value.length / userPageSize.value)));
+const pagedUsers = computed(() => {
+  const start = (userPage.value - 1) * userPageSize.value;
+  return filteredUsers.value.slice(start, start + userPageSize.value);
+});
+
 const filteredGroups = computed(() => {
   const kw = keyword.value.toLowerCase();
   if (!kw) return groups.value;
@@ -628,6 +670,23 @@ const filteredRoles = computed(() => {
   const list = settings.value?.roles ?? [];
   if (!kw) return list;
   return list.filter((r) => `${r.name} ${r.id}`.toLowerCase().includes(kw));
+});
+
+const roleTotalPages = computed(() => Math.max(1, Math.ceil(filteredRoles.value.length / rolePageSize.value)));
+const pagedRoles = computed(() => {
+  const start = (rolePage.value - 1) * rolePageSize.value;
+  return filteredRoles.value.slice(start, start + rolePageSize.value);
+});
+
+watch(keyword, () => {
+  userPage.value = 1;
+  rolePage.value = 1;
+});
+watch(() => filteredUsers.value.length, () => {
+  if (userPage.value > userTotalPages.value) userPage.value = 1;
+});
+watch(() => filteredRoles.value.length, () => {
+  if (rolePage.value > roleTotalPages.value) rolePage.value = 1;
 });
 
 const groupUsage = computed(() => {
@@ -1057,7 +1116,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   height: 30px;
   padding: 0 14px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -1104,8 +1163,9 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   flex: 1;
   min-height: 0;
   width: 100%;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .surface-sheet {
@@ -1115,6 +1175,25 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   background: var(--surface);
   box-shadow: var(--specular-card), var(--elevation);
   overflow-x: auto;
+}
+.table-sheet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.groups-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1140,9 +1219,12 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   font-size: 14px;
 }
 .full-ledger thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: 13px 16px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
+  background: var(--surface-raised);
   color: var(--muted);
   font-size: 13px;
   font-weight: 620;

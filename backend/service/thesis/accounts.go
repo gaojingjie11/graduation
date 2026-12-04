@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -160,4 +161,20 @@ func (a *Accounts) UpdatePersonalPassword(ctx context.Context, user User, curren
 		return 0, ErrCredentialChanged
 	}
 	return nextVersion, err
+}
+
+// UpdatePersonalName updates the authenticated user's own display name without invalidating active sessions.
+func (a *Accounts) UpdatePersonalName(ctx context.Context, user User, name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if user.MustChangePassword || !validName(trimmed) {
+		return "", ErrInvalidAccess
+	}
+	result, err := a.pool.Exec(ctx, `UPDATE users SET name=$2 WHERE username=$1 AND enabled`, user.Username, trimmed)
+	if err != nil {
+		return "", err
+	}
+	if result.RowsAffected() != 1 {
+		return "", ErrUserNotFound
+	}
+	return trimmed, nil
 }

@@ -106,25 +106,41 @@
       </section>
 
       <details class="security-panel keys-panel" open>
-        <summary><strong>主体密钥台账</strong><span class="security-meta">最近 {{ view.keys.length }} 条签发记录</span></summary>
-        <el-table :data="view.keys" row-key="keyId" empty-text="暂无签发记录">
-          <el-table-column type="expand">
-            <template #default="{ row }">
-              <div class="key-detail">
-                <p>签发属性 {{ row.attributes.map(attributeLabel).join("、") }}</p>
-                <p>主体绑定摘要 <code>{{ row.vectorHash }}</code></p>
-                <p>凭证指纹 <code>{{ row.keyId }}</code></p>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column prop="name" label="账号" min-width="108" />
-          <el-table-column label="主体" min-width="108"><template #default="{ row }">{{ actorLabel(row.actor) }}</template></el-table-column>
-          <el-table-column label="方案" min-width="114"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
-          <el-table-column prop="revision" label="权限版本" min-width="92" />
-          <el-table-column label="密钥字节" min-width="92"><template #default="{ row }">{{ row.keyBytes.toLocaleString("zh-CN") }}</template></el-table-column>
-          <el-table-column label="签发耗时" min-width="104"><template #default="{ row }">{{ row.extractMs.toFixed(1) }} ms</template></el-table-column>
-          <el-table-column label="签发时间" min-width="142"><template #default="{ row }">{{ date.format(new Date(row.issuedAt)) }}</template></el-table-column>
-        </el-table>
+        <summary class="keys-summary"><strong>主体密钥台账</strong><span class="security-meta">最近 {{ view.keys.length }} 条签发记录</span></summary>
+        <div class="keys-table-wrap">
+          <el-table :data="pagedKeys" max-height="420" row-key="keyId" empty-text="暂无签发记录">
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <div class="key-detail">
+                  <p>签发属性 {{ row.attributes.map(attributeLabel).join("、") }}</p>
+                  <p>主体绑定摘要 <code>{{ row.vectorHash }}</code></p>
+                  <p>凭证指纹 <code>{{ row.keyId }}</code></p>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="name" label="账号" min-width="108" />
+            <el-table-column label="主体" min-width="108"><template #default="{ row }">{{ actorLabel(row.actor) }}</template></el-table-column>
+            <el-table-column label="方案" min-width="114"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
+            <el-table-column prop="revision" label="权限版本" min-width="92" />
+            <el-table-column label="密钥字节" min-width="92"><template #default="{ row }">{{ row.keyBytes.toLocaleString("zh-CN") }}</template></el-table-column>
+            <el-table-column label="签发耗时" min-width="104"><template #default="{ row }">{{ row.extractMs.toFixed(1) }} ms</template></el-table-column>
+            <el-table-column label="签发时间" min-width="142"><template #default="{ row }">{{ date.format(new Date(row.issuedAt)) }}</template></el-table-column>
+          </el-table>
+        </div>
+        <footer class="table-footer" aria-label="主体密钥分页栏">
+          <span class="table-footer-meta mono" aria-live="polite">
+            共 <strong>{{ view.keys.length }}</strong> 条签发 · 第 <strong>{{ keysPage }}</strong> / <strong>{{ keysTotalPages }}</strong> 页
+          </span>
+          <el-pagination
+            v-model:current-page="keysPage"
+            v-model:page-size="keysPageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="view.keys.length"
+            background
+            layout="total, sizes, prev, pager, next, jumper"
+            @size-change="keysPage = 1"
+          />
+        </footer>
       </details>
     </template>
   </section>
@@ -145,6 +161,14 @@ const active = ref<SandboxCase>();
 const sandboxError = ref("");
 const results = ref<Partial<Record<SandboxCase, SandboxResult>>>({});
 const scenarioId = ref<SandboxCase>("A");
+const keysPage = ref(1);
+const keysPageSize = ref(10);
+const keysTotalPages = computed(() => Math.max(1, Math.ceil((view.value?.keys.length ?? 0) / keysPageSize.value)));
+const pagedKeys = computed(() => {
+  const list = view.value?.keys ?? [];
+  const start = (keysPage.value - 1) * keysPageSize.value;
+  return list.slice(start, start + keysPageSize.value);
+});
 const result = computed(() => results.value[scenarioId.value]);
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Shanghai" });
 const policy = computed(() => view.value?.policies.find((entry) => entry.resourceId === resourceId.value));
@@ -164,6 +188,9 @@ const scenarios = [
 const selectedScenario = computed(() => scenarios.find((item) => item.id === scenarioId.value) ?? scenarios[0]);
 watch(comparableKeys, () => {
   if (!selectedKey.value) selectedKeyId.value = "";
+});
+watch(() => view.value?.keys.length, () => {
+  if (keysPage.value > keysTotalPages.value) keysPage.value = 1;
 });
 
 function selectScenario(scenario: SandboxCase) {
@@ -209,7 +236,7 @@ onMounted(load);
 .security-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--panel-radius); padding: 16px; background: var(--surface); box-shadow: var(--elevation); }
 .security-panel h2 { margin: 0; font-size: 17px; }
 .parameter-list { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
-.parameter-list div { padding: 9px 12px; border-radius: 8px; background: var(--surface-raised); }
+.parameter-list div { padding: 9px 12px; border-radius: var(--radius-control); background: var(--surface-raised); }
 .parameter-list dt { color: var(--muted); }
 .parameter-list dd { margin: 4px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .policy-picker { width: min(270px, 100%); }
@@ -229,23 +256,26 @@ td.nonzero { color: var(--accent); font-weight: 680; background: var(--accent-so
 .matrix-selected th, .matrix-selected .matrix-status { color: var(--accent); background: var(--accent-soft); }
 .sandbox-layout { display: grid; grid-template-columns: minmax(178px, .8fr) minmax(0, 3fr); gap: 14px; margin-top: 12px; }
 .scenario-list { display: grid; gap: 5px; align-content: start; }
-.scenario { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 6px 8px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; font: inherit; transition: background .17s, border-color .17s; }
+.scenario { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 6px 8px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); cursor: pointer; font: inherit; transition: background .17s, border-color .17s; }
 .scenario:hover, .scenario[aria-pressed="true"] { border-color: var(--border-strong); background: var(--accent-soft); }
-.scenario-id { display: grid; place-items: center; flex: none; width: 27px; height: 27px; border-radius: 7px; background: var(--surface-raised); color: var(--accent); font-weight: 700; }
+.scenario-id { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--accent); font-weight: 700; }
 .scenario small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
-.scenario-view { min-width: 0; padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-raised); }
+.scenario-view { min-width: 0; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-raised); }
 .scenario-view h3 { margin: 0; font-size: 16px; }
 .scenario-view p { margin: 5px 0 0; line-height: 1.55; color: var(--muted); }
-.scenario-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.scenario-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 12px; padding: 9px 12px; border-radius: var(--radius-control); background: var(--accent-soft); color: var(--accent); }
 .scenario-verdict span, .subject small { font-size: 13px; }
 .scenario-view .scenario-policy { margin: 9px 0 0; color: var(--ink); }
 .subject-grid, .validation-details { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 9px 0 0; }
-.subject { flex: 1 1 185px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.subject { flex: 1 1 185px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
 .subject small, .validation-details dt { color: var(--muted); }
 .validation-details div { display: flex; gap: 5px; }
 .validation-details dd { margin: 0; color: var(--ink); font-weight: 650; }
 .security-error { color: var(--status-critical); margin: 10px 0 0; }
-summary { cursor: pointer; margin-bottom: 10px; }
+.keys-panel { padding: 0; overflow: hidden; }
+.keys-summary { cursor: pointer; padding: 14px 16px; margin: 0; border-bottom: 1px solid var(--border); }
+.keys-panel:not([open]) .keys-summary { border-bottom: 0; }
+.keys-table-wrap { padding: 0 12px; }
 .key-detail { padding: 4px 18px; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .security-grid, .sandbox-layout { grid-template-columns: minmax(0, 1fr); }

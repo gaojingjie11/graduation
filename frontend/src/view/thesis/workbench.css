@@ -40,6 +40,10 @@
   --specular-card: inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --specular-button: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-control: 10px;
+  --radius-card: 14px;
   --panel-radius: 14px;
   --canvas-radius: 18px;
   --island-radius: 16px;
@@ -89,7 +93,9 @@
   --el-border-color: #d7e0ea;
   --el-border-color-light: var(--border);
   --el-border-color-lighter: #ecf0f5;
-  --el-border-radius-base: 9px;
+  --el-border-radius-base: var(--radius-control);
+  --el-border-radius-small: var(--radius-sm);
+  --el-border-radius-round: 999px;
   --el-text-color-primary: var(--ink);
   --el-text-color-regular: #3a4959;
   --el-text-color-secondary: var(--muted);
@@ -315,10 +321,107 @@ h1, h2, h3, p { margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .toolbar .el-input { width: min(260px, 100%); }
 .toolbar .el-select { width: min(170px, 100%); }
-.toolbar .el-input__wrapper, .toolbar .el-select__wrapper { border-radius: 9px; }
+.toolbar .el-input__wrapper, .toolbar .el-select__wrapper { border-radius: var(--radius-control); }
 .panel .el-table { --el-table-header-bg-color: var(--surface-raised); --el-table-header-text-color: var(--muted); }
 .panel .el-table th.el-table__cell { font-size: 12px; font-weight: 560; }
 .panel .el-table td.el-table__cell { padding-block: 13px; }
+
+/* Apple-inspired Concentric Rounded Rectangle Control System */
+.el-button {
+  border-radius: var(--radius-control) !important;
+  font-weight: 560;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+}
+.el-button.is-round { border-radius: 999px !important; }
+.el-button.is-circle { border-radius: 50% !important; }
+.el-button--small { border-radius: var(--radius-sm) !important; }
+.el-button:not(.is-text):not(.is-link):not(.el-button--primary) {
+  box-shadow: var(--specular-card), 0 1px 2px rgba(20, 32, 46, 0.04);
+}
+.el-button--primary {
+  box-shadow: var(--specular-button), 0 1px 3px color-mix(in srgb, var(--action) 28%, transparent);
+}
+.el-button:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-date-editor.el-input__wrapper,
+.el-textarea__inner {
+  border-radius: var(--radius-control) !important;
+}
+.el-input--small .el-input__wrapper,
+.el-select--small .el-select__wrapper {
+  border-radius: var(--radius-sm) !important;
+}
+
+.el-popper.is-light,
+.el-popper.is-pure,
+.el-select__popper.el-popper,
+.el-dropdown__popper.el-popper,
+.el-picker__popper.el-popper {
+  border-radius: var(--radius-card) !important;
+  overflow: hidden;
+  box-shadow: var(--floating-shadow) !important;
+}
+.el-select-dropdown__item,
+.el-dropdown-menu__item {
+  border-radius: var(--radius-sm);
+  margin: 2px 6px;
+  padding-inline: 10px;
+}
+
+.el-alert { border-radius: 12px !important; }
+.el-tag { border-radius: var(--radius-sm) !important; }
+.el-dialog,
+.el-message-box { border-radius: var(--island-radius) !important; }
+
+/* Unified Apple-style Table Footer & Pagination Bar */
+.el-pagination.is-background .btn-prev,
+.el-pagination.is-background .btn-next,
+.el-pagination.is-background .el-pager li {
+  border-radius: var(--radius-sm) !important;
+  min-width: 32px;
+  height: 32px;
+  line-height: 32px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.el-pagination.is-background .el-pager li.is-active {
+  background-color: var(--action) !important;
+  color: #fff !important;
+  font-weight: 650;
+  box-shadow: var(--specular-button), 0 2px 6px color-mix(in srgb, var(--action) 28%, transparent);
+}
+.el-pagination .el-select__wrapper,
+.el-pagination .el-input__wrapper {
+  border-radius: var(--radius-sm) !important;
+  min-height: 32px;
+}
+
+.table-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-raised) 76%, var(--surface));
+  border-radius: 0 0 var(--panel-radius) var(--panel-radius);
+}
+.table-footer-meta {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.table-footer-meta strong {
+  color: var(--ink);
+  font-weight: 640;
+}
 
 /* Choreography & Spring Entrances */
 .stagger-in {

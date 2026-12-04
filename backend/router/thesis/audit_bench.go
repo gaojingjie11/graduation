@@ -18,6 +18,10 @@ type vaultAuditReader interface {
 	ListVaultAudits(context.Context, thesis.VaultAuditFilter, int) ([]thesis.VaultAuditView, error)
 }
 
+type vaultAuditPager interface {
+	ListVaultAuditsPage(context.Context, thesis.VaultAuditFilter, int, int) ([]thesis.VaultAuditView, int64, error)
+}
+
 func parseAuditFilter(c *gin.Context) (thesis.VaultAuditFilter, error) {
 	filter := thesis.VaultAuditFilter{
 		Username: c.Query("username"), TaskID: c.Query("taskId"), Actor: c.Query("actor"), Scheme: c.Query("scheme"),
@@ -62,8 +66,65 @@ func (a *api) auditLedger(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "审计分页参数无效")
 			return
 		}
+		const cursorSize = 25
+		entries, err := reader.ListVaultAudits(c.Request.Context(), filter, cursorSize+1)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "无法读取审计记录")
+			return
+		}
+		next := int64(0)
+		if len(entries) > cursorSize {
+			entries = entries[:cursorSize]
+			next = entries[cursorSize-1].ID
+		}
+		ok(c, gin.H{"entries": entries, "nextBefore": next})
+		return
 	}
-	const pageSize = 25
+	pageNum := 1
+	if raw := c.Query("page"); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 1 || parsed > 100000 {
+			fail(c, http.StatusBadRequest, "审计页码参数无效")
+			return
+		}
+		pageNum = parsed
+	}
+	pageSize := 20
+	if raw := c.Query("pageSize"); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || !slices.Contains([]int{10, 20, 25, 50, 100}, parsed) {
+			fail(c, http.StatusBadRequest, "每页条数须为 10、20、25、50 或 100")
+			return
+		}
+		pageSize = parsed
+	}
+	if pager, supportsPages := a.accounts.(vaultAuditPager); supportsPages {
+		entries, total, err := pager.ListVaultAuditsPage(c.Request.Context(), filter, pageNum, pageSize)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "无法读取审计记录")
+			return
+		}
+		if entries == nil {
+			entries = []thesis.VaultAuditView{}
+		}
+		totalPages := 0
+		if total > 0 {
+			totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
+		}
+		next := int64(0)
+		if int64(pageNum)*int64(pageSize) < total && len(entries) > 0 {
+			next = entries[len(entries)-1].ID
+		}
+		ok(c, gin.H{
+			"entries":    entries,
+			"total":      total,
+			"page":       pageNum,
+			"pageSize":   pageSize,
+			"totalPages": totalPages,
+			"nextBefore": next,
+		})
+		return
+	}
 	entries, err := reader.ListVaultAudits(c.Request.Context(), filter, pageSize+1)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "无法读取审计记录")
@@ -74,7 +135,7 @@ func (a *api) auditLedger(c *gin.Context) {
 		entries = entries[:pageSize]
 		next = entries[pageSize-1].ID
 	}
-	ok(c, gin.H{"entries": entries, "nextBefore": next})
+	ok(c, gin.H{"entries": entries, "total": len(entries), "page": pageNum, "pageSize": pageSize, "totalPages": 1, "nextBefore": next})
 }
 
 func (a *api) exportAudit(c *gin.Context) {

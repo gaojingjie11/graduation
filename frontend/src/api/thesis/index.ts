@@ -273,6 +273,16 @@ export interface UserProfile {
 
 export const getProfile = () => get<UserProfile>("/profile");
 
+export async function updatePersonalName(name: string): Promise<string> {
+  const response = await request.put<Response<{ name: string }>>("/profile/name", { name });
+  const updated = response.data.data.name;
+  if (activeSession.value) {
+    activeSession.value = { ...activeSession.value, name: updated };
+  }
+  await getSession(true).catch(() => {});
+  return updated;
+}
+
 export async function updatePersonalPassword(currentPassword: string, newPassword: string) {
   const response = await request.put<Response<{ token: string }>>("/session/personal-password", {
     currentPassword,
@@ -467,8 +477,16 @@ export interface BenchGroup {
   metrics: Record<string, BenchMetric>;
 }
 interface BenchArtifact { environment: Record<string, string | number>; groups: BenchGroup[]; stopReason?: string }
+export interface VaultAuditPage {
+  entries: VaultAuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  nextBefore: number;
+}
 export const getVaultAudits = (params: Record<string, string>) =>
-  get<{ entries: VaultAuditEntry[]; nextBefore: number }>("/audit-bench/audits", params);
+  get<VaultAuditPage>("/audit-bench/audits", params);
 export const getBenchResults = () => get<{ micro: BenchArtifact; online?: BenchArtifact }>("/audit-bench/results");
 export const downloadVaultAudits = async (params: Record<string, string>) =>
   (await request.get<Blob>("/audit-bench/audits/export", { params, responseType: "blob" })).data;

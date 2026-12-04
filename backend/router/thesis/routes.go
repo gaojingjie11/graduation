@@ -34,6 +34,10 @@ type personalPasswordUpdater interface {
 	UpdatePersonalPassword(context.Context, thesis.User, string, string) (int64, error)
 }
 
+type personalNameUpdater interface {
+	UpdatePersonalName(context.Context, thesis.User, string) (string, error)
+}
+
 type profileReader interface {
 	Profile(context.Context, string) (thesis.AccountProfile, error)
 }
@@ -103,6 +107,7 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	authenticated.PUT("/session/password", a.changePassword)
 	secure := authenticated.Group("", requirePersonalPassword)
 	secure.GET("/profile", a.profile)
+	secure.PUT("/profile/name", a.updatePersonalName)
 	secure.GET("/audit-bench/results", requirePermission(thesis.ManageAccess), auditBenchResults)
 	secure.GET("/audit-bench/results/:kind/:format", requirePermission(thesis.ManageAccess), auditBenchDownload)
 	secure.GET("/audit-bench/audits", requirePermission(thesis.ManageAccess), a.auditLedger)
@@ -244,6 +249,26 @@ func (a *api) changePassword(c *gin.Context) {
 	if accessInput(c, &input) {
 		writeAccessResult(c, store.ChangeTemporaryPassword(c.Request.Context(), currentAccount(c), input.Password))
 	}
+}
+
+func (a *api) updatePersonalName(c *gin.Context) {
+	store, exists := a.accounts.(personalNameUpdater)
+	if !exists {
+		fail(c, http.StatusServiceUnavailable, "账号数据库暂时不可用")
+		return
+	}
+	var input struct {
+		Name string `json:"name" binding:"required"`
+	}
+	if !accessInput(c, &input) {
+		return
+	}
+	updated, err := store.UpdatePersonalName(c.Request.Context(), currentAccount(c), input.Name)
+	if err != nil {
+		writeAccessResult(c, err)
+		return
+	}
+	ok(c, gin.H{"name": updated})
 }
 
 func (a *api) updatePersonalPassword(c *gin.Context) {

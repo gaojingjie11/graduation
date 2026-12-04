@@ -12,10 +12,37 @@
           <div class="identity-left">
             <ProfileAvatar :name="profile.name" />
             <div>
-              <div class="identity-title">
+              <div v-if="!editingName" class="identity-title">
                 <h1 id="profile-name">{{ profile.name }}</h1>
+                <button
+                  type="button"
+                  class="edit-name-btn"
+                  title="修改显示姓名"
+                  @click="startEditName"
+                >
+                  <el-icon><EditPen /></el-icon>
+                  <span>改名</span>
+                </button>
                 <span class="cred-state"><i aria-hidden="true" />正常</span>
               </div>
+              <form v-else class="name-edit-form" @submit.prevent="saveName">
+                <el-input
+                  ref="nameInputRef"
+                  v-model.trim="nameDraft"
+                  size="small"
+                  maxlength="50"
+                  class="name-edit-input"
+                  placeholder="输入新的显示姓名"
+                  aria-label="新的显示姓名"
+                  @keydown.esc.prevent="cancelEditName"
+                />
+                <button type="submit" class="prof-btn primary compact" :disabled="nameSaving">
+                  {{ nameSaving ? "保存中…" : "保存" }}
+                </button>
+                <button type="button" class="prof-btn compact" :disabled="nameSaving" @click="cancelEditName">
+                  取消
+                </button>
+              </form>
               <p class="identity-account mono">登录账号：{{ profile.username }}</p>
             </div>
           </div>
@@ -165,13 +192,14 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight } from "@element-plus/icons-vue";
+import { ArrowRight, EditPen } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import {
   errorMessage,
   getProfile,
   permission,
+  updatePersonalName,
   updatePersonalPassword,
   type Device,
   type ProfileGrant,
@@ -198,6 +226,47 @@ interface RoleBlock {
 const profile = ref<UserProfile>();
 const loading = ref(false);
 const loadError = ref("");
+
+const editingName = ref(false);
+const nameDraft = ref("");
+const nameSaving = ref(false);
+const nameInputRef = ref<{ focus: () => void }>();
+
+function startEditName() {
+  if (!profile.value) return;
+  nameDraft.value = profile.value.name;
+  editingName.value = true;
+  void nextTick(() => nameInputRef.value?.focus());
+}
+
+function cancelEditName() {
+  editingName.value = false;
+  nameDraft.value = "";
+}
+
+async function saveName() {
+  if (!profile.value || nameSaving.value) return;
+  const trimmed = nameDraft.value.trim();
+  if (!trimmed) {
+    ElMessage.warning("显示姓名不能为空");
+    return;
+  }
+  if (trimmed === profile.value.name) {
+    editingName.value = false;
+    return;
+  }
+  nameSaving.value = true;
+  try {
+    const updated = await updatePersonalName(trimmed);
+    profile.value = { ...profile.value, name: updated };
+    editingName.value = false;
+    ElMessage.success("显示姓名已更新");
+  } catch (cause) {
+    ElMessage.error(errorMessage(cause));
+  } finally {
+    nameSaving.value = false;
+  }
+}
 
 const currentPassword = ref("");
 const newPassword = ref("");
@@ -426,6 +495,7 @@ onMounted(load);
 .identity-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -434,6 +504,43 @@ onMounted(load);
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -0.025em;
+}
+
+.edit-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.edit-name-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.name-edit-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.name-edit-input {
+  width: min(210px, 55vw);
+}
+.prof-btn.compact {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
 }
 
 .cred-state {

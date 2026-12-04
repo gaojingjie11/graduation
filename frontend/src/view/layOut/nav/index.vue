@@ -264,7 +264,7 @@ const flushWorkspace = computed(() =>
   route.path === "/agent" || route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
 );
 const viewportWorkspace = computed(() =>
-  ["/homePage", "/dataCenter", "/device", "/operations", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),
+  ["/homePage", "/dataCenter", "/device", "/operations", "/audit-bench", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),
 );
 
 // Only force-remount active route if accessRevision mutates AFTER initial load

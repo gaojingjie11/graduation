@@ -40,10 +40,7 @@ type VaultAuditView struct {
 	CreatedAt  time.Time   `json:"createdAt"`
 }
 
-func auditSelect(filter VaultAuditFilter) (string, pgx.NamedArgs) {
-	query := `SELECT l.id,l.username,COALESCE(u.name,l.username),agent_role,scheme,decision,
-		resource_id,resource_type,task_id,l.key_id,is_sandbox,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
-		aes_dec_ms,key_issue_ms,l.created_at FROM access_audit_logs l LEFT JOIN users u ON u.username=l.username`
+func auditWhere(filter VaultAuditFilter) (string, pgx.NamedArgs) {
 	args := pgx.NamedArgs{}
 	conditions := make([]string, 0, 8)
 	for _, where := range []struct{ condition, arg, value string }{
@@ -74,10 +71,18 @@ func auditSelect(filter VaultAuditFilter) (string, pgx.NamedArgs) {
 		conditions = append(conditions, "l.id<@before_id")
 		args["before_id"] = filter.BeforeID
 	}
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
+	if len(conditions) == 0 {
+		return "", args
 	}
-	return query + " ORDER BY l.id DESC", args
+	return " WHERE " + strings.Join(conditions, " AND "), args
+}
+
+func auditSelect(filter VaultAuditFilter) (string, pgx.NamedArgs) {
+	query := `SELECT l.id,l.username,COALESCE(u.name,l.username),agent_role,scheme,decision,
+		resource_id,resource_type,task_id,l.key_id,is_sandbox,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
+		aes_dec_ms,key_issue_ms,l.created_at FROM access_audit_logs l LEFT JOIN users u ON u.username=l.username`
+	where, args := auditWhere(filter)
+	return query + where + " ORDER BY l.id DESC", args
 }
 
 func scanAuditRow(row pgx.CollectableRow) (VaultAuditView, error) {
@@ -98,6 +103,43 @@ func (a *Accounts) ListVaultAudits(ctx context.Context, filter VaultAuditFilter,
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanAuditRow)
+}
+
+// CountVaultAudits returns the total audit record count matching filter (ignoring cursor before-id).
+func (a *Accounts) CountVaultAudits(ctx context.Context, filter VaultAuditFilter) (int64, error) {
+	filter.BeforeID = 0
+	where, args := auditWhere(filter)
+	var total int64
+	err := a.pool.QueryRow(ctx, "SELECT COUNT(*) FROM access_audit_logs l"+where, args).Scan(&total)
+	return total, err
+}
+
+// ListVaultAuditsPage retrieves a 1-based offset page alongside the filtered total count.
+func (a *Accounts) ListVaultAuditsPage(ctx context.Context, filter VaultAuditFilter, page, pageSize int) ([]VaultAuditView, int64, error) {
+	filter.BeforeID = 0
+	total, err := a.CountVaultAudits(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	offset := int64(page-1) * int64(pageSize)
+	if offset >= total {
+		return []VaultAuditView{}, total, nil
+	}
+	query, args := auditSelect(filter)
+	args["page_limit"] = pageSize
+	args["page_offset"] = offset
+	rows, err := a.pool.Query(ctx, query+" LIMIT @page_limit OFFSET @page_offset", args)
+	if err != nil {
+		return nil, 0, err
+	}
+	entries, err := pgx.CollectRows(rows, scanAuditRow)
+	return entries, total, err
 }
 
 // VaultAuditCSV returns localized status labels and raw millisecond values for a CSV row.
