@@ -158,9 +158,10 @@
               v-model:current-page="userPage"
               v-model:page-size="userPageSize"
               :page-sizes="[10, 20, 50]"
+              :pager-count="5"
               :total="filteredUsers.length"
               background
-              layout="total, sizes, prev, pager, next, jumper"
+              layout="sizes, prev, pager, next, jumper"
               @size-change="userPage = 1"
             />
           </footer>
@@ -313,9 +314,10 @@
               v-model:current-page="rolePage"
               v-model:page-size="rolePageSize"
               :page-sizes="[10, 20, 50]"
+              :pager-count="5"
               :total="filteredRoles.length"
               background
-              layout="total, sizes, prev, pager, next, jumper"
+              layout="sizes, prev, pager, next, jumper"
               @size-change="rolePage = 1"
             />
           </footer>

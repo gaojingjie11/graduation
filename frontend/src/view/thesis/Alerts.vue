@@ -1,11 +1,13 @@
 <template>
   <div class="incident-grid" :class="{ 'show-detail': detailOpen }" aria-label="告警">
     <section class="incident-list" aria-label="告警记录" v-loading="listBusy">
-      <div class="incident-filters" role="group" aria-label="告警等级">
-        <button v-for="filter in filters" :key="filter.key" :ref="filter.key === '' ? captureFilter : undefined"
-          type="button" :aria-pressed="severity === filter.key" @click="selectSeverity(filter.key)">
-          {{ filter.label }} <span>{{ counts[filter.key] }}</span>
-        </button>
+      <div class="incident-filters-bar">
+        <div class="incident-filters" role="group" aria-label="告警等级">
+          <button v-for="filter in filters" :key="filter.key" :ref="filter.key === '' ? captureFilter : undefined"
+            type="button" :aria-pressed="severity === filter.key" @click="selectSeverity(filter.key)">
+            {{ filter.label }} <span class="mono">{{ counts[filter.key] }}</span>
+          </button>
+        </div>
       </div>
       <div v-if="listError" class="incident-message" role="alert">
         {{ listError }} <button type="button" @click="loadAlerts(true)">重试</button>
@@ -17,7 +19,10 @@
             :aria-current="item.id === effectiveID ? 'true' : undefined" @click="openDetail">
             <i class="incident-dot" :class="item.severity" aria-hidden="true" />
             <span><strong>{{ item.title }}</strong><small>{{ item.deviceName }} · {{ formatTick(Date.parse(item.occurredAt)) }} · {{ alertState(item) }}</small></span>
-            <span class="event-value mono" :class="item.severity">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></span>
+            <span class="event-value mono" :class="item.severity">
+              <template v-if="item.value !== undefined">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></template>
+              <template v-else><small>阈值</small> {{ formatValue(item.threshold) }} <small>{{ item.unit }}</small></template>
+            </span>
           </RouterLink>
         </li>
       </ul>
@@ -271,20 +276,56 @@ onMounted(() => {
 <style scoped>
 .incident-grid {
   display: grid;
-  grid-template-columns: minmax(285px, .66fr) minmax(380px, 1.34fr);
+  grid-template-columns: minmax(295px, .66fr) minmax(380px, 1.34fr);
   flex: 1;
   min-height: 0;
   color: var(--ink);
   background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--specular-card), var(--elevation);
+  overflow: hidden;
 }
 .incident-list, .incident-details { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .incident-list { display: flex; flex-direction: column; border-right: 1px solid var(--border); }
-.incident-filters { display: flex; gap: 13px; flex: none; padding-inline: 18px; border-bottom: 1px solid var(--border); }
-.incident-filters button {
-  min-height: 46px; padding: 0 3px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 13px; cursor: pointer;
+.incident-filters-bar {
+  flex: none;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-raised) 68%, var(--surface));
 }
-.incident-filters button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 620; }
-.incident-filters button span { margin-left: 2px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.incident-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--inset);
+}
+.incident-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.incident-filters button:hover { color: var(--ink); }
+.incident-filters button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: var(--elevation);
+}
+.incident-filters button span { font-size: 12px; opacity: 0.85; }
 .alert-list { overflow: auto; flex: 1; min-height: 0; padding: 4px 0; margin: 0; list-style: none; }
 .alert-row {
   display: grid; grid-template-columns: 7px minmax(0, 1fr) max-content; align-items: start; gap: 9px; padding: 12px 16px;
@@ -305,13 +346,15 @@ onMounted(() => {
 .event-head { display: flex; align-items: start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .event-meta { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 .event-head h2 { font-size: clamp(19px, 2.6vw, 29px); font-weight: 670; line-height: 1.25; }
-.event-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.event-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .event-actions a, .incident-back {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--surface-raised); color: var(--ink); font-size: 12px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 560; box-shadow: var(--specular-card), 0 1px 2px rgba(20, 32, 46, 0.04);
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-.event-actions a:hover, .incident-back:hover { border-color: var(--accent); }
-.event-actions .analysis-action { color: white; border-color: var(--action); background: var(--action); }
+.event-actions a:hover, .incident-back:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.event-actions .analysis-action { color: #ffffff; border-color: transparent; background: var(--active-grad); box-shadow: var(--active-shadow); }
+.event-actions .analysis-action:hover { color: #ffffff; opacity: 0.94; background: var(--active-grad); }
 .event-trigger { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 27px; margin: clamp(16px, 3vw, 29px) 0 12px; }
 .event-trigger strong { display: block; font-weight: 670; font-size: clamp(34px, 5vw, 57px); line-height: 1.08; letter-spacing: -.045em; }
 .event-trigger strong small { color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; }

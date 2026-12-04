@@ -108,7 +108,7 @@
       <details class="security-panel keys-panel" open>
         <summary class="keys-summary"><strong>主体密钥台账</strong><span class="security-meta">最近 {{ view.keys.length }} 条签发记录</span></summary>
         <div class="keys-table-wrap">
-          <el-table :data="pagedKeys" max-height="420" row-key="keyId" empty-text="暂无签发记录">
+          <el-table :data="pagedKeys" height="440" row-key="keyId" empty-text="暂无签发记录">
             <el-table-column type="expand">
               <template #default="{ row }">
                 <div class="key-detail">
@@ -129,15 +129,16 @@
         </div>
         <footer class="table-footer" aria-label="主体密钥分页栏">
           <span class="table-footer-meta mono" aria-live="polite">
-            共 <strong>{{ view.keys.length }}</strong> 条签发 · 第 <strong>{{ keysPage }}</strong> / <strong>{{ keysTotalPages }}</strong> 页
+            共 <strong>{{ view.keys.length }}</strong> 条 · 第 <strong>{{ keysPage }}</strong> / <strong>{{ keysTotalPages }}</strong> 页
           </span>
           <el-pagination
             v-model:current-page="keysPage"
             v-model:page-size="keysPageSize"
             :page-sizes="[10, 20, 50]"
+            :pager-count="5"
             :total="view.keys.length"
             background
-            layout="total, sizes, prev, pager, next, jumper"
+            layout="sizes, prev, pager, next, jumper"
             @size-change="keysPage = 1"
           />
         </footer>

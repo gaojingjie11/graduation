@@ -15,7 +15,9 @@
         :class="{ 'is-active': activePath === '/homePage' }"
         :title="collapsed ? '产线总览' : undefined"
       >
-        <el-icon class="nav-icon"><House /></el-icon>
+        <span class="nav-badge badge-home" aria-hidden="true">
+          <el-icon class="nav-icon"><House /></el-icon>
+        </span>
         <span v-if="!collapsed" class="nav-label">产线总览</span>
       </RouterLink>
 
@@ -36,7 +38,9 @@
             @mouseenter="collapsed ? openFlyout($event, group) : undefined"
             @mouseleave="collapsed ? scheduleCloseFlyout() : undefined"
           >
-            <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
+            <span class="nav-badge" :class="`badge-${group.key}`" aria-hidden="true">
+              <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
+            </span>
             <template v-if="!collapsed">
               <span class="nav-label">{{ group.label }}</span>
               <span
@@ -83,7 +87,9 @@
         :class="{ 'is-active': activePath === '/agent' }"
         :title="collapsed ? 'AI 分析' : undefined"
       >
-        <el-icon class="nav-icon"><Cpu /></el-icon>
+        <span class="nav-badge badge-ai" aria-hidden="true">
+          <el-icon class="nav-icon"><Cpu /></el-icon>
+        </span>
         <span v-if="!collapsed" class="nav-label">AI 分析</span>
       </RouterLink>
     </nav>
@@ -404,11 +410,17 @@ onBeforeUnmount(() => cancelCloseFlyout());
 
 .direct-item.is-active,
 .group-trigger.is-active {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--accent);
-  font-weight: 650;
-  box-shadow: var(--specular-card), 0 2px 7px rgba(22, 34, 48, 0.06);
+  border-color: transparent;
+  background: var(--active-grad);
+  color: #ffffff;
+  font-weight: 630;
+  box-shadow: var(--active-shadow);
+}
+.direct-item.is-active .nav-badge,
+.group-trigger.is-active .nav-badge,
+.agent-item.is-active .nav-badge {
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: none;
 }
 
 .nav-group.has-active:not(.is-open) .group-trigger {
@@ -416,10 +428,26 @@ onBeforeUnmount(() => cancelCloseFlyout());
   font-weight: 640;
 }
 
+.nav-badge {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 1px 3px rgba(15, 28, 44, 0.16);
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+.badge-home { background: linear-gradient(155deg, #4382c8, #2863a8); }
+.badge-monitor { background: linear-gradient(155deg, #3b99ad, #267689); }
+.badge-ops { background: linear-gradient(155deg, #dd8a43, #bd6a26); }
+.badge-governance { background: linear-gradient(155deg, #3ba07a, #267f5f); }
+.badge-ai { background: linear-gradient(155deg, #5d77d4, #415bb5); }
+
 .nav-icon {
   flex: none;
-  width: 18px;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .nav-label {
@@ -444,7 +472,7 @@ onBeforeUnmount(() => cancelCloseFlyout());
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 2px 0 4px 19px;
+  margin: 2px 0 4px 23px;
   padding-left: 10px;
   border-left: 1px solid var(--border-strong);
 }
@@ -470,11 +498,15 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 
 .sub-item.is-active {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--accent);
-  font-weight: 650;
-  box-shadow: var(--specular-card), 0 1px 4px rgba(22, 34, 48, 0.05);
+  border-color: transparent;
+  background: var(--active-grad);
+  color: #ffffff;
+  font-weight: 630;
+  box-shadow: var(--active-shadow);
+}
+.sub-item.is-active .alert-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.24);
 }
 
 .sub-label {
@@ -501,22 +533,21 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 
 .agent-item {
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
-  color: var(--accent);
-  font-weight: 620;
-  box-shadow: var(--specular-card);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
 }
 .agent-item:hover:not(.is-active) {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  background: var(--accent-soft);
-  color: var(--accent-hover);
+  background: var(--rail-raised);
+  color: var(--ink);
 }
 .agent-item.is-active {
-  border-color: var(--action);
-  background: var(--action);
+  border-color: transparent;
+  background: var(--active-grad);
   color: #ffffff;
-  box-shadow: var(--specular-button), 0 4px 12px rgba(43, 76, 105, 0.24);
+  font-weight: 630;
+  box-shadow: var(--active-shadow);
 }
 
 .side-footer {
@@ -570,9 +601,14 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 .side-compact .alert-dot {
   position: absolute;
-  top: 8px;
-  right: 9px;
+  top: 5px;
+  right: 7px;
   margin: 0;
+  box-shadow: 0 0 0 2px var(--rail);
+}
+.side-compact .group-trigger.is-active .alert-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 2px var(--action);
 }
 .side-compact .side-footer {
   flex-direction: column;
@@ -629,8 +665,13 @@ onBeforeUnmount(() => cancelCloseFlyout());
   background: var(--rail-raised);
 }
 .side-flyout .flyout-link.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 650;
+  background: var(--active-grad);
+  color: #ffffff;
+  font-weight: 630;
+  box-shadow: var(--active-shadow);
+}
+.side-flyout .flyout-link.is-active .alert-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.24);
 }
 </style>

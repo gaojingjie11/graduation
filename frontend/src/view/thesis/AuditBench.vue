@@ -66,16 +66,17 @@
 
       <footer class="table-footer" aria-label="审计分页栏">
         <span class="table-footer-meta mono" aria-live="polite">
-          共 <strong>{{ total }}</strong> 条记录 · 第 <strong>{{ currentPage }}</strong> / <strong>{{ displayTotalPages }}</strong> 页
+          共 <strong>{{ total }}</strong> 条 · 第 <strong>{{ currentPage }}</strong> / <strong>{{ displayTotalPages }}</strong> 页
         </span>
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50, 100]"
+          :pager-count="5"
           :total="total"
           :disabled="loading"
           background
-          layout="total, sizes, prev, pager, next, jumper"
+          layout="sizes, prev, pager, next, jumper"
           @current-change="load"
           @size-change="handleSizeChange"
         />
