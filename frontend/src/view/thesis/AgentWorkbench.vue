@@ -248,8 +248,8 @@
               @keydown="composerKeydown"
             />
 
-            <div class="chat-composer-bottom">
-              <div ref="composerMenusRef" class="composer-pills">
+            <div ref="composerMenusRef" class="chat-composer-bottom">
+              <div class="composer-pills">
                 <!-- Device Focus Pill -->
                 <button
                   type="button"
@@ -279,7 +279,9 @@
                   <span class="pill-text">{{ attachedContext ? '更换工况' : '引用工况' }}</span>
                   <el-icon class="pill-caret"><ArrowDown /></el-icon>
                 </button>
+              </div>
 
+              <div class="composer-submit">
                 <!-- Reasoning Mode Pill -->
                 <button
                   type="button"
@@ -298,9 +300,7 @@
                   <span class="pill-text">{{ activeReasoningLabel }}</span>
                   <el-icon class="pill-caret"><ArrowDown /></el-icon>
                 </button>
-              </div>
 
-              <div class="composer-submit">
                 <button
                   v-if="currentTask"
                   type="button"
@@ -904,7 +904,8 @@ function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning', event: Mous
       ? spaceBelow >= 240
       : spaceAbove < 280 && spaceBelow > spaceAbove;
     const clampedWidth = Math.min(desiredWidth, window.innerWidth - pad * 2);
-    const left = Math.max(pad, Math.min(rect.left, window.innerWidth - clampedWidth - pad));
+    const anchorLeft = kind === 'reasoning' ? rect.right - clampedWidth : rect.left;
+    const left = Math.max(pad, Math.min(anchorLeft, window.innerWidth - clampedWidth - pad));
     if (preferDown) {
       popoverDirection.value = 'down';
       popoverStyle.value = {
