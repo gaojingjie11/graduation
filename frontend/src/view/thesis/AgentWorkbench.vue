@@ -12,7 +12,6 @@
     <aside class="chat-sidebar" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
       <header class="sidebar-top">
         <div class="sidebar-brand">
-          <ProductMark class="sidebar-mark" />
           <span class="sidebar-brand-name">AI 分析</span>
         </div>
         <button
@@ -252,196 +251,53 @@
             <div class="chat-composer-bottom">
               <div ref="composerMenusRef" class="composer-pills">
                 <!-- Device Focus Pill -->
-                <div class="pill-menu-anchor">
-                  <button
-                    type="button"
-                    class="composer-pill"
-                    :class="{ active: !!deviceCode, open: openComposerMenu === 'scope' }"
-                    :disabled="sending || loading"
-                    :aria-expanded="openComposerMenu === 'scope'"
-                    title="选择本轮聚焦分析的设备范围（不影响当前会话）"
-                    @click="toggleComposerMenu('scope')"
-                  >
-                    <el-icon><Aim /></el-icon>
-                    <span class="pill-text">{{ scopePillLabel }}</span>
-                    <el-icon class="pill-caret"><ArrowDown /></el-icon>
-                  </button>
-
-                  <Transition name="menu-pop">
-                    <div
-                      v-if="openComposerMenu === 'scope'"
-                      class="composer-popover scope-popover"
-                      role="menu"
-                      aria-label="选择本轮关注设备"
-                    >
-                      <div class="popover-caption">本轮分析范围 · 切换不新建会话</div>
-                      <div class="popover-scroll">
-                        <button
-                          type="button"
-                          class="popover-option"
-                          :class="{ selected: deviceCode === '' }"
-                          role="menuitemradio"
-                          :aria-checked="deviceCode === ''"
-                          @click="selectDeviceScope('')"
-                        >
-                          <span class="opt-main">
-                            <strong>全部授权设备</strong>
-                            <small>自动按需协同检索全部可分析设备</small>
-                          </span>
-                          <el-icon v-if="deviceCode === ''" class="opt-check"><Check /></el-icon>
-                        </button>
-
-                        <button
-                          v-for="device in analysisDevices"
-                          :key="device.code"
-                          type="button"
-                          class="popover-option"
-                          :class="{ selected: deviceCode === device.code }"
-                          role="menuitemradio"
-                          :aria-checked="deviceCode === device.code"
-                          @click="selectDeviceScope(device.code)"
-                        >
-                          <i class="scope-dot" :class="device.status" />
-                          <span class="opt-main">
-                            <strong>{{ device.name }}</strong>
-                            <small class="mono">{{ device.code }}</small>
-                          </span>
-                          <el-icon v-if="deviceCode === device.code" class="opt-check"><Check /></el-icon>
-                        </button>
-                      </div>
-                    </div>
-                  </Transition>
-                </div>
+                <button
+                  type="button"
+                  class="composer-pill"
+                  :class="{ active: !!deviceCode, open: openComposerMenu === 'scope' }"
+                  :disabled="sending || loading"
+                  :aria-expanded="openComposerMenu === 'scope'"
+                  title="选择本轮聚焦分析的设备范围（不影响当前会话）"
+                  @click="toggleComposerMenu('scope', $event)"
+                >
+                  <el-icon><Aim /></el-icon>
+                  <span class="pill-text">{{ scopePillLabel }}</span>
+                  <el-icon class="pill-caret"><ArrowDown /></el-icon>
+                </button>
 
                 <!-- Context Reference Pill (Alerts & Live Device Snapshots) -->
-                <div class="pill-menu-anchor">
-                  <button
-                    type="button"
-                    class="composer-pill"
-                    :class="{ active: !!attachedContext, open: openComposerMenu === 'context' }"
-                    :disabled="sending || loading"
-                    :aria-expanded="openComposerMenu === 'context'"
-                    title="无需离开当前对话，直接引用越限告警或设备工况"
-                    @click="toggleComposerMenu('context')"
-                  >
-                    <el-icon><Link /></el-icon>
-                    <span class="pill-text">{{ attachedContext ? '更换工况' : '引用工况' }}</span>
-                  </button>
-
-                  <Transition name="menu-pop">
-                    <div
-                      v-if="openComposerMenu === 'context'"
-                      class="composer-popover context-popover"
-                      role="dialog"
-                      aria-label="引用越限告警或设备工况"
-                    >
-                      <div class="context-popover-tabs" role="tablist">
-                        <button
-                          type="button"
-                          role="tab"
-                          :aria-selected="contextTab === 'alerts'"
-                          @click="contextTab = 'alerts'"
-                        >
-                          越限告警 <em class="mono">{{ contextAlerts.length }}</em>
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          :aria-selected="contextTab === 'devices'"
-                          @click="contextTab = 'devices'"
-                        >
-                          设备工况 <em class="mono">{{ analysisDevices.length }}</em>
-                        </button>
-                      </div>
-
-                      <div v-if="contextTab === 'alerts'" class="popover-scroll">
-                        <p v-if="!contextAlerts.length" class="popover-empty">
-                          当前权限范围内暂无越限告警
-                        </p>
-                        <button
-                          v-for="al in contextAlerts"
-                          :key="al.id"
-                          type="button"
-                          class="popover-option context-item"
-                          @click="attachAlertContext(al)"
-                        >
-                          <i class="scope-dot" :class="al.severity" />
-                          <span class="opt-main">
-                            <strong>{{ al.title }}</strong>
-                            <small class="mono">{{ al.deviceName }} · {{ formatValue(al.value) }} {{ al.unit }} · {{ formatTick(Date.parse(al.occurredAt)) }}</small>
-                          </span>
-                        </button>
-                      </div>
-
-                      <div v-else class="popover-scroll">
-                        <p v-if="!analysisDevices.length" class="popover-empty">
-                          暂无可分析的授权设备
-                        </p>
-                        <button
-                          v-for="dev in analysisDevices"
-                          :key="dev.code"
-                          type="button"
-                          class="popover-option context-item"
-                          @click="attachDeviceContext(dev)"
-                        >
-                          <i class="scope-dot" :class="dev.status" />
-                          <span class="opt-main">
-                            <strong>{{ dev.name }}</strong>
-                            <small class="mono">{{ dev.code }} · {{ statusText[dev.status] }} · {{ primaryReading(dev) }}</small>
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </Transition>
-                </div>
+                <button
+                  type="button"
+                  class="composer-pill"
+                  :class="{ active: !!attachedContext, open: openComposerMenu === 'context' }"
+                  :disabled="sending || loading"
+                  :aria-expanded="openComposerMenu === 'context'"
+                  title="无需离开当前对话，直接引用越限告警或设备工况"
+                  @click="toggleComposerMenu('context', $event)"
+                >
+                  <el-icon><Link /></el-icon>
+                  <span class="pill-text">{{ attachedContext ? '更换工况' : '引用工况' }}</span>
+                  <el-icon class="pill-caret"><ArrowDown /></el-icon>
+                </button>
 
                 <!-- Reasoning Mode Pill -->
-                <div class="pill-menu-anchor">
-                  <button
-                    type="button"
-                    class="composer-pill"
-                    :class="{
-                      active: reasoningLevel === 'high',
-                      subtle: reasoningLevel === 'medium',
-                      open: openComposerMenu === 'reasoning',
-                    }"
-                    :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
-                    :aria-expanded="openComposerMenu === 'reasoning'"
-                    title="调节分析推理深度"
-                    @click="toggleComposerMenu('reasoning')"
-                  >
-                    <el-icon><Cpu /></el-icon>
-                    <span class="pill-text">{{ activeReasoningLabel }}</span>
-                    <el-icon class="pill-caret"><ArrowDown /></el-icon>
-                  </button>
-
-                  <Transition name="menu-pop">
-                    <div
-                      v-if="openComposerMenu === 'reasoning'"
-                      class="composer-popover reasoning-popover"
-                      role="menu"
-                      aria-label="选择思考强度"
-                    >
-                      <div class="popover-caption">推理思考强度</div>
-                      <button
-                        v-for="mode in reasoningOptions"
-                        :key="mode.value"
-                        type="button"
-                        class="popover-option"
-                        :class="{ selected: reasoningLevel === mode.value }"
-                        role="menuitemradio"
-                        :aria-checked="reasoningLevel === mode.value"
-                        @click="pickReasoning(mode.value)"
-                      >
-                        <span class="opt-main">
-                          <strong>{{ mode.title }}</strong>
-                          <small>{{ mode.description }}</small>
-                        </span>
-                        <el-icon v-if="reasoningLevel === mode.value" class="opt-check"><Check /></el-icon>
-                      </button>
-                    </div>
-                  </Transition>
-                </div>
+                <button
+                  type="button"
+                  class="composer-pill"
+                  :class="{
+                    active: reasoningLevel === 'high',
+                    subtle: reasoningLevel === 'medium',
+                    open: openComposerMenu === 'reasoning',
+                  }"
+                  :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
+                  :aria-expanded="openComposerMenu === 'reasoning'"
+                  title="调节分析推理深度"
+                  @click="toggleComposerMenu('reasoning', $event)"
+                >
+                  <el-icon><Cpu /></el-icon>
+                  <span class="pill-text">{{ activeReasoningLabel }}</span>
+                  <el-icon class="pill-caret"><ArrowDown /></el-icon>
+                </button>
               </div>
 
               <div class="composer-submit">
@@ -529,6 +385,148 @@
       @reference="openMemoryReference"
       @retry="openMemory"
     />
+
+    <!-- ==================== TELEPORTED COMPOSER POPOVER ==================== -->
+    <Teleport to="body">
+      <Transition :name="popoverDirection === 'down' ? 'agent-pop-down' : 'agent-pop-up'">
+        <div
+          v-if="openComposerMenu"
+          ref="popoverElRef"
+          class="agent-composer-popover"
+          :style="popoverStyle"
+          role="dialog"
+          :aria-label="
+            openComposerMenu === 'scope'
+              ? '选择本轮关注设备'
+              : openComposerMenu === 'context'
+                ? '引用越限告警或设备工况'
+                : '选择思考强度'
+          "
+        >
+          <!-- Scope Popover -->
+          <template v-if="openComposerMenu === 'scope'">
+            <div class="acp-caption">本轮分析范围 · 切换不新建会话</div>
+            <div class="acp-scroll">
+              <button
+                type="button"
+                class="acp-option"
+                :class="{ selected: deviceCode === '' }"
+                role="menuitemradio"
+                :aria-checked="deviceCode === ''"
+                @click="selectDeviceScope('')"
+              >
+                <span class="acp-main">
+                  <strong>全部授权设备</strong>
+                  <small>自动按需协同检索全部可分析设备</small>
+                </span>
+                <el-icon v-if="deviceCode === ''" class="acp-check"><Check /></el-icon>
+              </button>
+
+              <button
+                v-for="device in analysisDevices"
+                :key="device.code"
+                type="button"
+                class="acp-option"
+                :class="{ selected: deviceCode === device.code }"
+                role="menuitemradio"
+                :aria-checked="deviceCode === device.code"
+                @click="selectDeviceScope(device.code)"
+              >
+                <i class="acp-dot" :class="device.status" />
+                <span class="acp-main">
+                  <strong>{{ device.name }}</strong>
+                  <small class="mono">{{ device.code }}</small>
+                </span>
+                <el-icon v-if="deviceCode === device.code" class="acp-check"><Check /></el-icon>
+              </button>
+            </div>
+          </template>
+
+          <!-- Context Reference Popover -->
+          <template v-else-if="openComposerMenu === 'context'">
+            <div class="acp-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="contextTab === 'alerts'"
+                @click="contextTab = 'alerts'"
+              >
+                越限告警 <em class="mono">{{ contextAlerts.length }}</em>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="contextTab === 'devices'"
+                @click="contextTab = 'devices'"
+              >
+                设备工况 <em class="mono">{{ analysisDevices.length }}</em>
+              </button>
+            </div>
+
+            <div v-if="contextTab === 'alerts'" class="acp-scroll">
+              <p v-if="!contextAlerts.length" class="acp-empty">
+                当前权限范围内暂无越限告警
+              </p>
+              <button
+                v-for="al in contextAlerts"
+                :key="al.id"
+                type="button"
+                class="acp-option"
+                @click="attachAlertContext(al)"
+              >
+                <i class="acp-dot" :class="al.severity" />
+                <span class="acp-main">
+                  <strong>{{ al.title }}</strong>
+                  <small class="mono">{{ al.deviceName }} · {{ alertMetricSummary(al) }} · {{ formatTick(Date.parse(al.occurredAt)) }}</small>
+                </span>
+              </button>
+            </div>
+
+            <div v-else class="acp-scroll">
+              <p v-if="!analysisDevices.length" class="acp-empty">
+                暂无可分析的授权设备
+              </p>
+              <button
+                v-for="dev in analysisDevices"
+                :key="dev.code"
+                type="button"
+                class="acp-option"
+                @click="attachDeviceContext(dev)"
+              >
+                <i class="acp-dot" :class="dev.status" />
+                <span class="acp-main">
+                  <strong>{{ dev.name }}</strong>
+                  <small class="mono">{{ dev.code }} · {{ statusText[dev.status] }} · {{ primaryReading(dev) }}</small>
+                </span>
+              </button>
+            </div>
+          </template>
+
+          <!-- Reasoning Mode Popover -->
+          <template v-else>
+            <div class="acp-caption">推理思考强度</div>
+            <div class="acp-scroll">
+              <button
+                v-for="mode in reasoningOptions"
+                :key="mode.value"
+                type="button"
+                class="acp-option"
+                :class="{ selected: reasoningLevel === mode.value }"
+                role="menuitemradio"
+                :aria-checked="reasoningLevel === mode.value"
+                @click="pickReasoning(mode.value)"
+              >
+                <span class="acp-main">
+                  <strong>{{ mode.title }}</strong>
+                  <small>{{ mode.description }}</small>
+                </span>
+                <el-icon v-if="reasoningLevel === mode.value" class="acp-check"><Check /></el-icon>
+              </button>
+            </div>
+          </template>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- ==================== TRASH DRAWER ==================== -->
     <el-drawer
@@ -655,7 +653,10 @@ const deviceCode = ref('');
 const atBottom = ref(true);
 
 const composerMenusRef = ref<HTMLElement>();
+const popoverElRef = ref<HTMLElement>();
 const openComposerMenu = ref<'scope' | 'context' | 'reasoning' | null>(null);
+const popoverDirection = ref<'up' | 'down'>('up');
+const popoverStyle = ref<Record<string, string>>({});
 const contextTab = ref<'alerts' | 'devices'>('alerts');
 
 const loading = ref(false);
@@ -876,7 +877,14 @@ const dateLabel = (value: string) =>
     new Date(value),
   );
 
-function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning') {
+function alertMetricSummary(al: Alert): string {
+  if (al.value !== undefined && Number.isFinite(al.value)) {
+    return `${formatValue(al.value)} ${al.unit}`;
+  }
+  return `阈值 ${formatValue(al.threshold)} ${al.unit}`;
+}
+
+function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning', event: MouseEvent) {
   if (openComposerMenu.value === kind) {
     openComposerMenu.value = null;
     return;
@@ -884,13 +892,48 @@ function toggleComposerMenu(kind: 'scope' | 'context' | 'reasoning') {
   if (kind === 'context') {
     contextTab.value = contextAlerts.value.length > 0 ? 'alerts' : 'devices';
   }
+  const trigger = event.currentTarget as HTMLElement | null;
+  if (trigger) {
+    const desiredWidth = kind === 'context' ? 360 : kind === 'scope' ? 304 : 272;
+    const rect = trigger.getBoundingClientRect();
+    const pad = 12;
+    const gap = 8;
+    const spaceAbove = rect.top - pad - gap;
+    const spaceBelow = window.innerHeight - rect.bottom - pad - gap;
+    const preferDown = showWelcome.value
+      ? spaceBelow >= 240
+      : spaceAbove < 280 && spaceBelow > spaceAbove;
+    const clampedWidth = Math.min(desiredWidth, window.innerWidth - pad * 2);
+    const left = Math.max(pad, Math.min(rect.left, window.innerWidth - clampedWidth - pad));
+    if (preferDown) {
+      popoverDirection.value = 'down';
+      popoverStyle.value = {
+        top: `${Math.round(rect.bottom + gap)}px`,
+        left: `${Math.round(left)}px`,
+        width: `${Math.round(clampedWidth)}px`,
+        maxHeight: `${Math.max(180, Math.min(360, Math.floor(spaceBelow)))}px`,
+      };
+    } else {
+      popoverDirection.value = 'up';
+      popoverStyle.value = {
+        bottom: `${Math.round(window.innerHeight - rect.top + gap)}px`,
+        left: `${Math.round(left)}px`,
+        width: `${Math.round(clampedWidth)}px`,
+        maxHeight: `${Math.max(180, Math.min(360, Math.floor(spaceAbove)))}px`,
+      };
+    }
+  }
   openComposerMenu.value = kind;
 }
 
 function attachAlertContext(alert: Alert) {
+  const readingPart =
+    alert.value !== undefined && Number.isFinite(alert.value)
+      ? `读数 ${formatValue(alert.value)} ${alert.unit}，`
+      : '';
   attachedContext.value = {
     label: `${alert.deviceCode} · ${formatTick(Date.parse(alert.occurredAt))}`,
-    spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，读数 ${formatValue(alert.value)} ${alert.unit}，阈值 ${formatValue(alert.threshold)} ${alert.unit}`,
+    spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，${readingPart}阈值 ${formatValue(alert.threshold)} ${alert.unit}`,
   };
   if (analysisDevices.value.some((d) => d.code === alert.deviceCode)) {
     deviceCode.value = alert.deviceCode;
@@ -926,9 +969,13 @@ function pickReasoning(value: ReasoningLevel) {
 }
 
 function closeOnOutside(event: PointerEvent) {
-  if (openComposerMenu.value && event.target instanceof Node && !composerMenusRef.value?.contains(event.target)) {
-    openComposerMenu.value = null;
-  }
+  if (!openComposerMenu.value || !(event.target instanceof Node)) return;
+  if (composerMenusRef.value?.contains(event.target) || popoverElRef.value?.contains(event.target)) return;
+  openComposerMenu.value = null;
+}
+
+function closePopoverOnResize() {
+  if (openComposerMenu.value) openComposerMenu.value = null;
 }
 
 function closeOnEscape(event: KeyboardEvent) {
@@ -1462,6 +1509,7 @@ watch(
 onMounted(() => {
   document.addEventListener('pointerdown', closeOnOutside);
   document.addEventListener('keydown', closeOnEscape);
+  window.addEventListener('resize', closePopoverOnResize);
   wideMedia.addEventListener('change', syncWideMedia);
   mobileMedia.addEventListener('change', syncMobileMedia);
   void initialize();
@@ -1471,6 +1519,7 @@ onBeforeUnmount(() => {
   stopped = true;
   document.removeEventListener('pointerdown', closeOnOutside);
   document.removeEventListener('keydown', closeOnEscape);
+  window.removeEventListener('resize', closePopoverOnResize);
   wideMedia.removeEventListener('change', syncWideMedia);
   mobileMedia.removeEventListener('change', syncMobileMedia);
   haltStream();
@@ -1482,3 +1531,157 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped src="./agent-chat.css"></style>
+
+<style>
+.agent-composer-popover {
+  position: fixed;
+  z-index: 2100;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--floating-shadow, 0 14px 36px rgba(15, 25, 40, 0.18));
+}
+.agent-composer-popover .acp-caption {
+  flex: none;
+  padding: 6px 10px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+.agent-composer-popover .acp-tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--inset);
+}
+.agent-composer-popover .acp-tabs button {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+.agent-composer-popover .acp-tabs button[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(20, 32, 46, 0.08);
+}
+.agent-composer-popover .acp-tabs em {
+  font-style: normal;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.agent-composer-popover .acp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.agent-composer-popover .acp-empty {
+  margin: 0;
+  padding: 20px 10px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.agent-composer-popover .acp-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.agent-composer-popover .acp-option:hover {
+  background: var(--inset);
+}
+.agent-composer-popover .acp-option.selected {
+  background: var(--accent-soft);
+}
+.agent-composer-popover .acp-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.agent-composer-popover .acp-main strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-composer-popover .acp-option.selected .acp-main strong {
+  color: var(--accent);
+}
+.agent-composer-popover .acp-main small {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-composer-popover .acp-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--status-normal);
+}
+.agent-composer-popover .acp-dot.warning {
+  background: var(--status-warning);
+}
+.agent-composer-popover .acp-dot.critical {
+  background: var(--status-critical);
+}
+.agent-composer-popover .acp-check {
+  flex: none;
+  color: var(--accent);
+  font-size: 15px;
+}
+.agent-pop-up-enter-active,
+.agent-pop-up-leave-active,
+.agent-pop-down-enter-active,
+.agent-pop-down-leave-active {
+  transition: opacity 0.14s ease, transform 0.16s var(--ease-out);
+}
+.agent-pop-up-enter-from,
+.agent-pop-up-leave-to {
+  opacity: 0;
+  transform: translateY(5px) scale(0.98);
+}
+.agent-pop-down-enter-from,
+.agent-pop-down-leave-to {
+  opacity: 0;
+  transform: translateY(-5px) scale(0.98);
+}
+</style>
