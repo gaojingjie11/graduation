@@ -15,9 +15,7 @@
         :class="{ 'is-active': activePath === '/homePage' }"
         :title="collapsed ? '产线总览' : undefined"
       >
-        <span class="nav-badge badge-home" aria-hidden="true">
-          <el-icon class="nav-icon"><House /></el-icon>
-        </span>
+        <el-icon class="nav-icon"><House /></el-icon>
         <span v-if="!collapsed" class="nav-label">产线总览</span>
       </RouterLink>
 
@@ -38,9 +36,7 @@
             @mouseenter="collapsed ? openFlyout($event, group) : undefined"
             @mouseleave="collapsed ? scheduleCloseFlyout() : undefined"
           >
-            <span class="nav-badge" :class="`badge-${group.key}`" aria-hidden="true">
-              <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
-            </span>
+            <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
             <template v-if="!collapsed">
               <span class="nav-label">{{ group.label }}</span>
               <span
@@ -90,9 +86,7 @@
         :class="{ 'is-active': activePath === '/agent' }"
         :title="collapsed ? 'AI 分析' : undefined"
       >
-        <span class="nav-badge badge-ai" aria-hidden="true">
-          <el-icon class="nav-icon"><Cpu /></el-icon>
-        </span>
+        <el-icon class="nav-icon"><Cpu /></el-icon>
         <span v-if="!collapsed" class="nav-label">AI 分析</span>
       </RouterLink>
     </nav>
@@ -413,6 +407,10 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--ink);
   background: var(--rail-raised);
 }
+.nav-item:hover:not(.is-active) .nav-icon,
+.group-trigger:hover:not(.is-active) .nav-icon {
+  color: var(--ink);
+}
 
 .direct-item.is-active,
 .group-trigger.is-active {
@@ -422,39 +420,23 @@ onBeforeUnmount(() => cancelCloseFlyout());
   font-weight: 630;
   box-shadow: var(--active-shadow);
 }
-.direct-item.is-active .nav-badge,
-.group-trigger.is-active .nav-badge,
-.agent-item.is-active .nav-badge {
-  background: rgba(255, 255, 255, 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+.direct-item.is-active .nav-icon,
+.group-trigger.is-active .nav-icon,
+.agent-item.is-active .nav-icon {
+  color: #ffffff;
 }
 
-.nav-group.has-active:not(.is-open) .group-trigger {
+.nav-group.has-active:not(.is-open) .group-trigger,
+.nav-group.has-active:not(.is-open) .group-trigger .nav-icon {
   color: var(--accent);
   font-weight: 640;
 }
 
-.nav-badge {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 3px rgba(15, 28, 44, 0.16);
-  transition: background 150ms ease, box-shadow 150ms ease;
-}
-/* Apple macOS System Settings icon palette (reserving red/orange strictly for alerts) */
-.badge-home { background: linear-gradient(180deg, #2492ff, #0070e8); }
-.badge-monitor { background: linear-gradient(180deg, #42c9f5, #169bd8); }
-.badge-ops { background: linear-gradient(180deg, #989ea7, #6d737d); }
-.badge-governance { background: linear-gradient(180deg, #42d467, #27ad49); }
-.badge-ai { background: linear-gradient(180deg, #776eff, #564be0); }
-
 .nav-icon {
   flex: none;
-  font-size: 14px;
+  font-size: 16px;
+  color: var(--muted);
+  transition: color var(--motion-fast);
 }
 
 .nav-label {
@@ -479,7 +461,7 @@ onBeforeUnmount(() => cancelCloseFlyout());
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 2px 0 4px 23px;
+  margin: 2px 0 4px 19px;
   padding-left: 10px;
   border-left: 1px solid var(--border-strong);
 }
@@ -548,9 +530,15 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--ink);
   font-weight: 600;
 }
+.agent-item .nav-icon {
+  color: var(--accent);
+}
 .agent-item:hover:not(.is-active) {
   background: var(--rail-raised);
   color: var(--ink);
+}
+.agent-item:hover:not(.is-active) .nav-icon {
+  color: var(--accent);
 }
 .agent-item.is-active {
   border-color: transparent;
@@ -615,10 +603,10 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 .side-compact .alert-dot {
   position: absolute;
-  top: 4px;
-  right: 6px;
-  width: 8px;
-  height: 8px;
+  top: 7px;
+  right: 9px;
+  width: 7.5px;
+  height: 7.5px;
   margin: 0;
   box-shadow: 0 0 0 2px var(--rail);
 }
