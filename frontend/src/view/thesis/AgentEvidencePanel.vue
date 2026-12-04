@@ -76,7 +76,7 @@ watch(
 
 <style scoped>
 .docked-evidence {
-  width: 430px;
+  width: 400px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -90,8 +90,8 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 66px;
-  padding: 12px 18px;
+  height: 52px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -100,17 +100,17 @@ watch(
   height: 30px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-raised);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   color: var(--muted);
   cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
-.close-docked:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.docked-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 20px; scrollbar-width: thin; }
+.close-docked:hover { color: var(--ink); background: var(--inset); }
+.docked-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 20px; scrollbar-width: thin; }
 
-.evidence-heading > span { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; font-weight: 600; }
-.evidence-heading h2 { color: var(--ink); font-size: 16px; margin-top: 3px; font-weight: 700; }
+.evidence-heading h2 { color: var(--ink); font-size: 14.5px; margin: 0; font-weight: 650; }
 
 @keyframes dock-slide {
   from { opacity: 0; transform: translateX(14px); }

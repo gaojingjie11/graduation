@@ -13,14 +13,8 @@
       </div>
 
       <div class="assistant-body">
-        <header class="assistant-label">
-          <div class="assistant-title">
-            <strong>分析助手</strong>
-            <span v-if="task.reasoningLevel" class="reasoning-badge">
-              {{ reasoningLabels[task.reasoningLevel] }}思考
-            </span>
-          </div>
-          <span v-if="!active && task.status !== 'completed' && !task.events.length" class="message-state" :class="task.status">
+        <header v-if="!active && task.status !== 'completed' && !task.events.length" class="assistant-label">
+          <span class="message-state" :class="task.status">
             <i />{{ labels[task.status] }}
           </span>
         </header>
@@ -188,7 +182,6 @@ const labels: Record<TaskStatus, string> = {
   cancelled: '已停止',
   interrupted: '服务中断',
 };
-const reasoningLabels = { low: '快速', medium: '均衡', high: '深度' };
 
 const active = computed(() => ['running', 'cancelling'].includes(props.task.status));
 const parsedPrompt = computed(() => {
@@ -322,32 +315,33 @@ onBeforeUnmount(() => {
 .chat-turn { animation: message-arrive 0.24s var(--ease-out); }
 .chat-turn + .chat-turn { margin-top: 24px; }
 
-.user-message-row { display: flex; justify-content: flex-end; margin-bottom: 14px; }
+.user-message-row { display: flex; justify-content: flex-end; margin-bottom: 18px; }
 .user-message {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(82%, 640px); padding: 11px 16px;
-  background: var(--accent); border: 1px solid var(--accent-hover); border-radius: 16px 16px 4px 16px;
-  color: var(--on-accent, white); font-size: 14px; line-height: 1.7; box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 20%, transparent);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(82%, 620px); padding: 10px 16px;
+  background: var(--inset); border: 1px solid var(--border); border-radius: 18px 18px 4px 18px;
+  color: var(--ink); font-size: 14.5px; line-height: 1.7;
 }
 .user-context-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 13px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
   line-height: 1.6;
 }
 .user-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .assistant-message-row { display: flex; align-items: flex-start; gap: 12px; }
 .assistant-mark {
-  width: 32px; height: 32px; flex: none; display: grid; place-items: center;
-  border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--accent);
+  width: 28px; height: 28px; flex: none; display: grid; place-items: center; margin-top: 2px;
+  border: 1px solid var(--border); border-radius: 50%; background: var(--surface-raised); color: var(--accent);
 }
 .assistant-mark.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 
-.assistant-body { flex: 1; min-width: 0; padding: 3px 0 10px; }
+.assistant-body { flex: 1; min-width: 0; padding: 1px 0 8px; }
 .assistant-label {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   margin-bottom: 10px;
@@ -451,22 +445,22 @@ onBeforeUnmount(() => {
 .message-error .el-icon { margin-top: 3px; }
 .message-note { color: var(--muted); font-size: 13px; }
 
-.message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+.message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; padding-top: 6px; }
 .message-actions button {
-  display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--el-text-color-regular);
-  font: inherit; font-size: 13px; font-weight: 550; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+  border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12.5px; font-weight: 540; cursor: pointer;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
-.message-actions button:hover { border-color: var(--border-strong); background: var(--accent-soft); color: var(--accent); }
+.message-actions button:hover { background: var(--inset); color: var(--ink); }
 .message-actions button.crypto-pill {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 50%, transparent);
   color: var(--accent);
   font-size: 12.5px;
 }
-.message-actions button.crypto-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
-.message-actions time { margin-left: auto; color: var(--muted); font-size: 13px; }
+.message-actions button.crypto-pill:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.message-actions time { margin-left: auto; color: var(--muted); font-size: 12px; }
 
 @keyframes message-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes agent-spin { to { transform: rotate(360deg); } }

@@ -1,171 +1,170 @@
 <template>
-  <div class="agent-workbench">
-    <main class="conversation-stage" :class="{ 'welcome-stage': showWelcome }">
-      <header class="conversation-header">
-        <div class="conversation-header-left">
-          <div ref="switcherRef" class="conversation-switcher-wrap">
-            <button
-              ref="switcherTrigger"
-              type="button"
-              class="conversation-trigger"
-              :class="{ 'is-open': switcherOpen }"
-              :aria-expanded="switcherOpen"
-              aria-haspopup="dialog"
-              aria-label="切换历史会话"
-              @click="toggleSwitcher"
-            >
-              <el-icon class="trigger-chat-icon"><ChatLineSquare /></el-icon>
-              <strong class="trigger-title">{{ conversation?.title || '新建分析会话' }}</strong>
-              <span v-if="selectedId && turns.length" class="trigger-count mono">{{ turns.length }} 轮</span>
-              <span v-else-if="conversations.length && !selectedId" class="trigger-count mono">历史 {{ conversations.length }}</span>
-              <el-icon class="trigger-caret" :class="{ open: switcherOpen }"><ArrowDown /></el-icon>
-            </button>
+  <div class="agent-shell" :class="{ 'sidebar-collapsed': !sidebarOpen }">
+    <button
+      v-if="mobileLayout && sidebarOpen"
+      type="button"
+      class="sidebar-backdrop"
+      aria-label="关闭历史会话栏"
+      @click="sidebarOpen = false"
+    />
 
-            <Transition name="switcher-pop">
-              <section
-                v-if="switcherOpen"
-                class="conversation-popover"
-                role="dialog"
-                aria-label="会话管理"
-              >
-                <header class="switcher-head">
-                  <div class="switcher-tabs" role="tablist">
-                    <button
-                      type="button"
-                      role="tab"
-                      :aria-selected="switcherTab === 'active'"
-                      @click="switcherTab = 'active'"
-                    >
-                      历史会话 <em class="mono">{{ conversations.length }}</em>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      :aria-selected="switcherTab === 'trash'"
-                      @click="switchToTrash"
-                    >
-                      最近删除
-                    </button>
-                  </div>
+    <!-- ==================== SINGLE LEFT SIDEBAR ==================== -->
+    <aside class="chat-sidebar" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
+      <header class="sidebar-top">
+        <RouterLink to="/homePage" class="sidebar-brand" title="返回热轧智维平台">
+          <ProductMark class="sidebar-mark" />
+          <span class="sidebar-brand-name">热轧智维</span>
+          <span class="sidebar-brand-tag">AI</span>
+        </RouterLink>
+        <button
+          type="button"
+          class="chrome-icon-btn"
+          aria-label="收起侧边栏"
+          title="收起侧边栏"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Fold /></el-icon>
+        </button>
+      </header>
 
-                  <button
-                    v-if="switcherTab === 'active'"
-                    type="button"
-                    class="icon-button small"
-                    :disabled="listLoading"
-                    aria-label="刷新会话列表"
-                    title="刷新会话列表"
-                    @click="refreshList"
-                  >
-                    <el-icon :class="{ spinning: listLoading }"><Refresh /></el-icon>
-                  </button>
-                </header>
+      <div class="sidebar-action">
+        <button
+          type="button"
+          class="new-chat-btn"
+          :disabled="sending"
+          @click="newConversation"
+        >
+          <el-icon><Plus /></el-icon>
+          <span>开启新对话</span>
+        </button>
+      </div>
 
-                <div v-if="switcherTab === 'active'" class="switcher-body" role="tabpanel" aria-label="历史会话">
-                  <p v-if="!conversations.length" class="rail-empty">
-                    {{ listLoading ? '正在加载会话…' : '暂无历史会话记录' }}
-                  </p>
-                  <div
-                    v-for="item in conversations"
-                    :key="item.id"
-                    class="conversation-row"
-                    :class="{ selected: selectedId === item.id }"
-                  >
-                    <button
-                      type="button"
-                      class="conversation-item"
-                      :title="item.title"
-                      :aria-current="selectedId === item.id ? 'true' : undefined"
-                      :disabled="sending"
-                      @click="pickConversation(item.id)"
-                    >
-                      <div class="conversation-title">
-                        <el-icon><ChatLineSquare /></el-icon>
-                        <strong>{{ item.title }}</strong>
-                      </div>
-                      <div class="conversation-meta">
-                        <span class="mono">{{ dateLabel(item.updatedAt) }}</span>
-                        <span v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'" class="conversation-running">
-                          <i />分析中
-                        </span>
-                        <span v-else>{{ item.readOnly ? '只读' : `${item.turnCount} 轮` }}</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      class="conversation-delete"
-                      :aria-label="'删除会话：' + item.title"
-                      title="移至最近删除"
-                      :disabled="deleting === item.id || sending"
-                      @click="removeConversation(item)"
-                    >
-                      <el-icon><Delete /></el-icon>
-                    </button>
-                  </div>
-                </div>
+      <div class="sidebar-list-head">
+        <span>历史对话</span>
+        <button
+          type="button"
+          class="sidebar-mini-btn"
+          :disabled="listLoading"
+          aria-label="刷新对话列表"
+          title="刷新对话列表"
+          @click="refreshList"
+        >
+          <el-icon :class="{ spinning: listLoading }"><Refresh /></el-icon>
+        </button>
+      </div>
 
-                <div v-else v-loading="trashLoading" class="switcher-body trash-body" role="tabpanel" aria-label="最近删除">
-                  <el-alert v-if="trashError" :title="trashError" type="error" :closable="false" class="trash-alert">
-                    <el-button size="small" @click="loadTrash">重试</el-button>
-                  </el-alert>
-                  <div v-if="restoredNotice" class="trash-restored">
-                    <span>已恢复「{{ restoredNotice.title }}」</span>
-                    <button type="button" @click="openRestored(restoredNotice.id)">立即打开 →</button>
-                  </div>
-                  <p v-if="!trashLoading && !trashError && !deletedConversations.length" class="rail-empty">
-                    暂无已删除会话
-                  </p>
-                  <div v-for="item in deletedConversations" :key="item.id" class="trash-item">
-                    <div>
-                      <strong>{{ item.title }}</strong>
-                      <p class="mono">{{ item.turnCount }} 轮对话 · {{ dateLabel(item.deletedAt || item.updatedAt) }}</p>
-                    </div>
-                    <el-button
-                      size="small"
-                      type="primary"
-                      plain
-                      :loading="restoring === item.id"
-                      @click="recoverConversation(item)"
-                    >
-                      恢复
-                    </el-button>
-                  </div>
-                </div>
-              </section>
-            </Transition>
-          </div>
+      <nav class="sidebar-history" aria-label="历史会话列表">
+        <p v-if="!conversations.length" class="sidebar-empty">
+          {{ listLoading ? '正在加载对话…' : '暂无历史对话' }}
+        </p>
 
-          <button
-            type="button"
-            class="header-new-btn"
-            :disabled="sending"
-            aria-label="新建会话"
-            title="开启新的分析会话"
-            @click="newConversation"
+        <section v-for="group in groupedConversations" :key="group.label" class="history-group">
+          <h3 class="history-group-label">{{ group.label }}</h3>
+          <div
+            v-for="item in group.items"
+            :key="item.id"
+            class="history-row"
+            :class="{ selected: selectedId === item.id }"
           >
-            <el-icon><EditPen /></el-icon>
-            <span>新建会话</span>
-          </button>
+            <button
+              type="button"
+              class="history-item"
+              :title="item.title"
+              :aria-current="selectedId === item.id ? 'true' : undefined"
+              :disabled="sending"
+              @click="pickConversation(item.id)"
+            >
+              <span class="history-title">{{ item.title }}</span>
+              <span
+                v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'"
+                class="history-running-dot"
+                title="正在分析"
+              />
+              <span v-else-if="item.readOnly" class="history-readonly">只读</span>
+            </button>
+            <button
+              type="button"
+              class="history-delete"
+              :aria-label="'删除对话：' + item.title"
+              title="删除对话"
+              :disabled="deleting === item.id || sending"
+              @click="removeConversation(item)"
+            >
+              <el-icon><Delete /></el-icon>
+            </button>
+          </div>
+        </section>
+      </nav>
 
-          <span v-if="deviceCode" class="scope-pill" :title="`当前聚焦设备：${scopeName}`">
-            <el-icon><Aim /></el-icon>
-            <span>{{ scopeName }}</span>
-          </span>
+      <footer class="sidebar-footer">
+        <button type="button" class="sidebar-foot-item" @click="openTrash">
+          <el-icon><Delete /></el-icon>
+          <span>最近删除</span>
+        </button>
+
+        <RouterLink to="/homePage" class="sidebar-foot-item return-link">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回运维平台</span>
+        </RouterLink>
+
+        <div class="sidebar-user-row">
+          <RouterLink to="/profile" class="sidebar-user" title="个人中心">
+            <span class="user-avatar">
+              <img v-if="activeAvatarURL" :src="activeAvatarURL" alt="" />
+              <template v-else>{{ accountName.slice(0, 1) }}</template>
+            </span>
+            <span class="user-name">{{ accountName }}</span>
+          </RouterLink>
+          <ThemeSwitch class="sidebar-theme-switch" />
+        </div>
+      </footer>
+    </aside>
+
+    <!-- ==================== MAIN CHAT STAGE ==================== -->
+    <main class="chat-stage" :class="{ 'is-welcome': showWelcome }">
+      <header class="chat-topbar" :class="{ 'has-border': !showWelcome }">
+        <div class="topbar-left">
+          <template v-if="!sidebarOpen">
+            <button
+              type="button"
+              class="chrome-icon-btn"
+              aria-label="展开侧边栏"
+              title="展开侧边栏"
+              @click="sidebarOpen = true"
+            >
+              <el-icon><Expand /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="chrome-icon-btn"
+              :disabled="sending"
+              aria-label="开启新对话"
+              title="开启新对话"
+              @click="newConversation"
+            >
+              <el-icon><EditPen /></el-icon>
+            </button>
+          </template>
+
+          <h1 v-if="selectedId && conversation?.title" class="topbar-title" :title="conversation.title">
+            {{ conversation.title }}
+          </h1>
         </div>
 
-        <div class="header-right">
-          <span v-if="status" class="model-status" :title="`当前推理模型：${status.model}`">
-            <i />
-            <span class="mono">{{ status.model }}</span>
+        <div class="topbar-right">
+          <span v-if="status" class="topbar-model mono" :title="`当前推理模型：${status.model}`">
+            <i />{{ status.model }}
           </span>
-          <RouterLink class="memory-button subtle-link" to="/operations">
-            <el-icon><DocumentChecked /></el-icon>
-            <span>运维协同</span>
-          </RouterLink>
-          <button v-if="selectedId" type="button" class="memory-button" @click="openMemory">
+          <button
+            v-if="selectedId && turns.length"
+            type="button"
+            class="topbar-memory-btn"
+            title="查看会话短期记忆与长期归档"
+            @click="openMemory"
+          >
             <span v-if="hasCompressedContext" class="memory-active-dot" />
             <el-icon><Collection /></el-icon>
-            <span>会话记忆</span>
+            <span>记忆</span>
           </button>
         </div>
       </header>
@@ -179,180 +178,254 @@
         <button type="button" @click="resumeStream">重新连接</button>
       </div>
 
-      <div ref="messageViewport" class="message-viewport" @scroll="onScroll">
-        <div v-if="loading" class="chat-loading" aria-label="正在加载会话">
-          <span /><span /><span />
+      <div class="chat-body" :class="{ 'welcome-body': showWelcome }">
+        <!-- WELCOME HERO -->
+        <section v-if="showWelcome" class="welcome-hero">
+          <ProductMark class="welcome-mark" />
+          <h2>有什么可以帮你？</h2>
+        </section>
+
+        <!-- ACTIVE CONVERSATION STREAM -->
+        <div v-else ref="messageViewport" class="message-viewport" @scroll="onScroll">
+          <div v-if="loading" class="chat-loading" aria-label="正在加载会话">
+            <span /><span /><span />
+          </div>
+
+          <div v-else class="conversation-messages" role="log" aria-label="对话消息">
+            <AgentMessage
+              v-for="task in turns"
+              :key="task.id"
+              :task="task"
+              :read-only="conversation?.readOnly"
+              @inspect="(tab, reference) => inspect(task, tab, reference)"
+              @retry="retryQuestion(task)"
+            />
+          </div>
         </div>
 
-        <div v-else-if="!turns.length" class="conversation-welcome">
-          <h2>想查什么？</h2>
+        <!-- COMPOSER (SINGLE INSTANCE FOR BOTH WELCOME & ACTIVE CHAT) -->
+        <div ref="composerArea" class="composer-dock" :class="{ centered: showWelcome }">
+          <button
+            v-if="!showWelcome && !atBottom && turns.length"
+            type="button"
+            class="latest-message"
+            @click="scrollLatest(true)"
+          >
+            <el-icon><Bottom /></el-icon>回到底部
+          </button>
 
-          <div class="welcome-prompts" aria-label="常用问题">
-            <button v-for="item in suggestions" :key="item.title" type="button" @click="useSuggestion(item.prompt, item.deviceCode)">
+          <div v-if="conversation?.readOnly" class="chat-composer chat-read-only">
+            <span>此对话为只读归档记录，请开启新对话按当前权限继续分析。</span>
+            <button type="button" class="readonly-new-btn" @click="newConversation">开启新对话</button>
+          </div>
+
+          <div v-else class="chat-composer" :class="{ 'composer-busy': currentTask }">
+            <div v-if="attachedContext" class="composer-context-bar">
+              <span class="context-chip" :title="attachedContext.spec">
+                <el-icon class="context-chip-icon"><Aim /></el-icon>
+                <span class="context-chip-label mono">{{ attachedContext.label }}</span>
+                <button
+                  type="button"
+                  class="context-chip-remove"
+                  aria-label="移除关联工况"
+                  @click="attachedContext = undefined"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+
+            <el-input
+              ref="composerInput"
+              v-model="question"
+              type="textarea"
+              :autosize="{ minRows: showWelcome ? 2 : 1, maxRows: 7 }"
+              maxlength="4000"
+              resize="none"
+              :disabled="sending"
+              aria-label="输入分析问题"
+              :placeholder="turns.length ? '继续追问…（Enter 发送，Shift + Enter 换行）' : '给热轧智维 AI 发送消息…（Enter 发送，Shift + Enter 换行）'"
+              @keydown="composerKeydown"
+            />
+
+            <div class="chat-composer-bottom">
+              <div ref="composerMenusRef" class="composer-pills">
+                <!-- Device Focus Pill -->
+                <div class="pill-menu-anchor">
+                  <button
+                    type="button"
+                    class="composer-pill"
+                    :class="{ active: !!deviceCode, open: openComposerMenu === 'scope' }"
+                    :disabled="sending || loading"
+                    :aria-expanded="openComposerMenu === 'scope'"
+                    title="选择本轮聚焦分析的设备范围（不影响当前会话）"
+                    @click="toggleComposerMenu('scope')"
+                  >
+                    <el-icon><Aim /></el-icon>
+                    <span class="pill-text">{{ scopePillLabel }}</span>
+                    <el-icon class="pill-caret"><ArrowDown /></el-icon>
+                  </button>
+
+                  <Transition name="menu-pop">
+                    <div
+                      v-if="openComposerMenu === 'scope'"
+                      class="composer-popover scope-popover"
+                      role="menu"
+                      aria-label="选择本轮关注设备"
+                    >
+                      <div class="popover-caption">本轮分析范围 · 切换不新建会话</div>
+                      <div class="popover-scroll">
+                        <button
+                          type="button"
+                          class="popover-option"
+                          :class="{ selected: deviceCode === '' }"
+                          role="menuitemradio"
+                          :aria-checked="deviceCode === ''"
+                          @click="selectDeviceScope('')"
+                        >
+                          <span class="opt-main">
+                            <strong>全部授权设备</strong>
+                            <small>自动按需协同检索全部可分析设备</small>
+                          </span>
+                          <el-icon v-if="deviceCode === ''" class="opt-check"><Check /></el-icon>
+                        </button>
+
+                        <button
+                          v-for="device in analysisDevices"
+                          :key="device.code"
+                          type="button"
+                          class="popover-option"
+                          :class="{ selected: deviceCode === device.code }"
+                          role="menuitemradio"
+                          :aria-checked="deviceCode === device.code"
+                          @click="selectDeviceScope(device.code)"
+                        >
+                          <i class="scope-dot" :class="device.status" />
+                          <span class="opt-main">
+                            <strong>{{ device.name }}</strong>
+                            <small class="mono">{{ device.code }}</small>
+                          </span>
+                          <el-icon v-if="deviceCode === device.code" class="opt-check"><Check /></el-icon>
+                        </button>
+                      </div>
+                    </div>
+                  </Transition>
+                </div>
+
+                <!-- Reasoning Mode Pill -->
+                <div class="pill-menu-anchor">
+                  <button
+                    type="button"
+                    class="composer-pill"
+                    :class="{
+                      active: reasoningLevel === 'high',
+                      subtle: reasoningLevel === 'medium',
+                      open: openComposerMenu === 'reasoning',
+                    }"
+                    :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
+                    :aria-expanded="openComposerMenu === 'reasoning'"
+                    title="调节分析推理深度"
+                    @click="toggleComposerMenu('reasoning')"
+                  >
+                    <el-icon><Cpu /></el-icon>
+                    <span class="pill-text">{{ activeReasoningLabel }}</span>
+                    <el-icon class="pill-caret"><ArrowDown /></el-icon>
+                  </button>
+
+                  <Transition name="menu-pop">
+                    <div
+                      v-if="openComposerMenu === 'reasoning'"
+                      class="composer-popover reasoning-popover"
+                      role="menu"
+                      aria-label="选择思考强度"
+                    >
+                      <div class="popover-caption">推理思考强度</div>
+                      <button
+                        v-for="mode in reasoningOptions"
+                        :key="mode.value"
+                        type="button"
+                        class="popover-option"
+                        :class="{ selected: reasoningLevel === mode.value }"
+                        role="menuitemradio"
+                        :aria-checked="reasoningLevel === mode.value"
+                        @click="pickReasoning(mode.value)"
+                      >
+                        <span class="opt-main">
+                          <strong>{{ mode.title }}</strong>
+                          <small>{{ mode.description }}</small>
+                        </span>
+                        <el-icon v-if="reasoningLevel === mode.value" class="opt-check"><Check /></el-icon>
+                      </button>
+                    </div>
+                  </Transition>
+                </div>
+              </div>
+
+              <div class="composer-submit">
+                <button
+                  v-if="currentTask"
+                  type="button"
+                  class="circle-stop-btn"
+                  :disabled="cancelling || currentTask.status === 'cancelling'"
+                  aria-label="停止生成"
+                  title="停止生成"
+                  @click="cancel"
+                >
+                  <span />
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="circle-send-btn"
+                  :disabled="question.trim().length < 2 || sending || loading"
+                  aria-label="发送消息"
+                  title="发送消息 (Enter)"
+                  @click="submit"
+                >
+                  <el-icon v-if="sending" class="spinning"><Loading /></el-icon>
+                  <el-icon v-else><Top /></el-icon>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p v-if="sendError" class="composer-error" role="alert">{{ sendError }}</p>
+        </div>
+
+        <!-- WELCOME SUGGESTIONS BELOW COMPOSER -->
+        <section v-if="showWelcome" class="welcome-below">
+          <div class="welcome-prompts" aria-label="快捷分析问题">
+            <button
+              v-for="item in suggestions"
+              :key="item.title"
+              type="button"
+              class="prompt-pill"
+              @click="useSuggestion(item.prompt, item.deviceCode)"
+            >
               <el-icon class="prompt-icon"><component :is="item.icon" /></el-icon>
               <span>{{ item.title }}</span>
-              <el-icon class="prompt-go" aria-hidden="true"><Plus /></el-icon>
             </button>
           </div>
 
-          <section v-if="abnormalDevices.length" class="triage-strip" aria-labelledby="triage-title">
-            <h3 id="triage-title">异常设备</h3>
-            <div class="triage-chips">
-              <button
-                v-for="item in abnormalDevices"
-                :key="item.code"
-                type="button"
-                class="triage-chip"
-                :aria-label="item.name + '，' + statusText[item.status]"
-                :title="statusText[item.status] + ' · ' + primaryReading(item)"
-                @click="triageDevice(item)"
-              >
-                <i class="scope-dot" :class="item.status" aria-hidden="true" />
-                <span>{{ item.name }}</span>
-              </button>
-            </div>
-          </section>
-        </div>
-
-        <div v-else class="conversation-messages" role="log" aria-label="对话消息">
-          <AgentMessage
-            v-for="task in turns"
-            :key="task.id"
-            :task="task"
-            :read-only="conversation?.readOnly"
-            @inspect="(tab, reference) => inspect(task, tab, reference)"
-            @retry="retryQuestion(task)"
-          />
-        </div>
-      </div>
-
-      <div ref="composerArea" class="composer-area">
-        <button v-if="!atBottom && turns.length" type="button" class="latest-message" @click="scrollLatest(true)">
-          <el-icon><Bottom /></el-icon>回到最新
-        </button>
-
-        <div v-if="conversation?.readOnly" class="chat-composer chat-read-only">
-          <span>此会话保留供查阅。请新建会话，按当前权限继续分析。</span>
-          <button type="button" class="send-message" @click="newConversation">新建会话</button>
-        </div>
-
-        <div v-else class="chat-composer" :class="{ 'composer-busy': currentTask }">
-          <div v-if="attachedContext" class="composer-context-bar">
-            <span class="context-chip" :title="attachedContext.spec">
-              <el-icon class="context-chip-icon"><Aim /></el-icon>
-              <span class="context-chip-label mono">{{ attachedContext.label }}</span>
-              <button
-                type="button"
-                class="context-chip-remove"
-                aria-label="移除关联工况"
-                @click="attachedContext = undefined"
-              >
-                ×
-              </button>
-            </span>
+          <div v-if="abnormalDevices.length" class="triage-strip" aria-label="当前异常设备">
+            <span class="triage-label">当前异常：</span>
+            <button
+              v-for="item in abnormalDevices"
+              :key="item.code"
+              type="button"
+              class="triage-chip"
+              :title="statusText[item.status] + ' · ' + primaryReading(item)"
+              @click="triageDevice(item)"
+            >
+              <i class="scope-dot" :class="item.status" aria-hidden="true" />
+              <span>{{ item.name }}</span>
+            </button>
           </div>
-
-          <el-input
-            ref="composerInput"
-            v-model="question"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 5 }"
-            maxlength="4000"
-            resize="none"
-            :disabled="sending"
-            aria-label="输入分析问题"
-            :placeholder="turns.length ? '继续追问…' : '输入分析问题…'"
-            @keydown="composerKeydown"
-          />
-
-          <div class="chat-composer-bottom">
-            <div class="composer-scope">
-              <el-select
-                :model-value="deviceCode"
-                :empty-values="[null, undefined]"
-                :disabled="sending || loading"
-                aria-label="选择当轮关注范围"
-                @change="changeDeviceScope"
-              >
-                <template #prefix><el-icon><Aim /></el-icon></template>
-                <template #header>
-                  <span class="scope-menu-hint">只影响本轮分析，默认覆盖全部授权设备</span>
-                </template>
-                <el-option value="" label="全部授权设备" />
-                <el-option v-for="device in analysisDevices" :key="device.code" :value="device.code" :label="`${device.name} (${device.code})`">
-                  <span class="scope-option">
-                    <i class="scope-dot" :class="device.status" />
-                    <span>{{ device.name }}</span>
-                    <small class="mono">{{ device.code }}</small>
-                  </span>
-                </el-option>
-              </el-select>
-            </div>
-
-            <div class="send-controls">
-              <div
-                class="reasoning-segmented"
-                role="group"
-                aria-label="选择思考强度"
-                :class="{ disabled: (status && !status.supportsThinking) || !!currentTask || sending }"
-              >
-                <span class="reasoning-label">思考</span>
-                <button
-                  v-for="mode in reasoningOptions"
-                  :key="mode.value"
-                  type="button"
-                  :disabled="(status && !status.supportsThinking) || !!currentTask || sending"
-                  :aria-pressed="reasoningLevel === mode.value"
-                  :aria-label="mode.title"
-                  :title="`${mode.title}：${mode.description}`"
-                  @click="setReasoning(mode.value)"
-                >
-                  {{ mode.shortLabel }}
-                </button>
-              </div>
-
-              <button
-                v-if="currentTask"
-                type="button"
-                class="stop-message"
-                :disabled="cancelling || currentTask.status === 'cancelling'"
-                aria-label="停止生成"
-                @click="cancel"
-              >
-                <span />停止
-              </button>
-              <button
-                v-else
-                type="button"
-                class="send-message"
-                :disabled="question.trim().length < 2 || sending || loading"
-                aria-label="发送消息"
-                @click="submit"
-              >
-                <el-icon v-if="sending" class="spinning"><Loading /></el-icon>
-                <el-icon v-else><Top /></el-icon>
-                <span>{{ sending ? '发送中' : '发送' }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="!conversation?.readOnly" class="composer-footnote">
-          <span>Enter 发送 · Shift + Enter 换行</span>
-        </div>
-        <p v-if="sendError" class="composer-error" role="alert">{{ sendError }}</p>
+        </section>
       </div>
     </main>
 
-    <AgentMemoryPanel
-      v-model="memoryOpen"
-      :memory="memory"
-      :loading="memoryLoading"
-      :error="memoryError"
-      @reference="openMemoryReference"
-      @retry="openMemory"
-    />
-
+    <!-- ==================== RIGHT EVIDENCE PANEL ==================== -->
     <AgentEvidencePanel
       v-model="panelOpen"
       :docked="dockedEvidence"
@@ -363,6 +436,52 @@
       :initial-tab="panelTab"
       @retry="retryEvidence"
     />
+
+    <!-- ==================== MEMORY DRAWER ==================== -->
+    <AgentMemoryPanel
+      v-model="memoryOpen"
+      :memory="memory"
+      :loading="memoryLoading"
+      :error="memoryError"
+      @reference="openMemoryReference"
+      @retry="openMemory"
+    />
+
+    <!-- ==================== TRASH DRAWER ==================== -->
+    <el-drawer
+      v-model="trashOpen"
+      title="最近删除的对话"
+      size="min(460px, 100vw)"
+      append-to-body
+    >
+      <div v-loading="trashLoading" class="trash-drawer-body">
+        <el-alert v-if="trashError" :title="trashError" type="error" :closable="false" class="trash-alert">
+          <el-button size="small" @click="loadTrash">重试</el-button>
+        </el-alert>
+        <div v-if="restoredNotice" class="trash-restored">
+          <span>已恢复「{{ restoredNotice.title }}」</span>
+          <button type="button" @click="openRestored(restoredNotice.id)">立即打开 →</button>
+        </div>
+        <p v-if="!trashLoading && !trashError && !deletedConversations.length" class="trash-empty">
+          暂无已删除的对话记录
+        </p>
+        <div v-for="item in deletedConversations" :key="item.id" class="trash-item">
+          <div>
+            <strong>{{ item.title }}</strong>
+            <p class="mono">{{ item.turnCount }} 轮对话 · {{ dateLabel(item.deletedAt || item.updatedAt) }}</p>
+          </div>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="restoring === item.id"
+            @click="recoverConversation(item)"
+          >
+            恢复
+          </el-button>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -374,22 +493,34 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Aim,
   ArrowDown,
+  ArrowLeft,
   Bottom,
-  ChatLineSquare,
+  Check,
   Collection,
+  Cpu,
   DataAnalysis,
   DataLine,
   Delete,
   Document,
-  DocumentChecked,
   EditPen,
+  Expand,
+  Fold,
   Loading,
+  Plus,
   Refresh,
   Top,
-  Plus,
   TrendCharts,
 } from '@element-plus/icons-vue';
-import { deviceAllows, getDevices, permission, type Device } from '../../api/thesis';
+import {
+  activeAvatarURL,
+  activeSession,
+  deviceAllows,
+  getDevices,
+  getSession,
+  loadProfileAvatar,
+  permission,
+  type Device,
+} from '../../api/thesis';
 import {
   agentError,
   cancelAgentTask,
@@ -410,6 +541,8 @@ import {
   type ConversationMemory,
   type ReasoningLevel,
 } from '../../api/thesis/agent';
+import ProductMark from '../../compoents/identity/ProductMark.vue';
+import ThemeSwitch from '../../compoents/identity/ThemeSwitch.vue';
 import { formatValue, statusText } from './format';
 import AgentMessage from './AgentMessage.vue';
 import AgentMemoryPanel from './AgentMemoryPanel.vue';
@@ -417,8 +550,11 @@ import AgentEvidencePanel from './AgentEvidencePanel.vue';
 
 const route = useRoute();
 const router = useRouter();
-const wideMedia = window.matchMedia('(min-width: 1280px)');
+const wideMedia = window.matchMedia('(min-width: 1360px)');
+const mobileMedia = window.matchMedia('(max-width: 900px)');
 const dockedEvidence = ref(wideMedia.matches);
+const mobileLayout = ref(mobileMedia.matches);
+const sidebarOpen = ref(!mobileMedia.matches);
 
 const conversations = ref<AgentConversation[]>([]);
 const conversation = ref<AgentConversation>();
@@ -429,10 +565,9 @@ const selectedId = ref('');
 const question = ref('');
 const deviceCode = ref('');
 const atBottom = ref(true);
-const switcherRef = ref<HTMLElement>();
-const switcherTrigger = ref<HTMLButtonElement>();
-const switcherOpen = ref(false);
-const switcherTab = ref<'active' | 'trash'>('active');
+
+const composerMenusRef = ref<HTMLElement>();
+const openComposerMenu = ref<'scope' | 'reasoning' | null>(null);
 
 const loading = ref(false);
 const listLoading = ref(false);
@@ -443,6 +578,7 @@ const sendError = ref('');
 const streamError = ref('');
 
 const messageViewport = ref<HTMLElement>();
+const composerArea = ref<HTMLElement>();
 const composerInput = ref<{ focus: () => void }>();
 const panelOpen = ref(false);
 const panelLoading = ref(false);
@@ -453,9 +589,9 @@ const focusReference = ref('');
 
 const reasoningLevel = ref<ReasoningLevel>('medium');
 const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; title: string; description: string; thinkingBudget: number }[] = [
-  { value: 'low', shortLabel: '低', title: '低 · 快速响应', description: '轻量思考，优先响应速度', thinkingBudget: 512 },
-  { value: 'medium', shortLabel: '中', title: '中 · 均衡分析', description: '平衡思考深度与响应时间', thinkingBudget: 2048 },
-  { value: 'high', shortLabel: '高', title: '高 · 深入分析', description: '增加思考预算，适合复杂根因分析', thinkingBudget: 8192 },
+  { value: 'low', shortLabel: '快速', title: '快速响应', description: '轻量思考，优先输出速度', thinkingBudget: 512 },
+  { value: 'medium', shortLabel: '均衡', title: '均衡分析', description: '平衡思考深度与响应速度（默认）', thinkingBudget: 2048 },
+  { value: 'high', shortLabel: '深度思考', title: '深度思考', description: '增加推理预算，适合复杂跨设备根因分析', thinkingBudget: 8192 },
 ];
 const reasoningOptions = computed(() => {
   const profiles = status.value?.reasoningProfiles;
@@ -468,6 +604,13 @@ const reasoningOptions = computed(() => {
   });
 });
 
+const activeReasoningLabel = computed(() => {
+  if (reasoningLevel.value === 'high') return '深度思考';
+  if (reasoningLevel.value === 'low') return '快速响应';
+  return '思考 · 均衡';
+});
+
+const trashOpen = ref(false);
 const deleting = ref('');
 const restoring = ref('');
 const trashLoading = ref(false);
@@ -493,28 +636,53 @@ let panelController: AbortController | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let renderFrame = 0;
 
+const accountName = computed(() => activeSession.value?.name || status.value?.username || '账号');
 const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
 const currentTask = computed(() => turns.value.find(active));
 const showWelcome = computed(() => !turns.value.length && !loading.value && !conversation.value?.readOnly);
-const composerArea = ref<HTMLElement>();
-watch(showWelcome, async (welcome, previous) => {
-  if (welcome || !previous || !turns.value.length || !composerArea.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const composer = composerArea.value;
-  const initial = composer.getBoundingClientRect().top;
-  await nextTick();
-  const offset = initial - composer.getBoundingClientRect().top;
-  if (Math.abs(offset) > 8) composer.animate([{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }],
-    { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
-});
 const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.archivedTurnCount));
 const analysisDevices = computed(() => devices.value.filter((device) => deviceAllows(device, permission.analysis)));
 const abnormalDevices = computed(() => analysisDevices.value.filter((device) => device.status !== 'normal'));
-const scopeName = computed(() => {
-  const code = deviceCode.value;
-  return analysisDevices.value.find((device) => device.code === code)?.name
-    || devices.value.find((device) => device.code === code)?.name
-    || code
-    || '全部授权设备';
+
+const scopePillLabel = computed(() => {
+  if (!deviceCode.value) return '全部授权设备';
+  return (
+    analysisDevices.value.find((device) => device.code === deviceCode.value)?.name ||
+    devices.value.find((device) => device.code === deviceCode.value)?.name ||
+    deviceCode.value
+  );
+});
+
+const shanghaiDayFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function shanghaiDayIndex(iso: string): number {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 0;
+  const parts = shanghaiDayFmt.format(new Date(ms)).split('-').map(Number);
+  return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86_400_000);
+}
+
+const groupedConversations = computed(() => {
+  const todayIdx = shanghaiDayIndex(new Date().toISOString());
+  const buckets: { label: string; items: AgentConversation[] }[] = [
+    { label: '今天', items: [] },
+    { label: '昨天', items: [] },
+    { label: '近 7 天', items: [] },
+    { label: '更早', items: [] },
+  ];
+  for (const item of conversations.value) {
+    const diff = todayIdx - shanghaiDayIndex(item.updatedAt);
+    if (diff <= 0) buckets[0].items.push(item);
+    else if (diff === 1) buckets[1].items.push(item);
+    else if (diff <= 7) buckets[2].items.push(item);
+    else buckets[3].items.push(item);
+  }
+  return buckets.filter((group) => group.items.length > 0);
 });
 
 const suggestions = computed(() => {
@@ -611,33 +779,54 @@ const dateLabel = (value: string) =>
     new Date(value),
   );
 
-function toggleSwitcher() {
-  switcherOpen.value = !switcherOpen.value;
-  if (switcherOpen.value) switcherTab.value = 'active';
+function toggleComposerMenu(kind: 'scope' | 'reasoning') {
+  openComposerMenu.value = openComposerMenu.value === kind ? null : kind;
+}
+
+function selectDeviceScope(code: string) {
+  deviceCode.value = code;
+  openComposerMenu.value = null;
+}
+
+function pickReasoning(value: ReasoningLevel) {
+  setReasoning(value);
+  openComposerMenu.value = null;
 }
 
 function closeOnOutside(event: PointerEvent) {
-  if (switcherOpen.value && event.target instanceof Node && !switcherRef.value?.contains(event.target)) {
-    switcherOpen.value = false;
+  if (openComposerMenu.value && event.target instanceof Node && !composerMenusRef.value?.contains(event.target)) {
+    openComposerMenu.value = null;
   }
 }
 
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !event.defaultPrevented && switcherOpen.value) {
-    switcherOpen.value = false;
-    switcherTrigger.value?.focus();
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  if (openComposerMenu.value) {
+    openComposerMenu.value = null;
+    return;
+  }
+  if (panelOpen.value && dockedEvidence.value) {
+    panelOpen.value = false;
+    return;
+  }
+  if (mobileLayout.value && sidebarOpen.value) {
+    sidebarOpen.value = false;
   }
 }
 
 function pickConversation(id: string) {
   if (sending.value) return;
-  switcherOpen.value = false;
-  switcherTrigger.value?.focus();
+  if (mobileLayout.value) sidebarOpen.value = false;
   if (id !== selectedId.value) void selectConversation(id);
 }
 
 function syncWideMedia(event: MediaQueryListEvent) {
   dockedEvidence.value = event.matches;
+}
+
+function syncMobileMedia(event: MediaQueryListEvent) {
+  mobileLayout.value = event.matches;
+  sidebarOpen.value = !event.matches;
 }
 
 function haltStream() {
@@ -679,6 +868,11 @@ async function initialize() {
   pageError.value = '';
   try {
     const [connection, assets] = await Promise.all([getAgentStatus(), getDevices()]);
+    void getSession()
+      .then((session) => {
+        if (!session.mustChangePassword) void loadProfileAvatar().catch(() => {});
+      })
+      .catch(() => {});
     if (stopped) return;
     status.value = connection;
     devices.value = assets;
@@ -692,6 +886,7 @@ async function initialize() {
     await refreshList();
     if (stopped || route.path !== '/agent') return;
     ready = true;
+
     const presetPrompt = typeof route.query.prompt === 'string' ? route.query.prompt.trim() : '';
     const presetDevice = typeof route.query.device === 'string' ? route.query.device : '';
     const presetCtxLabel = typeof route.query.ctxLabel === 'string' ? route.query.ctxLabel.trim() : '';
@@ -711,10 +906,15 @@ async function initialize() {
       else void submit();
       return;
     }
+
+    // Only auto-open an existing conversation when explicitly specified in the URL.
+    // Opening /agent fresh lands directly on a clean New Chat welcome screen.
     const routeId = typeof route.query.conversation === 'string' ? route.query.conversation : '';
-    const canOpenRecent = !sending.value && !question.value && !deviceCode.value;
-    const id = routeId || selectedId.value || (canOpenRecent ? conversations.value[0]?.id : undefined);
-    if (id) await selectConversation(id, false);
+    if (routeId) {
+      await selectConversation(routeId, false);
+    } else {
+      await nextTick(() => composerInput.value?.focus());
+    }
   } catch (error) {
     if (!stopped) pageError.value = agentError(error);
   }
@@ -722,6 +922,7 @@ async function initialize() {
 
 async function selectConversation(id: string, navigate = true) {
   if (sending.value) return;
+  openComposerMenu.value = null;
   rememberDraft();
   const version = ++selection;
   haltStream();
@@ -761,7 +962,8 @@ async function selectConversation(id: string, navigate = true) {
 }
 
 function newConversation() {
-  switcherOpen.value = false;
+  openComposerMenu.value = null;
+  if (mobileLayout.value) sidebarOpen.value = false;
   rememberDraft();
   selection++;
   haltStream();
@@ -772,7 +974,7 @@ function newConversation() {
   turns.value = [];
   attachedContext.value = undefined;
   question.value = drafts.get('') || '';
-  deviceCode.value = '';
+  deviceCode.value = analysisDevices.value.length === 1 ? analysisDevices.value[0].code : '';
   loading.value = false;
   sendError.value = '';
   streamError.value = '';
@@ -782,10 +984,6 @@ function newConversation() {
   panelOpen.value = false;
   void updateRoute('');
   void nextTick(() => composerInput.value?.focus());
-}
-
-function changeDeviceScope(code: string) {
-  deviceCode.value = code;
 }
 
 function authorizedFocus(code?: string) {
@@ -805,13 +1003,13 @@ function listen(id: string) {
   const controller = new AbortController();
   streamController = controller;
   streamError.value = '';
-  let draftFrame=0;
-  let draftText='';
-  const cancelDraft=()=>{
+  let draftFrame = 0;
+  let draftText = '';
+  const cancelDraft = () => {
     cancelAnimationFrame(draftFrame);
-    draftFrame=0;
+    draftFrame = 0;
   };
-  controller.signal.addEventListener('abort',cancelDraft,{once:true});
+  controller.signal.addEventListener('abort', cancelDraft, { once: true });
   void streamAgentTask(id, controller.signal, (event) => {
     if (stopped || version !== streamVersion) return;
     if (event.type === 'snapshot') {
@@ -820,13 +1018,15 @@ function listen(id: string) {
       scheduleScroll();
       return;
     }
-    draftText=event.text;
-    if (!draftFrame) draftFrame=requestAnimationFrame(()=>{
-      draftFrame=0;
-      const task=turns.value.find(item=>item.id===id);
-      if (task && active(task)) task.draft=draftText;
-      scheduleScroll();
-    });
+    draftText = event.text;
+    if (!draftFrame) {
+      draftFrame = requestAnimationFrame(() => {
+        draftFrame = 0;
+        const task = turns.value.find((item) => item.id === id);
+        if (task && active(task)) task.draft = draftText;
+        scheduleScroll();
+      });
+    }
   })
     .then(() => {
       if (stopped || controller.signal.aborted || version !== streamVersion) return;
@@ -852,6 +1052,7 @@ async function submit() {
     sendError.value = '分析服务尚未连接成功，请稍候或点击上方重试。';
     return;
   }
+  openComposerMenu.value = null;
   sending.value = true;
   sendError.value = '';
   let createdId = '';
@@ -930,7 +1131,7 @@ function setReasoning(value: ReasoningLevel) {
 
 async function removeConversation(item: AgentConversation) {
   try {
-    await ElMessageBox.confirm('会话将移至最近删除，可随时恢复。正在进行的分析会停止。', '删除会话', {
+    await ElMessageBox.confirm('对话将移至最近删除，可随时恢复。正在进行的分析会自动停止。', '删除对话', {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning',
@@ -951,9 +1152,8 @@ async function removeConversation(item: AgentConversation) {
   }
 }
 
-function switchToTrash() {
-  if (switcherTab.value === 'trash') return;
-  switcherTab.value = 'trash';
+function openTrash() {
+  trashOpen.value = true;
   void loadTrash();
 }
 
@@ -987,6 +1187,7 @@ async function recoverConversation(item: AgentConversation) {
 
 function openRestored(id: string) {
   restoredNotice.value = undefined;
+  trashOpen.value = false;
   pickConversation(id);
 }
 
@@ -1031,7 +1232,12 @@ async function scrollLatest(smooth = false) {
   atBottom.value = true;
   await nextTick();
   const el = messageViewport.value;
-  if (el) el.scrollTo({top:el.scrollHeight, behavior:smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'});
+  if (el) {
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+    });
+  }
 }
 
 function scheduleScroll() {
@@ -1044,6 +1250,19 @@ function scheduleScroll() {
 }
 
 async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: string) {
+  const requestedRef = reference || '';
+  // Toggle off cleanly if clicking the same tab/reference button while docked panel is already showing it.
+  if (
+    panelOpen.value &&
+    dockedEvidence.value &&
+    panelTask.value?.id === task.id &&
+    panelTab.value === tab &&
+    focusReference.value === requestedRef &&
+    !reference
+  ) {
+    panelOpen.value = false;
+    return;
+  }
   if (!reference && tab === 'sources' && !(task.evidenceCount ?? task.evidence.length)) {
     reference = task.result.match(/\b(?:H\d+)?E\d+\b/)?.[0];
   }
@@ -1083,10 +1302,23 @@ function retryEvidence() {
 watch(
   () => route.query.conversation,
   (id) => {
-    // Leaving the analysis page also clears the query parameter.
     if (route.path !== '/agent' || !ready || sending.value) return;
     if (typeof id === 'string' && id !== selectedId.value) void selectConversation(id, false);
     else if (id === undefined && selectedId.value) newConversation();
+  },
+);
+
+watch(
+  () => activeSession.value?.accessRevision,
+  async (next, prev) => {
+    if (prev === undefined || next === undefined || next === prev || stopped) return;
+    try {
+      devices.value = await getDevices(true);
+      deviceCode.value = authorizedFocus(deviceCode.value);
+      await refreshList();
+    } catch {
+      /* Session interceptor handles expired sessions. */
+    }
   },
 );
 
@@ -1094,6 +1326,7 @@ onMounted(() => {
   document.addEventListener('pointerdown', closeOnOutside);
   document.addEventListener('keydown', closeOnEscape);
   wideMedia.addEventListener('change', syncWideMedia);
+  mobileMedia.addEventListener('change', syncMobileMedia);
   void initialize();
 });
 
@@ -1102,6 +1335,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', closeOnOutside);
   document.removeEventListener('keydown', closeOnEscape);
   wideMedia.removeEventListener('change', syncWideMedia);
+  mobileMedia.removeEventListener('change', syncMobileMedia);
   haltStream();
   selectionController?.abort();
   panelController?.abort();

@@ -260,7 +260,7 @@ watch(() => route.fullPath, () => {
 });
 const spatialStage = computed(() => route.path === "/homePage");
 const flushWorkspace = computed(() =>
-  route.path === "/agent" || route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
+  route.path === "/replay" || route.path === "/no-access" || route.path.startsWith("/alerts"),
 );
 const viewportWorkspace = computed(() =>
   ["/homePage", "/dataCenter", "/device", "/operations", "/system", "/no-access"].includes(route.path) || route.path.startsWith("/alerts"),
