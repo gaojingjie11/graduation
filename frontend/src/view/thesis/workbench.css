@@ -7,18 +7,18 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Palette B+: Studio Cobalt-Steel Blue — Balanced Saturation */
+  /* Palette Apple Studio Blue — Crisp macOS System Settings Accent */
   --ink: #1a2430;
   --muted: #66778a;
   --border: #e1e7ee;
   --border-strong: #cbd6e2;
-  --accent: #2569b8;
-  --accent-soft: #e9f2fc;
-  --accent-hover: #1d579c;
-  --action: #2569b8;
-  --action-hover: #1d579c;
-  --active-grad: linear-gradient(180deg, #3278c9, #2260aa);
-  --active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 3px 10px rgba(34, 96, 170, 0.28);
+  --accent: #0071e3;
+  --accent-soft: #e8f2ff;
+  --accent-hover: #005ec4;
+  --action: #0071e3;
+  --action-hover: #005ec4;
+  --active-grad: linear-gradient(180deg, #1a88ff, #006ae6);
+  --active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 9px rgba(0, 113, 227, 0.3);
   --danger-soft: #fcf0ee;
   --heat: #c47235;
   --heat-soft: #faf1e8;
@@ -77,13 +77,13 @@
   --board-normal: #4cc29a;
 
   /* Element Plus sync */
-  --el-color-primary: #2569b8;
-  --el-color-primary-light-3: #578ecd;
-  --el-color-primary-light-5: #84b0df;
-  --el-color-primary-light-7: #b3ceec;
-  --el-color-primary-light-8: #cde0f4;
-  --el-color-primary-light-9: #e9f2fc;
-  --el-color-primary-dark-2: #1d579c;
+  --el-color-primary: #0071e3;
+  --el-color-primary-light-3: #4d9cef;
+  --el-color-primary-light-5: #80baf5;
+  --el-color-primary-light-7: #b3d7fa;
+  --el-color-primary-light-8: #cce5fc;
+  --el-color-primary-light-9: #e8f2ff;
+  --el-color-primary-dark-2: #005ec4;
   --el-color-success: #2d8466;
   --el-color-warning: #c47e2a;
   --el-color-danger: #c44747;
@@ -110,13 +110,13 @@ html.dark {
   --muted: #9fb1c4;
   --border: #273648;
   --border-strong: #394d63;
-  --accent: #68a8f0;
-  --accent-soft: #1b3452;
-  --accent-hover: #8dc0f8;
-  --action: #2c74c9;
-  --action-hover: #3884dd;
-  --active-grad: linear-gradient(180deg, #3581d8, #2667b5);
-  --active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 3px 12px rgba(10, 26, 46, 0.48);
+  --accent: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.18);
+  --accent-hover: #6bb2ff;
+  --action: #0a84ff;
+  --action-hover: #2c96ff;
+  --active-grad: linear-gradient(180deg, #2190ff, #0671e6);
+  --active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 3px 12px rgba(10, 132, 255, 0.34);
   --heat: #efb47f;
   --heat-soft: #3a2c26;
   --danger-soft: #3b272c;
@@ -148,10 +148,10 @@ html.dark {
   --floating-shadow: 0 24px 60px rgba(4, 9, 15, 0.56), 0 4px 14px rgba(4, 9, 15, 0.36);
 
   --el-color-primary: var(--accent);
-  --el-color-primary-light-3: #749bc1;
-  --el-color-primary-light-5: #55799b;
-  --el-color-primary-light-7: #3c5974;
-  --el-color-primary-light-8: #2c455d;
+  --el-color-primary-light-3: #4fa4ff;
+  --el-color-primary-light-5: #3476bf;
+  --el-color-primary-light-7: #22538a;
+  --el-color-primary-light-8: #193d66;
   --el-color-primary-light-9: var(--accent-soft);
   --el-color-primary-dark-2: var(--accent-hover);
   --el-color-success: var(--status-normal);
@@ -265,8 +265,8 @@ body { margin: 0; min-width: 320px; background: var(--shell-bg); color: var(--in
     transition: none;
   }
 }
-::selection { background: #dbe7f3; color: #1a3752; }
-html.dark ::selection { background: #2d4b69; color: #f1f7ff; }
+::selection { background: #cde4ff; color: #003f82; }
+html.dark ::selection { background: rgba(10, 132, 255, 0.34); color: #f4f9ff; }
 :focus-visible { outline-color: var(--accent); }
 button, input, textarea, select { font: inherit; }
 #workspace { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin; }

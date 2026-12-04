@@ -46,6 +46,7 @@
               <span
                 v-if="group.hasAlertDot && !isGroupOpen(group.key)"
                 class="alert-dot"
+                :class="{ critical: hasCritical }"
                 :aria-label="`${abnormalCount} 台异常`"
               />
               <el-icon class="group-chevron" :class="{ open: isGroupOpen(group.key) }">
@@ -55,6 +56,7 @@
             <span
               v-else-if="group.hasAlertDot"
               class="alert-dot"
+              :class="{ critical: hasCritical }"
               :aria-label="`${abnormalCount} 台异常`"
             />
           </button>
@@ -71,6 +73,7 @@
               <span
                 v-if="item.to === '/alerts' && abnormalCount > 0"
                 class="alert-dot"
+                :class="{ critical: hasCritical }"
                 :aria-label="`${abnormalCount} 台异常`"
               />
             </RouterLink>
@@ -95,7 +98,7 @@
     </nav>
 
     <div v-if="hasPermission(permission.assets)" class="side-footer" :title="collapsed ? `热轧一线 · ${devices.length} 台授权设备` : undefined">
-      <span class="status-dot" :class="{ warning: abnormalCount > 0 }" aria-hidden="true" />
+      <span class="status-dot" :class="{ warning: abnormalCount > 0 && !hasCritical, critical: hasCritical }" aria-hidden="true" />
       <template v-if="!collapsed">
         <span class="footer-label">热轧一线</span>
         <span class="footer-count mono">{{ devices.length }}</span>
@@ -124,7 +127,7 @@
           @click="closeFlyout"
         >
           <span>{{ item.label }}</span>
-          <span v-if="item.to === '/alerts' && abnormalCount > 0" class="alert-dot" />
+          <span v-if="item.to === '/alerts' && abnormalCount > 0" class="alert-dot" :class="{ critical: hasCritical }" />
         </RouterLink>
       </div>
     </Teleport>
@@ -195,6 +198,9 @@ function persistGroups() {
 
 const abnormalCount = computed(
   () => props.devices.filter((device) => device.status !== "normal").length,
+);
+const hasCritical = computed(
+  () => props.devices.some((device) => device.status === "critical"),
 );
 
 const rawGroups: Omit<NavGroup, "hasAlertDot">[] = [
@@ -419,8 +425,8 @@ onBeforeUnmount(() => cancelCloseFlyout());
 .direct-item.is-active .nav-badge,
 .group-trigger.is-active .nav-badge,
 .agent-item.is-active .nav-badge {
-  background: rgba(255, 255, 255, 0.22);
-  box-shadow: none;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 .nav-group.has-active:not(.is-open) .group-trigger {
@@ -436,14 +442,15 @@ onBeforeUnmount(() => cancelCloseFlyout());
   display: grid;
   place-items: center;
   color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 1px 3px rgba(15, 28, 44, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 3px rgba(15, 28, 44, 0.16);
   transition: background 150ms ease, box-shadow 150ms ease;
 }
-.badge-home { background: linear-gradient(155deg, #4382c8, #2863a8); }
-.badge-monitor { background: linear-gradient(155deg, #3b99ad, #267689); }
-.badge-ops { background: linear-gradient(155deg, #dd8a43, #bd6a26); }
-.badge-governance { background: linear-gradient(155deg, #3ba07a, #267f5f); }
-.badge-ai { background: linear-gradient(155deg, #5d77d4, #415bb5); }
+/* Apple macOS System Settings icon palette (reserving red/orange strictly for alerts) */
+.badge-home { background: linear-gradient(180deg, #2492ff, #0070e8); }
+.badge-monitor { background: linear-gradient(180deg, #42c9f5, #169bd8); }
+.badge-ops { background: linear-gradient(180deg, #989ea7, #6d737d); }
+.badge-governance { background: linear-gradient(180deg, #42d467, #27ad49); }
+.badge-ai { background: linear-gradient(180deg, #776eff, #564be0); }
 
 .nav-icon {
   flex: none;
@@ -505,8 +512,7 @@ onBeforeUnmount(() => cancelCloseFlyout());
   box-shadow: var(--active-shadow);
 }
 .sub-item.is-active .alert-dot {
-  background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.24);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
 }
 
 .sub-label {
@@ -517,13 +523,17 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 
 .alert-dot {
-  width: 6px;
-  height: 6px;
+  width: 7.5px;
+  height: 7.5px;
   margin-left: auto;
   border-radius: 50%;
   flex: none;
-  background: var(--heat);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--heat) 18%, transparent);
+  background: #ff9500;
+  box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.24);
+}
+.alert-dot.critical {
+  background: #ff3b30;
+  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.24);
 }
 
 .agent-divider {
@@ -571,8 +581,12 @@ onBeforeUnmount(() => cancelCloseFlyout());
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-normal) 18%, transparent);
 }
 .status-dot.warning {
-  background: var(--heat);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--heat) 20%, transparent);
+  background: #ff9500;
+  box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.22);
+}
+.status-dot.critical {
+  background: #ff3b30;
+  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.22);
 }
 .footer-label {
   overflow: hidden;
@@ -601,14 +615,15 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 .side-compact .alert-dot {
   position: absolute;
-  top: 5px;
-  right: 7px;
+  top: 4px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
   margin: 0;
   box-shadow: 0 0 0 2px var(--rail);
 }
 .side-compact .group-trigger.is-active .alert-dot {
-  background: #ffffff;
-  box-shadow: 0 0 0 2px var(--action);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
 }
 .side-compact .side-footer {
   flex-direction: column;
@@ -671,7 +686,6 @@ onBeforeUnmount(() => cancelCloseFlyout());
   box-shadow: var(--active-shadow);
 }
 .side-flyout .flyout-link.is-active .alert-dot {
-  background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.24);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
 }
 </style>
