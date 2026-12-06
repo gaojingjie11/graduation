@@ -41,13 +41,18 @@
           <el-table-column type="expand">
             <template #default="{ row }">
               <dl class="audit-detail">
-                <div><dt>任务</dt><dd><code>{{ row.taskId || "—" }}</code></dd></div>
-                <div><dt>凭证指纹</dt><dd><code :title="row.keyId">{{ row.keyId ? row.keyId.slice(0, 16) + "…" : "—" }}</code></dd></div>
-                <div><dt>存储读取</dt><dd>{{ ms(row.timing.storageMs) }}</dd></div>
-                <div><dt>密钥签发</dt><dd>{{ ms(row.timing.keyIssueMs) }}</dd></div>
-                <div><dt>ABE 算法</dt><dd>{{ ms(row.timing.abeAlgoMs) }}</dd></div>
-                <div><dt>ABE 传输</dt><dd>{{ ms(row.timing.abeRpcMs) }}</dd></div>
-                <div><dt>AES 解密</dt><dd>{{ ms(row.timing.aesDecMs) }}</dd></div>
+                <div><dt>任务</dt><dd><code>{{ row.taskId || (row.isSandbox ? "沙箱演练" : "—") }}</code></dd></div>
+                <div><dt>凭证指纹</dt><dd><code :title="row.keyId">{{ row.keyId ? row.keyId.slice(0, 16) + "…" : (row.isSandbox ? "临时试验密钥" : "—") }}</code></dd></div>
+                <template v-if="row.isSandbox && row.decision !== 'DENY_CRYPTO_UNAVAILABLE' && !hasStageTiming(row)">
+                  <div><dt>阶段明细</dt><dd>早期沙箱记录（未采集细分耗时）</dd></div>
+                </template>
+                <template v-else>
+                  <div><dt>存储读取</dt><dd>{{ row.isSandbox && row.timing.storageMs === 0 ? "内存沙箱" : ms(row.timing.storageMs) }}</dd></div>
+                  <div><dt>密钥签发</dt><dd>{{ ms(row.timing.keyIssueMs) }}</dd></div>
+                  <div><dt>ABE 算法</dt><dd>{{ ms(row.timing.abeAlgoMs) }}</dd></div>
+                  <div><dt>ABE 传输</dt><dd>{{ ms(row.timing.abeRpcMs) }}</dd></div>
+                  <div><dt>AES 解密</dt><dd>{{ ms(row.timing.aesDecMs) }}</dd></div>
+                </template>
               </dl>
             </template>
           </el-table-column>
@@ -222,6 +227,8 @@ const actors = ["human", "data", "maintenance"];
 const schemes = ["lattice_rcr_cpabe", "pairing_bsw07"];
 const decisions = ["ALLOW", "DENY_POLICY", "DENY_COLLUSION", "DENY_GCM_AUTH", "DENY_CRYPTO_UNAVAILABLE", "DENY_STORAGE_UNAVAILABLE"];
 const ms = (time: number) => `${time.toFixed(2)} ms`;
+const hasStageTiming = (row: VaultAuditEntry) =>
+  row.timing.storageMs > 0 || row.timing.keyIssueMs > 0 || row.timing.abeAlgoMs > 0 || row.timing.abeRpcMs > 0 || row.timing.aesDecMs > 0;
 const isSize = computed(() => metricKey.value.endsWith("Bytes"));
 const chartUnit = computed(() => {
   if (isSize.value) return "KiB";

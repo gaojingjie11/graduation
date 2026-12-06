@@ -96,9 +96,12 @@ def test_sandbox_scenarios_expose_stepwise_collusion_evidence():
 
     res_a = sandbox.run("A")
     assert res_a["decision"] == "ALLOW" and res_a["subjects"][0]["decrypted"] is True
+    assert res_a["timing"]["storageMs"] == 0.0
+    assert res_a["timing"]["keyIssueMs"] > 0 and res_a["timing"]["abeAlgoMs"] > 0 and res_a["timing"]["aesDecMs"] > 0
 
     res_d = sandbox.run("D")
     assert res_d["decision"] == "DENY_COLLUSION"
+    assert res_d["timing"]["keyIssueMs"] > 0 and res_d["timing"]["abeAlgoMs"] > 0 and res_d["timing"]["aesDecMs"] > 0
     assert len(res_d["subjects"]) == 2
     assert all(not item["policyMatched"] and not item["decrypted"] for item in res_d["subjects"])
     assert res_d["subjects"][0]["oHash"] != res_d["subjects"][1]["oHash"]

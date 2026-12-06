@@ -42,23 +42,32 @@ def run(case: str) -> dict:
         "D": [{"actor:data"}, {CAPABILITY}],
     }[case]
     labels = SUBJECT_LABELS[case]
-    extracted = [
-        extract(pk, authority, f"sandbox_subject_{index}", attributes)
-        for index, attributes in enumerate(subjects, 1)
-    ]
+    extracted = []
+    key_issue_ms = 0.0
+    for index, attributes in enumerate(subjects, 1):
+        t0 = perf_counter()
+        extracted.append(extract(pk, authority, f"sandbox_subject_{index}", attributes))
+        key_issue_ms += (perf_counter() - t0) * 1000
     allowed = []
     subject_views = []
+    abe_algo_ms = 0.0
+    aes_dec_ms = 0.0
     for label, key in zip(labels, extracted):
         o_hash = sha256(key.o.astype("<i8").tobytes()).hexdigest()[:16]
         attrs = sorted(key.components)
         matched = ciphertext.policy.select(set(key.components)) is not None
+        t0 = perf_counter()
         try:
             opened = decaps(PARAMS, ciphertext, key)
         except PolicyDenied:
+            abe_algo_ms += (perf_counter() - t0) * 1000
             allowed.append(False)
             decrypted = False
         else:
+            abe_algo_ms += (perf_counter() - t0) * 1000
+            t1 = perf_counter()
             decrypted = AESGCM(opened).decrypt(nonce, payload, aad) == sample
+            aes_dec_ms += (perf_counter() - t1) * 1000
             allowed.append(decrypted)
         subject_views.append({
             "label": label,
@@ -82,20 +91,32 @@ def run(case: str) -> dict:
         gcm_auth_passed = False
         for base in (key_a, key_b):
             spliced = SubjectKey(base.subject, base.o, mixed_components)
+            t0 = perf_counter()
             recovered = decaps(PARAMS, ciphertext, spliced)
+            abe_algo_ms += (perf_counter() - t0) * 1000
             if recovered == dek:
                 raise ValueError("colluding partial keys recovered DEK")
+            t1 = perf_counter()
             try:
                 AESGCM(recovered).decrypt(nonce, payload, aad)
                 gcm_auth_passed = True
             except InvalidTag:
                 pass
+            finally:
+                aes_dec_ms += (perf_counter() - t1) * 1000
         if gcm_auth_passed:
             raise ValueError("AES-GCM accepted spliced collusion key output")
         # Single-subject positive control proves ciphertext itself is valid.
+        t0 = perf_counter()
         control = extract(pk, authority, "sandbox_control", {"actor:data", CAPABILITY})
+        key_issue_ms += (perf_counter() - t0) * 1000
+        t0 = perf_counter()
         control_dek = decaps(PARAMS, ciphertext, control)
-        if AESGCM(control_dek).decrypt(nonce, payload, aad) != sample:
+        abe_algo_ms += (perf_counter() - t0) * 1000
+        t1 = perf_counter()
+        control_plain = AESGCM(control_dek).decrypt(nonce, payload, aad)
+        aes_dec_ms += (perf_counter() - t1) * 1000
+        if control_plain != sample:
             raise ValueError("the authorized control failed")
         collusion_check = {
             "unionAttributes": union_attrs,
@@ -116,6 +137,13 @@ def run(case: str) -> dict:
         "verified": True,
         "attempts": len(extracted),
         "elapsedMs": (perf_counter() - started) * 1000,
+        "timing": {
+            "storageMs": 0.0,
+            "keyIssueMs": key_issue_ms,
+            "abeAlgoMs": abe_algo_ms,
+            "abeRpcMs": 0.0,
+            "aesDecMs": aes_dec_ms,
+        },
         "subjects": subject_views,
     }
     if collusion_check is not None:

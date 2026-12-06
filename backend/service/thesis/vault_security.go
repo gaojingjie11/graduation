@@ -91,6 +91,7 @@ type VaultSandboxResult struct {
 	Verified       bool                  `json:"verified"`
 	Attempts       int                   `json:"attempts"`
 	ElapsedMS      float64               `json:"elapsedMs"`
+	Timing         VaultTiming           `json:"timing,omitempty"`
 	Subjects       []VaultSandboxSubject `json:"subjects,omitempty"`
 	CollusionCheck *VaultCollusionCheck  `json:"collusionCheck,omitempty"`
 }

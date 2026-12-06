@@ -2,6 +2,7 @@ package thesis
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"time"
 
@@ -68,13 +69,19 @@ func (a *api) securitySandbox(c *gin.Context) {
 	if err != nil {
 		decision = thesis.ErrVaultCrypto.Error()
 	}
+	handlerMS := float64(time.Since(start)) / float64(time.Millisecond)
+	timing := result.Timing
+	if err == nil && result.ElapsedMS > 0 {
+		timing.ABERPC = math.Max(0, handlerMS-result.ElapsedMS)
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
 	defer cancel()
 	if err := auditor.RecordVaultAudit(ctx, thesis.VaultAudit{
 		RequestID: id, Username: currentAccount(c).Username, Actor: "human", Sandbox: true,
 		Revision: currentAccess(c).Revision, Scheme: thesis.LatticeVaultScheme, Decision: decision,
 		Ref:       thesis.VaultRef{ID: "sandbox_" + scenario + "_" + id, Kind: "sandbox", Policy: result.Policy},
-		HandlerMS: float64(time.Since(start)) / float64(time.Millisecond),
+		Timing:    timing,
+		HandlerMS: handlerMS,
 	}); err != nil {
 		fail(c, http.StatusServiceUnavailable, "验证结果未写入审计，请重试")
 		return
