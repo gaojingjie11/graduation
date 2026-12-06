@@ -50,7 +50,7 @@
           <span>噪声 <strong class="mono">σ = {{ view.parameters.noiseSigma }}</strong></span>
           <span>已加密资料 <strong class="mono">{{ view.policies.length }} 份</strong></span>
         </div>
-        <span class="spec-id mono" :title="`参数指纹：${view.paramsId}`">参数 {{ view.paramsId.slice(0, 10) }}</span>
+        <span class="spec-id mono" :title="`参数标识：${view.paramsId}`">{{ view.paramsId }}</span>
       </section>
 
       <!-- ==================== TAB 1: ONE-CLICK SECURITY DEMO ==================== -->
@@ -231,23 +231,38 @@
             </span>
           </div>
 
-          <div class="cond-list" aria-label="属性条件核对清单">
-            <div
-              v-for="(label, idx) in policy.matrix.labels"
-              :key="`${label}-${idx}`"
-              class="cond-row"
+          <div class="clause-grid" aria-label="解密条件核对清单">
+            <section
+              v-for="(clause, cIdx) in policyClauses"
+              :key="cIdx"
+              class="clause-card"
               :class="{
-                'is-used': comparison?.selected.includes(idx),
-                'is-held': keyAttributes.has(label) && !comparison?.selected.includes(idx),
-                'is-missing': selectedKey && !keyAttributes.has(label),
+                'is-ok': selectedKey && clause.satisfied,
+                'is-fail': selectedKey && !clause.satisfied,
               }"
             >
-              <span class="cond-name">{{ attributeLabel(label) }}</span>
-              <span v-if="!selectedKey" class="cond-pill neutral">策略条件</span>
-              <span v-else-if="comparison?.selected.includes(idx)" class="cond-pill used">已具备 · 参与解密</span>
-              <span v-else-if="keyAttributes.has(label)" class="cond-pill held">密钥已具备</span>
-              <span v-else class="cond-pill missing">密钥缺少此项</span>
-            </div>
+              <header class="clause-head">
+                <div class="clause-title">
+                  <span class="clause-idx mono">条件 {{ cIdx + 1 }}</span>
+                  <strong>{{ clause.attrs.length > 1 ? "满足以下任一项即可（或）" : "必须具备此项权限" }}</strong>
+                </div>
+                <span v-if="!selectedKey" class="cond-pill neutral">待试算</span>
+                <span v-else-if="clause.satisfied" class="cond-pill held">已满足</span>
+                <span v-else class="cond-pill missing">未满足</span>
+              </header>
+
+              <div class="clause-items">
+                <div
+                  v-for="item in clause.items"
+                  :key="item.attr"
+                  class="clause-item"
+                  :class="item.state"
+                >
+                  <span class="cond-name">{{ attributeLabel(item.attr) }}</span>
+                  <span class="cond-pill" :class="item.state">{{ item.badge }}</span>
+                </div>
+              </div>
+            </section>
           </div>
 
           <!-- Academic SPM Matrix Collapsed by Default -->
@@ -451,8 +466,47 @@ const groupedPolicies = computed(() => {
 const policy = computed(() => view.value?.policies.find((entry) => entry.resourceId === resourceId.value));
 
 function isSyntheticTestAccount(name: string) {
-  return /^verify[0-9a-z_]+$/i.test(name);
+  return /^(?:verify|smoke|bench|test|ernie_smoke)/i.test(name) || /_[0-9a-f]{8,}(?:_[a-z]+)?$/i.test(name);
 }
+
+interface PolicyClauseItem {
+  attr: string;
+  state: "used" | "held" | "alt" | "missing" | "neutral";
+  badge: string;
+}
+interface PolicyClause {
+  attrs: string[];
+  satisfied: boolean;
+  items: PolicyClauseItem[];
+}
+
+const policyClauses = computed<PolicyClause[]>(() => {
+  const current = policy.value;
+  if (!current) return [];
+  const selectedAttrs = new Set(
+    (comparison.value?.selected ?? []).map((idx) => current.matrix.labels[idx]).filter(Boolean),
+  );
+  // Split top-level AND clauses; each clause is either a single attribute or an OR group "(a OR b)".
+  const rawClauses = current.expression
+    .split(/\s+AND\s+/i)
+    .map((part) => part.trim().replace(/^\((.*)\)$/, "$1").trim())
+    .filter(Boolean);
+
+  return rawClauses.map((clauseText) => {
+    const attrs = clauseText.split(/\s+OR\s+/i).map((a) => a.trim()).filter(Boolean);
+    const heldList = attrs.filter((attr) => keyAttributes.value.has(attr));
+    const satisfied = heldList.length > 0;
+    const isOr = attrs.length > 1;
+    const items: PolicyClauseItem[] = attrs.map((attr) => {
+      if (!selectedKey.value) return { attr, state: "neutral", badge: isOr ? "任选其一" : "必需项" };
+      if (selectedAttrs.has(attr)) return { attr, state: "used", badge: "已具备 · 参与解密" };
+      if (keyAttributes.value.has(attr)) return { attr, state: "held", badge: "已具备" };
+      if (isOr && satisfied) return { attr, state: "alt", badge: "另一项已满足 · 无需此项" };
+      return { attr, state: "missing", badge: isOr ? "未具备（需至少满足其一）" : "密钥缺少此项" };
+    });
+    return { attrs, satisfied, items };
+  });
+});
 
 const comparableKeys = computed(() => {
   const all = view.value?.keys.filter(
@@ -951,32 +1005,89 @@ onMounted(load);
   font-weight: 580;
 }
 
-.cond-list {
+.clause-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
 }
-.cond-row {
+.clause-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-raised);
+  align-content: start;
+}
+.clause-card.is-ok {
+  border-color: color-mix(in srgb, var(--status-normal) 30%, var(--border));
+}
+.clause-card.is-fail {
+  border-color: color-mix(in srgb, var(--status-critical) 34%, var(--border));
+}
+.clause-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 11px 13px;
+}
+.clause-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.clause-title strong {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.clause-idx {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--inset);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 620;
+}
+.clause-items {
+  display: grid;
+  gap: 7px;
+}
+.clause-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
+  border-radius: 9px;
+  background: var(--surface);
 }
-.cond-row.is-used {
+.clause-item.used {
   border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+  background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface));
 }
-.cond-row.is-missing {
-  border-color: color-mix(in srgb, var(--status-critical) 28%, var(--border));
+.clause-item.held {
+  border-color: color-mix(in srgb, var(--status-normal) 30%, var(--border));
+}
+.clause-item.alt {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.72;
+}
+.clause-item.missing {
+  border-color: color-mix(in srgb, var(--status-critical) 34%, var(--border));
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
 }
 .cond-name {
-  font-size: 13.5px;
-  font-weight: 580;
+  font-size: 13px;
+  font-weight: 560;
   color: var(--ink);
+}
+.clause-item.alt .cond-name {
+  color: var(--muted);
+  font-weight: 500;
 }
 .cond-pill {
   flex: none;
@@ -992,6 +1103,11 @@ onMounted(load);
 .cond-pill.held {
   background: color-mix(in srgb, var(--status-normal) 14%, transparent);
   color: var(--status-normal);
+}
+.cond-pill.alt {
+  background: var(--inset);
+  color: var(--muted);
+  font-weight: 500;
 }
 .cond-pill.missing {
   background: var(--danger-soft);
