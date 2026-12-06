@@ -1,13 +1,15 @@
 <template>
   <el-container class="layout" :class="{ 'is-collapsed': effectiveCollapsed, 'is-agent-mode': isAgentRoute }">
-    <button
-      v-if="narrow && !collapsed"
-      class="sidebar-backdrop"
-      type="button"
-      aria-label="关闭导航菜单"
-      @click="collapsed = true"
-    />
-    <el-aside class="sidebar-pane">
+    <Transition name="sidebar-scrim">
+      <button
+        v-if="narrow && !collapsed"
+        class="sidebar-backdrop"
+        type="button"
+        aria-label="关闭导航菜单"
+        @click="collapsed = true"
+      />
+    </Transition>
+    <el-aside class="sidebar-pane" :inert="narrow && collapsed">
       <SideBar :devices="devices" :alerts="alerts" :collapsed="sidebarCompact" />
     </el-aside>
     <el-container direction="vertical" class="main-column">
@@ -131,7 +133,7 @@ onUnmounted(() => {
   -webkit-backdrop-filter: blur(18px) saturate(1.18);
   box-shadow: var(--specular-top), var(--island-shadow);
   color: var(--ink);
-  transition: width 280ms var(--ease-spring);
+  transition: width var(--motion-panel) var(--ease-out);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -156,11 +158,17 @@ onUnmounted(() => {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   cursor: default;
-  animation: backdrop-reveal 180ms ease-out;
 }
-@keyframes backdrop-reveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
+.sidebar-scrim-enter-active,
+.sidebar-scrim-leave-active {
+  transition: opacity var(--motion-panel) var(--ease-out);
+}
+.sidebar-scrim-enter-from,
+.sidebar-scrim-leave-to {
+  opacity: 0;
+}
+.sidebar-scrim-leave-active {
+  pointer-events: none;
 }
 
 @media (max-width: 760px) {
@@ -177,19 +185,21 @@ onUnmounted(() => {
     width: 216px;
     height: auto;
     box-shadow: var(--specular-top), var(--floating-shadow);
-    animation: sheet-slide 220ms var(--ease-spring);
+    transition: transform var(--motion-panel) var(--ease-out), opacity var(--motion-fast) var(--ease-out),
+      visibility 0s;
   }
   .layout.is-collapsed .sidebar-pane {
-    display: none;
+    transform: translateX(calc(-100% - 8px));
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition-delay: 0s, 0s, var(--motion-panel);
   }
-}
-@keyframes sheet-slide {
-  from { opacity: 0; transform: translate3d(-14px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-pane { transition: none; animation: none; }
-  .sidebar-backdrop { animation: none; }
+  .layout .sidebar-pane,
+  .sidebar-scrim-enter-active,
+  .sidebar-scrim-leave-active { transition: none; }
 }
 </style>

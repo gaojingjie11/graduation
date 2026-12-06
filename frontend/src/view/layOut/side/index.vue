@@ -1,22 +1,24 @@
 <template>
   <aside class="side" :class="{ 'side-compact': collapsed }" aria-label="平台导航">
     <RouterLink class="side-brand" to="/homePage" aria-label="热轧智维首页" :title="collapsed ? '热轧智维' : undefined">
-      <ProductMark class="brand-mark" />
-      <div v-if="!collapsed" class="brand-copy">
+      <span class="icon-slot"><ProductMark class="brand-mark" /></span>
+      <div class="brand-copy wide-copy">
         <strong class="brand-name">热轧智维</strong>
       </div>
     </RouterLink>
 
-    <nav class="side-navigation" aria-label="核心工作区">
+    <nav ref="navigation" class="side-navigation" aria-label="核心工作区">
+      <span ref="indicator" class="nav-indicator" aria-hidden="true" />
       <RouterLink
         v-if="hasPermission(permission.assets)"
         to="/homePage"
         class="nav-item direct-item"
         :class="{ 'is-active': activePath === '/homePage' }"
+        aria-label="产线总览"
         :title="collapsed ? '产线总览' : undefined"
       >
-        <el-icon class="nav-icon"><House /></el-icon>
-        <span v-if="!collapsed" class="nav-label">产线总览</span>
+        <span class="icon-slot"><el-icon class="nav-icon"><House /></el-icon></span>
+        <span class="nav-label wide-copy">产线总览</span>
       </RouterLink>
 
       <div class="nav-groups">
@@ -24,55 +26,63 @@
           v-for="group in visibleGroups"
           :key="group.key"
           class="nav-group"
-          :class="{ 'is-open': isGroupOpen(group.key), 'has-active': groupHasActive(group) }"
         >
           <button
             type="button"
             class="group-trigger"
-            :class="{ 'is-active': collapsed && groupHasActive(group) }"
-            :aria-expanded="collapsed ? flyoutGroup?.key === group.key : isGroupOpen(group.key)"
+            :class="{ 'is-active': !isGroupVisible(group) && groupHasActive(group) }"
+            :aria-label="group.label"
+            :aria-description="group.hasAlertDot ? `${abnormalCount} 台异常` : undefined"
+            :aria-expanded="collapsed ? flyoutGroup?.key === group.key : isGroupVisible(group)"
+            :aria-controls="collapsed ? (flyoutGroup?.key === group.key ? 'sidebar-flyout' : undefined) : `sidebar-group-${group.key}`"
             :title="collapsed ? group.label : undefined"
             @click="onGroupClick($event, group)"
             @mouseenter="collapsed ? openFlyout($event, group) : undefined"
             @mouseleave="collapsed ? scheduleCloseFlyout() : undefined"
+            @keydown.esc="onFlyoutEscape"
           >
-            <el-icon class="nav-icon"><component :is="group.icon" /></el-icon>
-            <template v-if="!collapsed">
+            <span class="icon-slot"><el-icon class="nav-icon"><component :is="group.icon" /></el-icon></span>
+            <span class="trigger-copy wide-copy">
               <span class="nav-label">{{ group.label }}</span>
-              <span
-                v-if="group.hasAlertDot && !isGroupOpen(group.key)"
-                class="alert-dot"
-                :class="{ critical: hasCritical }"
-                :aria-label="`${abnormalCount} 台异常`"
-              />
-              <el-icon class="group-chevron" :class="{ open: isGroupOpen(group.key) }">
+              <el-icon class="group-chevron" :class="{ open: isGroupVisible(group) }">
                 <ArrowRight />
               </el-icon>
-            </template>
+            </span>
             <span
-              v-else-if="group.hasAlertDot"
-              class="alert-dot"
-              :class="{ critical: hasCritical }"
-              :aria-label="`${abnormalCount} 台异常`"
+              v-if="group.hasAlertDot"
+              class="alert-dot group-alert"
+              :class="{ 'is-visible': !isGroupVisible(group), critical: hasCritical }"
+              aria-hidden="true"
             />
           </button>
 
-          <div v-if="!collapsed && isGroupOpen(group.key)" class="group-children" role="group" :aria-label="group.label">
-            <RouterLink
-              v-for="item in group.items"
-              :key="item.to"
-              :to="item.to"
-              class="sub-item"
-              :class="{ 'is-active': activePath === item.to }"
-            >
-              <span class="sub-label">{{ item.label }}</span>
-              <span
-                v-if="item.to === '/alerts' && abnormalCount > 0"
-                class="alert-dot"
-                :class="{ critical: hasCritical }"
-                :aria-label="`${abnormalCount} 台异常`"
-              />
-            </RouterLink>
+          <div
+            :id="`sidebar-group-${group.key}`"
+            class="group-panel"
+            :class="{ 'is-expanded': isGroupVisible(group) }"
+            :inert="!isGroupVisible(group)"
+            role="group"
+            :aria-label="group.label"
+          >
+            <div class="group-viewport">
+              <div class="group-children">
+                <RouterLink
+                  v-for="item in group.items"
+                  :key="item.to"
+                  :to="item.to"
+                  class="sub-item"
+                  :class="{ 'is-active': isGroupVisible(group) && activePath === item.to }"
+                >
+                  <span class="sub-label">{{ item.label }}</span>
+                  <span
+                    v-if="item.to === '/alerts' && abnormalCount > 0"
+                    class="alert-dot"
+                    :class="{ critical: hasCritical }"
+                    :aria-label="`${abnormalCount} 台异常`"
+                  />
+                </RouterLink>
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -84,46 +94,50 @@
         to="/agent"
         class="nav-item agent-item"
         :class="{ 'is-active': activePath === '/agent' }"
+        aria-label="AI 分析"
         :title="collapsed ? 'AI 分析' : undefined"
       >
-        <el-icon class="nav-icon"><Cpu /></el-icon>
-        <span v-if="!collapsed" class="nav-label">AI 分析</span>
+        <span class="icon-slot"><el-icon class="nav-icon"><Cpu /></el-icon></span>
+        <span class="nav-label wide-copy">AI 分析</span>
       </RouterLink>
     </nav>
 
     <div v-if="hasPermission(permission.assets)" class="side-footer" :title="collapsed ? `热轧一线 · ${devices.length} 台授权设备` : undefined">
       <span class="status-dot" :class="{ warning: abnormalCount > 0 && !hasCritical, critical: hasCritical }" aria-hidden="true" />
-      <template v-if="!collapsed">
-        <span class="footer-label">热轧一线</span>
-        <span class="footer-count mono">{{ devices.length }}</span>
-      </template>
-      <span v-else class="footer-count mono">{{ devices.length }}</span>
+      <span class="footer-label wide-copy">热轧一线</span>
+      <span class="footer-count mono">{{ devices.length }}</span>
     </div>
 
     <Teleport to="body">
-      <div
-        v-if="collapsed && flyoutGroup"
-        class="side-flyout"
-        :style="{ top: `${flyoutPos.top}px`, left: `${flyoutPos.left}px` }"
-        role="menu"
-        :aria-label="flyoutGroup.label"
-        @mouseenter="cancelCloseFlyout"
-        @mouseleave="scheduleCloseFlyout"
-      >
-        <div class="flyout-title">{{ flyoutGroup.label }}</div>
-        <RouterLink
-          v-for="item in flyoutGroup.items"
-          :key="item.to"
-          :to="item.to"
-          class="flyout-link"
-          :class="{ 'is-active': activePath === item.to }"
-          role="menuitem"
-          @click="closeFlyout"
+      <Transition name="flyout-glide">
+        <nav
+          v-if="collapsed && flyoutGroup"
+          id="sidebar-flyout"
+          ref="flyout"
+          class="side-flyout"
+          :style="{ top: `${flyoutPos.top}px`, left: `${flyoutPos.left}px`, '--flyout-rows': flyoutGroup.items.length }"
+          :aria-label="flyoutGroup.label"
+          @mouseenter="cancelCloseFlyout"
+          @mouseleave="scheduleCloseFlyout"
+          @focusout="onFlyoutFocusout"
+          @keydown.esc="onFlyoutEscape"
         >
-          <span>{{ item.label }}</span>
-          <span v-if="item.to === '/alerts' && abnormalCount > 0" class="alert-dot" :class="{ critical: hasCritical }" />
-        </RouterLink>
-      </div>
+          <div class="flyout-title">{{ flyoutGroup.label }}</div>
+          <div class="flyout-links">
+            <RouterLink
+              v-for="item in flyoutGroup.items"
+              :key="item.to"
+              :to="item.to"
+              class="flyout-link"
+              :class="{ 'is-active': activePath === item.to }"
+              @click="closeFlyout"
+            >
+              <span>{{ item.label }}</span>
+              <span v-if="item.to === '/alerts' && abnormalCount > 0" class="alert-dot" :class="{ critical: hasCritical }" />
+            </RouterLink>
+          </div>
+        </nav>
+      </Transition>
     </Teleport>
   </aside>
 </template>
@@ -143,7 +157,7 @@ import {
   Tickets,
   VideoPlay,
 } from "@element-plus/icons-vue";
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { Component } from "vue";
 import { useRoute } from "vue-router";
 import type { Alert, Device } from "../../../api/thesis";
@@ -255,12 +269,58 @@ function groupHasActive(group: NavGroup): boolean {
   return group.items.some((item) => item.to === activePath.value);
 }
 
-function isGroupOpen(key: string): boolean {
-  return Boolean(openState[key]);
+function isGroupVisible(group: NavGroup): boolean {
+  return !props.collapsed && Boolean(openState[group.key]);
 }
 
-const flyoutGroup = ref<NavGroup>();
+const navigation = ref<HTMLElement>();
+const indicator = ref<HTMLElement>();
+let activeRow: HTMLElement | null = null;
+let indicatorMotion: Animation | undefined;
+let navigationResize: ResizeObserver | undefined;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function syncIndicator() {
+  const nav = navigation.value;
+  const marker = indicator.value;
+  if (!nav || !marker) return;
+  const row = nav.querySelector<HTMLElement>(".is-active");
+  if (!row) {
+    indicatorMotion?.cancel();
+    activeRow = null;
+    marker.style.opacity = "0";
+    return;
+  }
+
+  const changed = activeRow !== row;
+  const previous = changed && activeRow ? marker.getBoundingClientRect() : undefined;
+  const destination = row.getBoundingClientRect();
+  const origin = nav.getBoundingClientRect();
+  marker.style.translate = `${destination.left - origin.left}px ${destination.top - origin.top}px`;
+  marker.style.width = `${destination.width}px`;
+  marker.style.height = `${destination.height}px`;
+  marker.style.opacity = "1";
+  if (!changed) return;
+
+  activeRow = row;
+  indicatorMotion?.cancel();
+  if (previous && destination.width && destination.height && !reducedMotion.matches) {
+    // ResizeObserver keeps the base position attached to the row during accordion motion.
+    const offset = `translate(${previous.left - destination.left}px, ${previous.top - destination.top}px)`;
+    const scale = `scale(${previous.width / destination.width}, ${previous.height / destination.height})`;
+    indicatorMotion = marker.animate([{ transform: `${offset} ${scale}` }, { transform: "none" }], {
+      duration: 260,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+  }
+}
+
+const flyoutKey = ref<NavGroup["key"]>();
+const flyoutGroup = computed(() => visibleGroups.value.find((group) => group.key === flyoutKey.value));
+const flyout = ref<HTMLElement>();
 const flyoutPos = reactive({ top: 0, left: 0 });
+let flyoutAnchor: HTMLElement | undefined;
+let flyoutPinned = false;
 let flyoutTimer: ReturnType<typeof setTimeout> | undefined;
 
 watch(
@@ -278,12 +338,18 @@ watch(
 
 function openFlyout(event: MouseEvent, group: NavGroup) {
   cancelCloseFlyout();
-  const el = event.currentTarget as HTMLElement | null;
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  flyoutPos.top = Math.max(12, Math.min(rect.top, window.innerHeight - 180));
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  if (flyoutKey.value !== group.key) flyoutPinned = false;
+  flyoutAnchor = event.currentTarget;
+  flyoutKey.value = group.key;
+  syncFlyoutPosition();
+}
+
+function syncFlyoutPosition() {
+  if (!flyoutAnchor?.isConnected) return;
+  const rect = flyoutAnchor.getBoundingClientRect();
+  flyoutPos.top = Math.max(12, Math.min(rect.top, window.innerHeight - 164));
   flyoutPos.left = rect.right + 10;
-  flyoutGroup.value = group;
 }
 
 function cancelCloseFlyout() {
@@ -296,27 +362,79 @@ function cancelCloseFlyout() {
 function scheduleCloseFlyout() {
   cancelCloseFlyout();
   flyoutTimer = setTimeout(() => {
-    flyoutGroup.value = undefined;
-  }, 160);
+    if (!flyoutPinned && !flyout.value?.contains(document.activeElement)) closeFlyout();
+  }, 120);
 }
 
 function closeFlyout() {
   cancelCloseFlyout();
-  flyoutGroup.value = undefined;
+  flyoutPinned = false;
+  flyoutKey.value = undefined;
+  flyoutAnchor = undefined;
 }
 
-function onGroupClick(event: MouseEvent, group: NavGroup) {
+async function onGroupClick(event: MouseEvent, group: NavGroup) {
   if (props.collapsed) {
-    if (flyoutGroup.value?.key === group.key) closeFlyout();
-    else openFlyout(event, group);
+    if (flyoutKey.value === group.key && flyoutPinned) {
+      closeFlyout();
+    } else {
+      openFlyout(event, group);
+      flyoutPinned = true;
+      if (event.detail === 0) {
+        await nextTick();
+        (flyout.value?.querySelector<HTMLElement>(".is-active") ??
+          flyout.value?.querySelector<HTMLElement>("a"))?.focus();
+      }
+    }
     return;
   }
   openState[group.key] = !openState[group.key];
   persistGroups();
 }
 
+function onFlyoutEscape(event: KeyboardEvent) {
+  if (!flyoutKey.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const anchor = flyoutAnchor;
+  closeFlyout();
+  anchor?.focus();
+}
+
+function onFlyoutFocusout(event: FocusEvent) {
+  if (event.relatedTarget instanceof Node && flyout.value?.contains(event.relatedTarget)) return;
+  closeFlyout();
+}
+
+function onOutsidePointer(event: PointerEvent) {
+  if (!flyoutKey.value || !(event.target instanceof Node)) return;
+  if (flyout.value?.contains(event.target) || flyoutAnchor?.contains(event.target)) return;
+  closeFlyout();
+}
+
 watch(() => props.collapsed, () => closeFlyout());
-onBeforeUnmount(() => cancelCloseFlyout());
+watch([activePath, () => props.collapsed, openState, visibleGroups], syncIndicator, { flush: "post" });
+onMounted(() => {
+  if (navigation.value) {
+    navigationResize = new ResizeObserver(() => {
+      syncIndicator();
+      syncFlyoutPosition();
+    });
+    navigationResize.observe(navigation.value);
+  }
+  syncIndicator();
+  window.addEventListener("scroll", syncFlyoutPosition, true);
+  window.addEventListener("resize", syncFlyoutPosition);
+  document.addEventListener("pointerdown", onOutsidePointer);
+});
+onBeforeUnmount(() => {
+  closeFlyout();
+  indicatorMotion?.cancel();
+  navigationResize?.disconnect();
+  window.removeEventListener("scroll", syncFlyoutPosition, true);
+  window.removeEventListener("resize", syncFlyoutPosition);
+  document.removeEventListener("pointerdown", onOutsidePointer);
+});
 </script>
 
 <style scoped>
@@ -333,9 +451,8 @@ onBeforeUnmount(() => cancelCloseFlyout());
   display: flex;
   align-items: center;
   flex: none;
-  gap: 10px;
   height: 44px;
-  padding: 0 8px;
+  overflow: hidden;
   border-radius: 11px;
   color: var(--ink);
   white-space: nowrap;
@@ -368,10 +485,25 @@ onBeforeUnmount(() => cancelCloseFlyout());
 }
 
 .side-navigation {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 10px;
+}
+
+.nav-indicator {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
+  border-radius: 9px;
+  background: var(--accent-soft);
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: top left;
 }
 
 .nav-groups {
@@ -386,9 +518,9 @@ onBeforeUnmount(() => cancelCloseFlyout());
   display: flex;
   align-items: center;
   width: 100%;
-  gap: 10px;
   height: 38px;
-  padding: 0 11px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
@@ -412,10 +544,9 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--ink);
 }
 
-.direct-item.is-active,
-.group-trigger.is-active {
-  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
-  background: var(--accent-soft);
+.nav-item.is-active,
+.group-trigger.is-active,
+.sub-item.is-active {
   color: var(--accent);
   font-weight: 630;
 }
@@ -425,10 +556,10 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--accent);
 }
 
-.nav-group.has-active:not(.is-open) .group-trigger,
-.nav-group.has-active:not(.is-open) .group-trigger .nav-icon {
-  color: var(--accent);
-  font-weight: 640;
+.icon-slot {
+  display: grid;
+  flex: 0 0 40px;
+  place-items: center;
 }
 
 .nav-icon {
@@ -460,11 +591,28 @@ onBeforeUnmount(() => cancelCloseFlyout());
   text-overflow: ellipsis;
 }
 
+.wide-copy {
+  transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-panel) var(--ease-out);
+}
+.side-compact .wide-copy {
+  opacity: 0;
+  transform: translateX(-5px);
+}
+.trigger-copy {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  padding-inline-end: 10px;
+}
+
 .group-chevron {
   flex: none;
   font-size: 12px;
   color: var(--muted);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease;
+  transition: transform var(--motion-panel) var(--ease-out), color var(--motion-fast);
 }
 .group-chevron :deep(path) {
   stroke: currentColor;
@@ -477,6 +625,20 @@ onBeforeUnmount(() => cancelCloseFlyout());
   color: var(--ink);
 }
 
+.group-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--motion-panel) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+}
+.group-panel.is-expanded {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.group-viewport {
+  min-height: 0;
+  overflow: hidden;
+}
 .group-children {
   display: flex;
   flex-direction: column;
@@ -484,6 +646,9 @@ onBeforeUnmount(() => cancelCloseFlyout());
   margin: 2px 0 4px 19px;
   padding-left: 10px;
   border-left: 1px solid var(--border-strong);
+}
+.sub-item:focus-visible {
+  outline-offset: -3px;
 }
 
 .sub-item {
@@ -506,13 +671,6 @@ onBeforeUnmount(() => cancelCloseFlyout());
   background: var(--rail-raised);
 }
 
-.sub-item.is-active {
-  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 630;
-}
-
 .sub-label {
   flex: 1;
   min-width: 0;
@@ -532,6 +690,20 @@ onBeforeUnmount(() => cancelCloseFlyout());
 .alert-dot.critical {
   background: #ff3b30;
   box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.24);
+}
+.group-alert {
+  position: absolute;
+  top: 50%;
+  right: 29px;
+  margin: 0;
+  opacity: 0;
+  transform: translateY(-50%) scale(0.7);
+  transition: opacity var(--motion-fast), transform var(--motion-fast) var(--ease-out),
+    top var(--motion-panel) var(--ease-out), right var(--motion-panel) var(--ease-out);
+}
+.group-alert.is-visible {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
 }
 
 .agent-divider {
@@ -556,15 +728,9 @@ onBeforeUnmount(() => cancelCloseFlyout());
 .agent-item:hover:not(.is-active) .nav-icon {
   color: var(--accent);
 }
-.agent-item.is-active {
-  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 630;
-}
-
 .side-footer {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   margin-top: auto;
@@ -574,6 +740,7 @@ onBeforeUnmount(() => cancelCloseFlyout());
   background: color-mix(in srgb, var(--surface) 52%, transparent);
   color: var(--muted);
   font-size: 12.5px;
+  transition: padding var(--motion-panel) var(--ease-out), gap var(--motion-panel) var(--ease-out);
 }
 .status-dot {
   width: 6px;
@@ -597,50 +764,27 @@ onBeforeUnmount(() => cancelCloseFlyout());
   white-space: nowrap;
 }
 .footer-count {
-  margin-left: auto;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
 }
 
-/* Compact Floating Dock Mode */
-.side-compact {
-  padding-inline: 9px;
-}
-.side-compact .side-brand {
-  justify-content: center;
-  padding: 0;
-}
-.side-compact .nav-item,
-.side-compact .group-trigger {
-  justify-content: center;
-  padding: 0;
-}
-.side-compact .alert-dot {
-  position: absolute;
-  top: 7px;
-  right: 9px;
-  width: 7.5px;
-  height: 7.5px;
-  margin: 0;
+.side-compact .group-alert {
+  top: 10px;
+  right: 7px;
   box-shadow: 0 0 0 2px var(--rail);
 }
-.side-compact .group-trigger.is-active .alert-dot {
+.side-compact .group-trigger.is-active .group-alert {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .side-compact .side-footer {
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
-  padding: 8px 4px;
-}
-.side-compact .footer-count {
-  margin-left: 0;
-  font-size: 12px;
+  gap: 4px;
+  padding-inline: 5px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-item, .group-trigger, .group-chevron, .brand-mark { transition: none; }
+  .nav-item, .group-trigger, .group-chevron, .brand-mark, .wide-copy,
+  .group-panel, .group-alert, .side-footer, .sub-item { transition: none; }
 }
 </style>
 
@@ -656,6 +800,31 @@ onBeforeUnmount(() => cancelCloseFlyout());
   backdrop-filter: blur(22px) saturate(1.25);
   -webkit-backdrop-filter: blur(22px) saturate(1.25);
   box-shadow: var(--specular-top), var(--floating-shadow);
+  transform-origin: left center;
+  transition: top var(--motion-panel) var(--ease-out);
+}
+.side-flyout::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: 11px;
+}
+.side-flyout .flyout-links {
+  height: calc(var(--flyout-rows) * 34px);
+  overflow: hidden;
+  transition: height var(--motion-panel) var(--ease-out);
+}
+.side-flyout.flyout-glide-enter-active,
+.side-flyout.flyout-glide-leave-active {
+  transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+.side-flyout.flyout-glide-enter-from,
+.side-flyout.flyout-glide-leave-to {
+  opacity: 0;
+  transform: translateX(-7px) scale(0.98);
+}
+.side-flyout.flyout-glide-leave-active {
+  pointer-events: none;
 }
 .side-flyout .flyout-title {
   padding: 4px 10px 6px;
@@ -686,5 +855,14 @@ onBeforeUnmount(() => cancelCloseFlyout());
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 630;
+}
+.side-flyout .flyout-link:focus-visible {
+  outline-offset: -3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-flyout,
+  .side-flyout .flyout-links,
+  .side-flyout.flyout-glide-enter-active,
+  .side-flyout.flyout-glide-leave-active { transition: none; }
 }
 </style>

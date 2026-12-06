@@ -126,7 +126,9 @@
             <el-icon><DocumentCopy /></el-icon>{{ copied ? '已复制' : '复制' }}
           </button>
           <span class="action-meta mono">
-            <span v-if="task.model" class="model-tag">{{ task.model }}</span>
+            <span v-if="task.model" class="model-tag" :title="task.requestedModel ? `原选模型 ${task.requestedModel}` : undefined">
+              {{ task.requestedModel ? '备用 · ' : '' }}{{ task.model }}
+            </span>
             <time>{{ clock(task.createdAt) }}</time>
           </span>
         </footer>

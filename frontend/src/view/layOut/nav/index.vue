@@ -9,7 +9,9 @@
         :aria-expanded="!collapsed"
         @click="emit('toggleSidebar')"
       >
-        <el-icon :size="16"><component :is="collapsed ? Expand : Fold" /></el-icon>
+        <el-icon :size="16" class="sidebar-toggle-icon" :class="{ 'is-collapsed': collapsed }" aria-hidden="true">
+          <Fold />
+        </el-icon>
       </button>
 
       <nav class="crumb-trail" aria-label="当前位置">
@@ -202,7 +204,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowDown, ArrowRight, DataAnalysis, Expand, Fold, Search } from "@element-plus/icons-vue";
+import { ArrowDown, ArrowRight, DataAnalysis, Fold, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { activeAvatarURL, activeSession, clearToken, getSession, hasPermission, loadProfileAvatar, permission } from "../../../api/thesis";
@@ -415,6 +417,15 @@ function handleAccountCommand(cmd: string) {
 .sidebar-toggle:hover {
   background: var(--surface);
   color: var(--ink);
+}
+.sidebar-toggle-icon {
+  transition: transform var(--motion-panel) var(--ease-out);
+}
+.sidebar-toggle-icon.is-collapsed {
+  transform: rotateY(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-toggle-icon { transition: none; }
 }
 
 .crumb-trail {

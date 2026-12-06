@@ -55,11 +55,12 @@
         <div class="event-trigger">
           <div>
             <span class="event-label">触发读数</span>
-            <strong class="mono" :class="detail.severity">{{ formatValue(detail.value) }} <small>{{ detail.unit }}</small></strong>
+            <strong v-if="triggerReading !== undefined" class="mono" :class="detail.severity">{{ formatValue(triggerReading) }} <small>{{ detail.unit }}</small></strong>
+            <p v-else class="trigger-reading-state" role="status">{{ triggerReadingState }}</p>
           </div>
           <dl>
             <div><dt>{{ thresholdLabel(detail.direction) }}</dt><dd class="mono">{{ formatValue(detail.threshold) }} {{ detail.unit }}</dd></div>
-            <div><dt>{{ detail.direction === "above" ? "超出" : "偏低" }}</dt><dd class="mono">{{ formatValue(detail.value === undefined ? undefined : Math.abs(detail.value - detail.threshold)) }} {{ detail.unit }}</dd></div>
+            <div v-if="triggerReading !== undefined"><dt>{{ detail.direction === "above" ? "超出" : "偏低" }}</dt><dd class="mono">{{ formatValue(Math.abs(triggerReading - detail.threshold)) }} {{ detail.unit }}</dd></div>
           </dl>
         </div>
         <section v-if="canReadHistory" class="event-chart" aria-label="越限过程">
@@ -106,6 +107,7 @@ const router = useRouter();
 const alerts = ref<Alert[]>([]);
 const detail = ref<Alert>();
 const devices = ref<Device[]>([]);
+const devicesPending = ref(true);
 const eventDevice = computed(() => devices.value.find(device => device.code === detail.value?.deviceCode));
 const canReadHistory = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.telemetry));
 const canCreateWorkorder = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.workorders));
@@ -119,6 +121,23 @@ const detailError = ref("");
 const chartError = ref("");
 const retry = ref(0);
 const chartRetry = ref(0);
+const triggerReading = computed(() => {
+  const event = detail.value;
+  if (!event) return;
+  if (typeof event.value === "number" && Number.isFinite(event.value)) return event.value;
+  if (!canReadHistory.value) return;
+  const at = Date.parse(event.occurredAt);
+  const sample = points.value.find((point) => Date.parse(point.time) === at);
+  const reading = sample?.values[event.metric];
+  return typeof reading === "number" && Number.isFinite(reading) ? reading : undefined;
+});
+const triggerReadingState = computed(() => {
+  if (devicesPending.value) return "正在核对采样权限…";
+  if (!canReadHistory.value) return "触发采样需要该设备的历史采样权限";
+  if (chartBusy.value) return "正在读取触发采样…";
+  if (chartError.value) return "触发采样暂不可用";
+  return "触发时刻没有该指标的采样";
+});
 const selectedID = computed(() => typeof route.params.id === "string" ? route.params.id : "");
 const detailOpen = ref(Boolean(selectedID.value));
 const detailHeading = ref<HTMLHeadingElement>();
@@ -155,7 +174,11 @@ const agentTarget = computed(() => {
   return { path: "/agent", query: {
     device: event.deviceCode, draft: "1",
     ctxLabel: event.deviceCode + " · " + formatTick(Date.parse(event.occurredAt)),
-    ctxSpec: `告警「${event.title}」，${event.deviceName} ${event.deviceCode}，触发时刻 ${formatDate(event.occurredAt)}，读数 ${event.value} ${event.unit}，阈值 ${event.threshold} ${event.unit}`,
+    ctxSpec: [
+      `告警「${event.title}」`, `${event.deviceName} ${event.deviceCode}`,
+      `触发时刻 ${formatDate(event.occurredAt)}`, `阈值 ${event.threshold} ${event.unit}`,
+      ...(typeof event.value === "number" && Number.isFinite(event.value) ? [`读数 ${event.value} ${event.unit}`] : []),
+    ].join("，"),
     prompt: canReadHistory.value ? "分析异常变化过程、关联设备影响及排查步骤" : "根据授权告警和末次工况，归纳需要核查的问题。",
   } };
 });
@@ -216,7 +239,7 @@ const chart = computed<EChartsOption | undefined>(() => {
   );
   if (!rows.length) return;
   const occurredAt = Date.parse(event.occurredAt);
-  const trigger = event.value ?? rows.find(([time]) => time === occurredAt)?.[1];
+  const trigger = triggerReading.value;
   const vals = rows.map(([, v]) => v);
   const low = Math.min(...vals, event.threshold);
   const high = Math.max(...vals, event.threshold);
@@ -269,7 +292,9 @@ const chart = computed<EChartsOption | undefined>(() => {
 });
 onMounted(() => {
   void loadAlerts();
-  void getDevices().then(items => { devices.value = items; }).catch(() => { devices.value = []; });
+  void getDevices().then(items => { devices.value = items; }).catch(() => { devices.value = []; }).finally(() => {
+    devicesPending.value = false;
+  });
 });
 </script>
 
@@ -357,6 +382,7 @@ onMounted(() => {
 .event-trigger { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 27px; margin: clamp(16px, 3vw, 29px) 0 12px; }
 .event-trigger strong { display: block; font-weight: 670; font-size: clamp(34px, 5vw, 57px); line-height: 1.08; letter-spacing: -.045em; }
 .event-trigger strong small { color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.trigger-reading-state { margin: 6px 0 1px; font-size: 14px; color: var(--muted); }
 .event-label, .event-trigger dt { color: var(--muted); font-size: 12px; }
 .event-trigger dl { display: flex; gap: 18px; margin: 0; padding-bottom: 2px; }
 .event-trigger dd { margin: 3px 0 0; font-size: 13px; font-weight: 620; }

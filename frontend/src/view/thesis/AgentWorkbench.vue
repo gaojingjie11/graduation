@@ -51,7 +51,7 @@
         </button>
       </div>
 
-      <nav class="sidebar-history" aria-label="历史会话列表">
+      <nav class="sidebar-history" aria-label="历史会话列表" @scroll="historyMenu = null">
         <p v-if="!conversations.length" class="sidebar-empty">
           {{ listLoading ? '正在加载对话…' : '暂无历史对话' }}
         </p>
@@ -62,34 +62,56 @@
             v-for="item in group.items"
             :key="item.id"
             class="history-row"
-            :class="{ selected: selectedId === item.id }"
+            :class="{
+              selected: selectedId === item.id,
+              'menu-open': historyMenu?.item.id === item.id,
+              editing: renamingId === item.id,
+            }"
+            @contextmenu.prevent="openHistoryMenu($event, item)"
           >
-            <button
-              type="button"
-              class="history-item"
-              :title="item.title"
-              :aria-current="selectedId === item.id ? 'true' : undefined"
-              :disabled="sending"
-              @click="pickConversation(item.id)"
-            >
-              <span class="history-title">{{ item.title }}</span>
-              <span
-                v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'"
-                class="history-running-dot"
-                title="正在分析"
+            <div v-if="renamingId === item.id" class="history-rename-wrap">
+              <input
+                ref="renameInputRef"
+                v-model="renameDraft"
+                type="text"
+                class="history-rename-input"
+                maxlength="80"
+                :disabled="renamingBusy"
+                aria-label="重命名对话标题"
+                @keydown.enter.prevent="commitRename(item)"
+                @keydown.esc.prevent="cancelRename"
+                @blur="commitRename(item)"
               />
-              <span v-else-if="item.readOnly" class="history-readonly">只读</span>
-            </button>
-            <button
-              type="button"
-              class="history-delete"
-              :aria-label="'删除对话：' + item.title"
-              title="删除对话"
-              :disabled="deleting === item.id || sending"
-              @click="removeConversation(item)"
-            >
-              <el-icon><Delete /></el-icon>
-            </button>
+            </div>
+            <template v-else>
+              <button
+                type="button"
+                class="history-item"
+                :title="item.title"
+                :aria-current="selectedId === item.id ? 'true' : undefined"
+                :disabled="sending"
+                @click="pickConversation(item.id)"
+              >
+                <span class="history-title">{{ item.title }}</span>
+                <span
+                  v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'"
+                  class="history-running-dot"
+                  title="正在分析"
+                />
+                <span v-else-if="item.readOnly" class="history-readonly">只读</span>
+              </button>
+              <button
+                type="button"
+                class="history-more"
+                :aria-label="'对话操作：' + item.title"
+                :aria-expanded="historyMenu?.item.id === item.id"
+                title="更多操作（也可右键点击）"
+                :disabled="deleting === item.id || purging === item.id || sending"
+                @click.stop="openHistoryMenuFromButton($event, item)"
+              >
+                <el-icon><MoreFilled /></el-icon>
+              </button>
+            </template>
           </div>
         </section>
       </nav>
@@ -100,8 +122,8 @@
           <span>返回产线总览</span>
         </RouterLink>
         <button type="button" class="sidebar-foot-item" @click="openTrash">
-          <el-icon><Delete /></el-icon>
-          <span>最近删除</span>
+          <el-icon><FolderOpened /></el-icon>
+          <span>归档与回收站</span>
         </button>
 
         <div class="sidebar-user-row">
@@ -142,24 +164,6 @@
               <el-icon><EditPen /></el-icon>
             </button>
           </template>
-
-          <button
-            v-if="availableModels.length"
-            ref="modelTriggerRef"
-            type="button"
-            class="topbar-model-btn"
-            :class="{ open: openComposerMenu === 'model' }"
-            :disabled="sending || !!currentTask"
-            :aria-expanded="openComposerMenu === 'model'"
-            title="切换分析模型与思考强度"
-            @click="toggleComposerMenu('model', $event)"
-          >
-            <span class="model-live-dot" />
-            <span class="model-btn-name">{{ selectedModelOption?.label || status?.model }}</span>
-            <el-icon class="model-btn-caret"><ArrowDown /></el-icon>
-          </button>
-
-          <span v-if="availableModels.length && selectedId && conversation?.title" class="topbar-sep" aria-hidden="true">/</span>
 
           <h1 v-if="selectedId && conversation?.title" class="topbar-title" :title="conversation.title">
             {{ conversation.title }}
@@ -272,7 +276,7 @@
                   :class="{ active: !!deviceCode, open: openComposerMenu === 'scope' }"
                   :disabled="sending || loading"
                   :aria-expanded="openComposerMenu === 'scope'"
-                  title="选择本轮聚焦分析的设备范围（不影响当前会话）"
+                  title="选择本轮默认关注设备。可查询设备由账号权限决定。"
                   @click="toggleComposerMenu('scope', $event)"
                 >
                   <el-icon><Aim /></el-icon>
@@ -297,22 +301,29 @@
               </div>
 
               <div class="composer-submit">
-                <!-- Reasoning Mode Pill -->
                 <button
+                  ref="settingsTriggerRef"
                   type="button"
-                  class="composer-pill"
-                  :class="{
-                    active: selectedModelSupportsThinking && reasoningLevel === 'high',
-                    subtle: selectedModelSupportsThinking && reasoningLevel === 'medium',
-                    open: openComposerMenu === 'reasoning',
-                  }"
-                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
+                  class="model-settings-pill"
+                  :class="{ open: openComposerMenu === 'reasoning' }"
+                  :disabled="modelSelectionDisabled"
+                  aria-haspopup="dialog"
                   :aria-expanded="openComposerMenu === 'reasoning'"
-                  title="拉动调节本轮思考强度"
+                  :aria-label="`模型与推理强度，当前 ${selectedModelOption?.label || '未连接'} · ${modelEffortLabel || '标准'}`"
+                  :title="`${selectedModelOption?.label || '切换模型'} · ${activeEffortHint}`"
                   @click="toggleComposerMenu('reasoning', $event)"
                 >
-                  <el-icon><Cpu /></el-icon>
-                  <span class="pill-text">{{ selectedModelSupportsThinking ? activeReasoningLabel : '标准对话' }}</span>
+                  <span class="model-pill-name">
+                    <Transition name="model-choice">
+                      <span :key="selectedModelOption?.id" class="pill-text">{{ selectedModelOption?.label || '模型' }}</span>
+                    </Transition>
+                  </span>
+                  <template v-if="selectedModelOption">
+                    <span class="model-pill-sep" aria-hidden="true" />
+                    <span class="model-pill-effort" :class="{ high: selectedModelSupportsThinking && reasoningLevel === 'high' }">
+                      {{ modelEffortLabel }}
+                    </span>
+                  </template>
                   <el-icon class="pill-caret"><ArrowDown /></el-icon>
                 </button>
 
@@ -408,85 +419,20 @@
           v-if="openComposerMenu"
           ref="popoverElRef"
           class="agent-composer-popover"
+          :class="{ 'model-popover': openComposerMenu === 'reasoning' }"
           :style="popoverStyle"
           role="dialog"
           :aria-label="
-            openComposerMenu === 'model'
-              ? '选择分析模型与思考强度'
-              : openComposerMenu === 'scope'
-                ? '选择本轮关注设备'
-                : openComposerMenu === 'context'
-                  ? '引用越限告警或设备工况'
-                  : '调节思考强度'
+            openComposerMenu === 'scope'
+              ? '选择本轮关注设备'
+              : openComposerMenu === 'context'
+                ? '引用越限告警或设备工况'
+                : '模型与思考强度'
           "
         >
-          <!-- Model Selector Popover (ChatGPT style + embedded draggable slider) -->
-          <template v-if="openComposerMenu === 'model'">
-            <div class="acp-caption">选择分析模型</div>
-            <div class="acp-scroll">
-              <button
-                v-for="item in availableModels"
-                :key="item.id"
-                type="button"
-                class="acp-option"
-                :class="{ selected: selectedModel === item.id }"
-                role="menuitemradio"
-                :aria-checked="selectedModel === item.id"
-                @click="selectModel(item.id)"
-              >
-                <span class="acp-main">
-                  <span class="acp-model-head">
-                    <strong>{{ item.label }}</strong>
-                    <span v-if="item.supportsThinking" class="acp-badge">可调思考</span>
-                    <span v-else class="acp-badge muted">标准</span>
-                  </span>
-                  <small>{{ item.subtitle }}</small>
-                </span>
-                <el-icon v-if="selectedModel === item.id" class="acp-check"><Check /></el-icon>
-              </button>
-            </div>
-
-            <div class="acp-slider-section" :class="{ disabled: !selectedModelSupportsThinking }">
-              <div class="acp-slider-head">
-                <span>思考强度</span>
-                <strong class="acp-slider-badge">{{ selectedModelSupportsThinking ? activeReasoningBadge : '当前模型不支持' }}</strong>
-              </div>
-              <div class="acp-slider-track-wrap" :style="{ '--slider-pct': `${reasoningIndex * 50}%` }">
-                <div class="acp-slider-rail">
-                  <div class="acp-slider-fill" />
-                  <span v-for="idx in [0, 1, 2]" :key="idx" class="acp-slider-dot" :class="{ filled: idx <= reasoningIndex }" :style="{ left: `${idx * 50}%` }" />
-                </div>
-                <input
-                  type="range"
-                  class="acp-slider-input"
-                  min="0"
-                  max="2"
-                  step="1"
-                  :value="reasoningIndex"
-                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
-                  aria-label="拖动调节思考强度"
-                  @input="onReasoningSliderInput"
-                />
-              </div>
-              <div class="acp-slider-stops">
-                <button
-                  v-for="(mode, idx) in reasoningOptions"
-                  :key="mode.value"
-                  type="button"
-                  :class="{ active: reasoningIndex === idx }"
-                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
-                  @click="setReasoning(mode.value)"
-                >
-                  {{ mode.shortLabel }}
-                </button>
-              </div>
-              <p class="acp-slider-meta mono">{{ reasoningDetailLine }}</p>
-            </div>
-          </template>
-
           <!-- Scope Popover -->
-          <template v-else-if="openComposerMenu === 'scope'">
-            <div class="acp-caption">本轮分析范围 · 切换不新建会话</div>
+          <template v-if="openComposerMenu === 'scope'">
+            <div class="acp-caption">本轮关注设备</div>
             <div class="acp-scroll">
               <button
                 type="button"
@@ -497,8 +443,8 @@
                 @click="selectDeviceScope('')"
               >
                 <span class="acp-main">
-                  <strong>全部授权设备</strong>
-                  <small>自动按需协同检索全部可分析设备</small>
+                  <strong>自动选择设备</strong>
+                  <small>按问题从账号授权的设备中查找</small>
                 </span>
                 <el-icon v-if="deviceCode === ''" class="acp-check"><Check /></el-icon>
               </button>
@@ -583,70 +529,153 @@
             </div>
           </template>
 
-          <!-- Reasoning Slider Popover -->
           <template v-else>
-            <div class="acp-slider-panel" :class="{ disabled: !selectedModelSupportsThinking }">
-              <div class="acp-slider-head">
-                <span>拖动调节思考强度</span>
-                <strong class="acp-slider-badge">{{ selectedModelSupportsThinking ? activeReasoningBadge : '不支持' }}</strong>
+            <div class="acp-cmd-models">
+              <div class="acp-cmd-head">
+                <span>模型</span>
+                <span v-if="availableModels.length > 1" class="acp-cmd-count mono">{{ availableModels.length }}</span>
               </div>
-
-              <div class="acp-slider-track-wrap" :style="{ '--slider-pct': `${reasoningIndex * 50}%` }">
-                <div class="acp-slider-rail">
-                  <div class="acp-slider-fill" />
-                  <span
-                    v-for="idx in [0, 1, 2]"
-                    :key="idx"
-                    class="acp-slider-dot"
-                    :class="{ filled: idx <= reasoningIndex }"
-                    :style="{ left: `${idx * 50}%` }"
-                  />
-                </div>
-                <input
-                  type="range"
-                  class="acp-slider-input"
-                  min="0"
-                  max="2"
-                  step="1"
-                  :value="reasoningIndex"
-                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
-                  aria-label="拖动调节思考强度"
-                  @input="onReasoningSliderInput"
-                />
-              </div>
-
-              <div class="acp-slider-stops">
+              <div class="acp-scroll acp-model-list" role="listbox" aria-label="选择分析模型">
                 <button
-                  v-for="(mode, idx) in reasoningOptions"
-                  :key="mode.value"
+                  v-for="item in availableModels"
+                  :key="item.id"
                   type="button"
-                  :class="{ active: reasoningIndex === idx }"
-                  :disabled="!selectedModelSupportsThinking || !!currentTask || sending"
-                  @click="setReasoning(mode.value)"
+                  role="option"
+                  class="acp-model-row"
+                  :class="{ selected: selectedModelOption?.id === item.id }"
+                  :disabled="modelSelectionDisabled"
+                  :aria-selected="selectedModelOption?.id === item.id"
+                  :title="item.subtitle"
+                  @click="selectModel(item.id)"
                 >
-                  {{ mode.shortLabel }}
+                  <span class="acp-model-name">{{ item.label }}</span>
+                  <span class="acp-model-right">
+                    <span v-if="modelTierTag(item)" class="acp-model-tier">{{ modelTierTag(item) }}</span>
+                    <span class="acp-model-check-slot" aria-hidden="true">
+                      <el-icon v-if="selectedModelOption?.id === item.id"><Check /></el-icon>
+                    </span>
+                  </span>
                 </button>
               </div>
+              <p v-if="availableModels.length === 1" class="acp-model-note">当前仅配置了一个可用模型</p>
+            </div>
 
-              <div class="acp-slider-card">
-                <strong>{{ activeReasoningOption.title }}</strong>
-                <p>{{ activeReasoningOption.description }}</p>
-                <span class="mono">{{ reasoningDetailLine }}</span>
+            <div class="acp-cmd-effort">
+              <div class="acp-effort-head">
+                <span>推理强度</span>
+                <span class="acp-effort-hint">{{ activeEffortHint }}</span>
               </div>
+              <template v-if="selectedModelSupportsThinking">
+                <div
+                  ref="effortTrackRef"
+                  class="acp-effort-bar"
+                  :class="{ dragging: effortDragPos !== null, disabled: modelSelectionDisabled }"
+                  :style="{ '--bar-pct': `${effortBarPercent}%` }"
+                  role="slider"
+                  :tabindex="modelSelectionDisabled ? -1 : 0"
+                  aria-label="推理强度"
+                  :aria-valuemin="0"
+                  :aria-valuemax="reasoningOptions.length - 1"
+                  :aria-valuenow="reasoningIndex"
+                  :aria-valuetext="`${modelEffortLabel}，${activeEffortHint}`"
+                  @pointerdown="onEffortPointerDown"
+                  @pointermove="onEffortPointerMove"
+                  @pointerup="onEffortPointerUp"
+                  @pointercancel="onEffortPointerCancel"
+                  @keydown.left.prevent="stepReasoning(-1)"
+                  @keydown.down.prevent="stepReasoning(-1)"
+                  @keydown.right.prevent="stepReasoning(1)"
+                  @keydown.up.prevent="stepReasoning(1)"
+                  @keydown.home.prevent="setReasoning('low')"
+                  @keydown.end.prevent="setReasoning('high')"
+                >
+                  <div class="acp-effort-rail" aria-hidden="true">
+                    <div class="acp-effort-fill" />
+                    <span
+                      v-for="(_, idx) in reasoningOptions"
+                      :key="idx"
+                      class="acp-effort-tick"
+                      :class="{ active: idx <= reasoningIndex }"
+                      :style="{ left: `${idx * 50}%` }"
+                    />
+                    <span class="acp-effort-knob" />
+                  </div>
+                </div>
+                <div class="acp-effort-labels">
+                  <button
+                    v-for="(mode, idx) in reasoningOptions"
+                    :key="mode.value"
+                    type="button"
+                    class="acp-effort-stop"
+                    :class="{ active: reasoningIndex === idx }"
+                    :disabled="modelSelectionDisabled"
+                    :aria-pressed="reasoningIndex === idx"
+                    :title="mode.description"
+                    @click="setReasoning(mode.value)"
+                  >
+                    {{ mode.shortLabel }}
+                  </button>
+                </div>
+              </template>
+              <p v-else class="acp-model-note">当前模型使用标准对话模式，无需调节推理强度</p>
             </div>
           </template>
         </div>
       </Transition>
     </Teleport>
 
-    <!-- ==================== TRASH DRAWER ==================== -->
+    <!-- ==================== CONVERSATION CONTEXT MENU ==================== -->
+    <Teleport to="body">
+      <Transition name="agent-pop-down">
+        <div
+          v-if="historyMenu"
+          ref="historyMenuElRef"
+          class="history-context-menu"
+          :style="historyMenu.style"
+          role="menu"
+          :aria-label="`对话操作：${historyMenu.item.title}`"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            class="hcm-item"
+            @click="startRename(historyMenu.item)"
+          >
+            <el-icon><EditPen /></el-icon>
+            <span>重命名</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="hcm-item"
+            @click="archiveFromMenu(historyMenu.item)"
+          >
+            <el-icon><FolderOpened /></el-icon>
+            <span>归档对话</span>
+          </button>
+          <div class="hcm-divider" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            class="hcm-item danger"
+            @click="purgeFromMenu(historyMenu.item)"
+          >
+            <el-icon><Delete /></el-icon>
+            <span>永久删除</span>
+          </button>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <!-- ==================== ARCHIVE & TRASH DRAWER ==================== -->
     <el-drawer
       v-model="trashOpen"
-      title="最近删除的对话"
-      size="min(460px, 100vw)"
+      title="已归档与最近删除"
+      size="min(500px, 100vw)"
       append-to-body
     >
       <div v-loading="trashLoading" class="trash-drawer-body">
+        <p class="trash-caption">归档对话会保留完整记录，可随时恢复至历史列表，或点击红色按钮永久删除。</p>
         <el-alert v-if="trashError" :title="trashError" type="error" :closable="false" class="trash-alert">
           <el-button size="small" @click="loadTrash">重试</el-button>
         </el-alert>
@@ -655,22 +684,35 @@
           <button type="button" @click="openRestored(restoredNotice.id)">立即打开 →</button>
         </div>
         <p v-if="!trashLoading && !trashError && !deletedConversations.length" class="trash-empty">
-          暂无已删除的对话记录
+          暂无已归档或已删除的对话记录
         </p>
         <div v-for="item in deletedConversations" :key="item.id" class="trash-item">
-          <div>
-            <strong>{{ item.title }}</strong>
+          <div class="trash-item-info">
+            <strong :title="item.title">{{ item.title }}</strong>
             <p class="mono">{{ item.turnCount }} 轮对话 · {{ dateLabel(item.deletedAt || item.updatedAt) }}</p>
           </div>
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            :loading="restoring === item.id"
-            @click="recoverConversation(item)"
-          >
-            恢复
-          </el-button>
+          <div class="trash-actions">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="purging === item.id"
+              :loading="restoring === item.id"
+              @click="recoverConversation(item)"
+            >
+              恢复
+            </el-button>
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :disabled="restoring === item.id"
+              :loading="purging === item.id"
+              @click="confirmPurgeConversation(item, true)"
+            >
+              永久删除
+            </el-button>
+          </div>
         </div>
       </div>
     </el-drawer>
@@ -689,7 +731,6 @@ import {
   Bottom,
   Check,
   Collection,
-  Cpu,
   DataAnalysis,
   DataLine,
   Delete,
@@ -697,8 +738,10 @@ import {
   EditPen,
   Expand,
   Fold,
+  FolderOpened,
   Link,
   Loading,
+  MoreFilled,
   Plus,
   Refresh,
   Top,
@@ -728,6 +771,8 @@ import {
   getConversationMemory,
   getConversations,
   getDeletedConversations,
+  permanentlyDeleteConversation,
+  renameConversation,
   restoreConversation,
   sendConversationMessage,
   streamAgentTask,
@@ -765,9 +810,15 @@ const deviceCode = ref('');
 const atBottom = ref(true);
 
 const composerMenusRef = ref<HTMLElement>();
-const modelTriggerRef = ref<HTMLElement>();
+const settingsTriggerRef = ref<HTMLButtonElement>();
+const effortTrackRef = ref<HTMLElement>();
 const popoverElRef = ref<HTMLElement>();
-const openComposerMenu = ref<'model' | 'scope' | 'context' | 'reasoning' | null>(null);
+type ComposerMenu = 'scope' | 'context' | 'reasoning';
+const openComposerMenu = ref<ComposerMenu | null>(null);
+const effortDragPos = ref<number | null>(null);
+let effortDragging = false;
+let effortDragMoved = false;
+let effortDragStartX = 0;
 const popoverDirection = ref<'up' | 'down'>('up');
 const popoverStyle = ref<Record<string, string>>({});
 const contextTab = ref<'alerts' | 'devices'>('alerts');
@@ -791,12 +842,11 @@ const panelTask = ref<AgentTask>();
 const panelTab = ref<'sources' | 'process'>('sources');
 const focusReference = ref('');
 
-const reasoningLevels: ReasoningLevel[] = ['low', 'medium', 'high'];
 const reasoningLevel = ref<ReasoningLevel>('medium');
-const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; title: string; description: string; thinkingBudget: number; toolCalls: number }[] = [
-  { value: 'low', shortLabel: '低 · 快速', title: '快速响应', description: '轻量思考，优先输出速度', thinkingBudget: 512, toolCalls: 12 },
-  { value: 'medium', shortLabel: '中 · 均衡', title: '均衡分析', description: '平衡思考深度与响应速度（默认）', thinkingBudget: 2048, toolCalls: 24 },
-  { value: 'high', shortLabel: '高 · 深入', title: '深度思考', description: '增加推理预算，适合复杂跨设备根因分析', thinkingBudget: 8192, toolCalls: 36 },
+const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; description: string }[] = [
+  { value: 'low', shortLabel: '轻度', description: '基础推理强度，最多 12 次工具调用' },
+  { value: 'medium', shortLabel: '均衡', description: '中等推理强度，最多 24 次工具调用' },
+  { value: 'high', shortLabel: '深入', description: '最大推理强度，最多 36 次工具调用' },
 ];
 const reasoningOptions = computed(() => {
   const profiles = status.value?.reasoningProfiles;
@@ -804,7 +854,7 @@ const reasoningOptions = computed(() => {
   return defaultReasoningOptions.map((fallback) => {
     const remote = profiles.find((item) => item.value === fallback.value);
     return remote
-      ? { ...fallback, description: remote.description, thinkingBudget: remote.thinkingBudget }
+      ? { ...fallback, description: remote.description }
       : fallback;
   });
 });
@@ -827,44 +877,59 @@ const availableModels = computed<AgentModelOption[]>(() => {
 const selectedModelOption = computed(() =>
   availableModels.value.find((item) => item.id === selectedModel.value) ?? availableModels.value[0],
 );
+const modelSelectionDisabled = computed(() => !selectedModelOption.value || loading.value || sending.value || !!currentTask.value);
 
 const selectedModelSupportsThinking = computed(() =>
   selectedModelOption.value ? selectedModelOption.value.supportsThinking : (status.value?.supportsThinking ?? true),
 );
 
 const reasoningIndex = computed(() => {
-  const idx = reasoningLevels.indexOf(reasoningLevel.value);
+  const idx = reasoningOptions.value.findIndex((option) => option.value === reasoningLevel.value);
   return idx >= 0 ? idx : 1;
 });
-
-const activeReasoningOption = computed(() => reasoningOptions.value[reasoningIndex.value] ?? defaultReasoningOptions[1]);
-
-const activeReasoningLabel = computed(() => {
-  if (reasoningLevel.value === 'high') return '深度思考';
-  if (reasoningLevel.value === 'low') return '快速响应';
-  return '思考 · 均衡';
+const modelEffortLabel = computed(() =>
+  selectedModelSupportsThinking.value ? (reasoningOptions.value[reasoningIndex.value]?.shortLabel ?? '均衡') : '标准',
+);
+const activeEffortHint = computed(() => {
+  if (!selectedModelSupportsThinking.value) return '标准对话';
+  if (reasoningLevel.value === 'low') return '基础推理 · 最多 12 次工具调用';
+  if (reasoningLevel.value === 'high') return '最大推理 · 最多 36 次工具调用';
+  return '均衡推理 · 最多 24 次工具调用';
+});
+const effortBarPercent = computed(() => {
+  const pos = effortDragPos.value !== null ? effortDragPos.value : reasoningIndex.value;
+  return (pos / 2) * 100;
 });
 
-const activeReasoningBadge = computed(() => activeReasoningOption.value.shortLabel);
-
-const reasoningDetailLine = computed(() => {
-  const mode = selectedModelOption.value?.thinkingMode ?? (selectedModelSupportsThinking.value ? 'budget' : 'none');
-  const opt = activeReasoningOption.value;
-  if (mode === 'none') return '当前模型不支持思考档位调节';
-  if (mode === 'effort') {
-    const effortMap: Record<ReasoningLevel, string> = { low: 'low（轻量）', medium: 'high（均衡）', high: 'max（极致）' };
-    return `推理档位 ${effortMap[reasoningLevel.value]} · 工具上限 ${opt.toolCalls} 次`;
-  }
-  return `思考预算 ${opt.thinkingBudget.toLocaleString('zh-CN')} tokens · 工具上限 ${opt.toolCalls} 次`;
-});
+const MODEL_TIER_TAGS: Record<string, string> = {
+  'deepseek-v4.1-flash': '极速',
+  'qwen-flash': '轻量',
+  'qwen-plus': '均衡',
+  'qwen3-max': '旗舰',
+  'deepseek-v3.2': '深度',
+  'baidu/ernie-5.5-flash-preview:free': '免费',
+};
+function modelTierTag(item: AgentModelOption): string {
+  return MODEL_TIER_TAGS[item.id] ?? (item.supportsThinking ? '思考' : '标准');
+}
 
 const trashOpen = ref(false);
 const deleting = ref('');
+const purging = ref('');
 const restoring = ref('');
 const trashLoading = ref(false);
 const trashError = ref('');
 const deletedConversations = ref<AgentConversation[]>([]);
 const restoredNotice = ref<AgentConversation>();
+
+const historyMenuElRef = ref<HTMLElement>();
+const historyMenu = ref<{ item: AgentConversation; style: Record<string, string> } | null>(null);
+let historyMenuTriggerEl: HTMLElement | null = null;
+const renamingId = ref('');
+const renameDraft = ref('');
+const renamingBusy = ref(false);
+const renameInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null);
+let cancelRenameGuard = false;
 
 const memoryOpen = ref(false);
 const memoryLoading = ref(false);
@@ -901,12 +966,12 @@ const contextAlerts = computed(() => {
 });
 
 const scopePillLabel = computed(() => {
-  if (!deviceCode.value) return '全部授权设备';
-  return (
+  if (!deviceCode.value) return '自动选择设备';
+  const name =
     analysisDevices.value.find((device) => device.code === deviceCode.value)?.name ||
     devices.value.find((device) => device.code === deviceCode.value)?.name ||
-    deviceCode.value
-  );
+    deviceCode.value;
+  return '关注 ' + name;
 });
 
 const shanghaiDayFmt = new Intl.DateTimeFormat('en-CA', {
@@ -1042,39 +1107,39 @@ function alertMetricSummary(al: Alert): string {
   return `阈值 ${formatValue(al.threshold)} ${al.unit}`;
 }
 
-function toggleComposerMenu(kind: 'model' | 'scope' | 'context' | 'reasoning', event: MouseEvent) {
+function toggleComposerMenu(kind: ComposerMenu, event: MouseEvent) {
   if (openComposerMenu.value === kind) {
     openComposerMenu.value = null;
     return;
   }
+  effortDragPos.value = null;
+  effortDragging = false;
   if (kind === 'context') {
     contextTab.value = contextAlerts.value.length > 0 ? 'alerts' : 'devices';
   }
   const trigger = event.currentTarget as HTMLElement | null;
   if (trigger) {
-    const desiredWidth = kind === 'context' ? 360 : kind === 'model' ? 344 : kind === 'scope' ? 304 : 304;
+    const desiredWidth = kind === 'context' ? 360 : kind === 'reasoning' ? 304 : 304;
     const rect = trigger.getBoundingClientRect();
     const pad = 12;
     const gap = 8;
     const spaceAbove = rect.top - pad - gap;
     const spaceBelow = window.innerHeight - rect.bottom - pad - gap;
-    const preferDown =
-      kind === 'model'
-        ? true
-        : showWelcome.value
-          ? spaceBelow >= 240
-          : spaceAbove < 280 && spaceBelow > spaceAbove;
+    const preferDown = kind === 'reasoning'
+      ? spaceAbove < 320 && spaceBelow > spaceAbove
+      : showWelcome.value ? spaceBelow >= 270 || spaceBelow > spaceAbove : spaceAbove < 280 && spaceBelow > spaceAbove;
     const clampedWidth = Math.min(desiredWidth, window.innerWidth - pad * 2);
     const anchorLeft = kind === 'reasoning' ? rect.right - clampedWidth : rect.left;
     const left = Math.max(pad, Math.min(anchorLeft, window.innerWidth - clampedWidth - pad));
-    const maxCap = kind === 'model' ? 500 : 360;
+    const availableHeight = Math.max(0, preferDown ? spaceBelow : spaceAbove);
+    const maxHeight = `${Math.min(390, Math.floor(availableHeight))}px`;
     if (preferDown) {
       popoverDirection.value = 'down';
       popoverStyle.value = {
         top: `${Math.round(rect.bottom + gap)}px`,
         left: `${Math.round(left)}px`,
         width: `${Math.round(clampedWidth)}px`,
-        maxHeight: `${Math.max(200, Math.min(maxCap, Math.floor(spaceBelow)))}px`,
+        maxHeight,
       };
     } else {
       popoverDirection.value = 'up';
@@ -1082,25 +1147,92 @@ function toggleComposerMenu(kind: 'model' | 'scope' | 'context' | 'reasoning', e
         bottom: `${Math.round(window.innerHeight - rect.top + gap)}px`,
         left: `${Math.round(left)}px`,
         width: `${Math.round(clampedWidth)}px`,
-        maxHeight: `${Math.max(200, Math.min(maxCap, Math.floor(spaceAbove)))}px`,
+        maxHeight,
       };
     }
   }
   openComposerMenu.value = kind;
+  if (kind === 'reasoning' && event.detail === 0) {
+    void nextTick(() => {
+      popoverElRef.value?.querySelector<HTMLButtonElement>('.acp-model-row[aria-selected="true"]')?.focus({ preventScroll: true });
+    });
+  }
 }
 
 function selectModel(modelId: string) {
+  if (modelSelectionDisabled.value || !availableModels.value.some((item) => item.id === modelId)) return;
+  const same = selectedModel.value === modelId;
   selectedModel.value = modelId;
   if (status.value) {
     localStorage.setItem('industrial-model:' + status.value.username, modelId);
   }
+  if (same) {
+    openComposerMenu.value = null;
+    settingsTriggerRef.value?.focus({ preventScroll: true });
+  }
 }
 
-function onReasoningSliderInput(event: Event) {
-  const input = event.target as HTMLInputElement | null;
-  if (!input) return;
-  const level = reasoningLevels[Number(input.value)];
-  if (level) setReasoning(level);
+function stepReasoning(delta: number) {
+  if (modelSelectionDisabled.value || !selectedModelSupportsThinking.value) return;
+  const max = reasoningOptions.value.length - 1;
+  const nextIdx = Math.max(0, Math.min(max, reasoningIndex.value + delta));
+  const nextLevel = reasoningOptions.value[nextIdx]?.value;
+  if (nextLevel) setReasoning(nextLevel);
+}
+
+function effortPosFromClientX(track: HTMLElement, clientX: number): number {
+  const rect = track.getBoundingClientRect();
+  const pad = 9;
+  const innerW = Math.max(1, rect.width - pad * 2);
+  const ratio = (clientX - (rect.left + pad)) / innerW;
+  return Math.max(0, Math.min(2, ratio * 2));
+}
+
+function onEffortPointerDown(event: PointerEvent) {
+  if (event.button !== 0 || modelSelectionDisabled.value || !selectedModelSupportsThinking.value) return;
+  const track = effortTrackRef.value;
+  if (!track) return;
+  effortDragging = true;
+  effortDragMoved = false;
+  effortDragStartX = event.clientX;
+  try {
+    track.setPointerCapture(event.pointerId);
+  } catch { /* synthetic or unsupported capture */ }
+}
+
+function onEffortPointerMove(event: PointerEvent) {
+  if (!effortDragging) return;
+  const track = effortTrackRef.value;
+  if (!track) return;
+  if (!effortDragMoved && Math.abs(event.clientX - effortDragStartX) < 3) return;
+  effortDragMoved = true;
+  const clamped = effortPosFromClientX(track, event.clientX);
+  effortDragPos.value = clamped;
+  const nearest = Math.round(clamped);
+  const nextLevel = reasoningOptions.value[nearest]?.value;
+  if (nextLevel && nextLevel !== reasoningLevel.value) setReasoning(nextLevel);
+}
+
+function onEffortPointerUp(event: PointerEvent) {
+  if (!effortDragging) return;
+  effortDragging = false;
+  const track = effortTrackRef.value;
+  if (track) {
+    try {
+      if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);
+    } catch { /* ignore */ }
+    const target = effortDragMoved ? (effortDragPos.value ?? reasoningIndex.value) : effortPosFromClientX(track, event.clientX);
+    const nearest = Math.round(target);
+    const nextLevel = reasoningOptions.value[nearest]?.value;
+    if (nextLevel) setReasoning(nextLevel);
+  }
+  effortDragPos.value = null;
+}
+
+function onEffortPointerCancel() {
+  effortDragging = false;
+  effortDragMoved = false;
+  effortDragPos.value = null;
 }
 
 function attachAlertContext(alert: Alert) {
@@ -1141,10 +1273,18 @@ function selectDeviceScope(code: string) {
 }
 
 function closeOnOutside(event: PointerEvent) {
-  if (!openComposerMenu.value || !(event.target instanceof Node)) return;
+  if (!(event.target instanceof Node)) return;
+  if (
+    historyMenu.value &&
+    !historyMenuElRef.value?.contains(event.target) &&
+    !historyMenuTriggerEl?.contains(event.target)
+  ) {
+    historyMenu.value = null;
+    historyMenuTriggerEl = null;
+  }
+  if (!openComposerMenu.value) return;
   if (
     composerMenusRef.value?.contains(event.target) ||
-    modelTriggerRef.value?.contains(event.target) ||
     popoverElRef.value?.contains(event.target)
   ) {
     return;
@@ -1154,11 +1294,17 @@ function closeOnOutside(event: PointerEvent) {
 
 function closePopoverOnResize() {
   if (openComposerMenu.value) openComposerMenu.value = null;
+  if (historyMenu.value) historyMenu.value = null;
 }
 
 function closeOnEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented) return;
+  if (historyMenu.value) {
+    historyMenu.value = null;
+    return;
+  }
   if (openComposerMenu.value) {
+    if (openComposerMenu.value === 'reasoning') settingsTriggerRef.value?.focus();
     openComposerMenu.value = null;
     return;
   }
@@ -1500,15 +1646,108 @@ function setReasoning(value: ReasoningLevel) {
   if (status.value) localStorage.setItem('industrial-reasoning:' + status.value.username, value);
 }
 
-async function removeConversation(item: AgentConversation) {
-  try {
-    await ElMessageBox.confirm('对话将移至最近删除，可随时恢复。正在进行的分析会自动停止。', '删除对话', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    });
-  } catch {
+function placeHistoryMenu(item: AgentConversation, anchorX: number, anchorY: number) {
+  const menuW = 168;
+  const menuH = 128;
+  const pad = 10;
+  const left = Math.max(pad, Math.min(anchorX, window.innerWidth - menuW - pad));
+  const top = Math.max(pad, Math.min(anchorY, window.innerHeight - menuH - pad));
+  openComposerMenu.value = null;
+  historyMenu.value = {
+    item,
+    style: { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${menuW}px` },
+  };
+}
+
+function openHistoryMenu(event: MouseEvent, item: AgentConversation) {
+  if (renamingId.value === item.id || sending.value) return;
+  historyMenuTriggerEl = null;
+  placeHistoryMenu(item, event.clientX, event.clientY);
+}
+
+function openHistoryMenuFromButton(event: MouseEvent, item: AgentConversation) {
+  if (historyMenu.value?.item.id === item.id) {
+    historyMenu.value = null;
+    historyMenuTriggerEl = null;
     return;
+  }
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  historyMenuTriggerEl = el;
+  const rect = el.getBoundingClientRect();
+  placeHistoryMenu(item, rect.right + 6, rect.top);
+}
+
+async function startRename(item: AgentConversation) {
+  historyMenu.value = null;
+  cancelRenameGuard = false;
+  renamingId.value = item.id;
+  renameDraft.value = item.title;
+  await nextTick();
+  const raw = renameInputRef.value;
+  const input = Array.isArray(raw) ? raw[0] : raw;
+  input?.focus();
+  input?.select();
+}
+
+function cancelRename() {
+  cancelRenameGuard = true;
+  renamingId.value = '';
+  renameDraft.value = '';
+}
+
+async function commitRename(item: AgentConversation) {
+  if (cancelRenameGuard) {
+    cancelRenameGuard = false;
+    return;
+  }
+  if (renamingId.value !== item.id || renamingBusy.value) return;
+  const nextTitle = renameDraft.value.replace(/[\r\n\t]+/g, ' ').trim();
+  if (!nextTitle || nextTitle === item.title) {
+    renamingId.value = '';
+    renameDraft.value = '';
+    return;
+  }
+  renamingBusy.value = true;
+  try {
+    const updated = await renameConversation(item.id, nextTitle);
+    conversations.value = conversations.value.map((row) =>
+      row.id === item.id ? { ...row, title: updated.title } : row,
+    );
+    if (conversation.value?.id === item.id) {
+      conversation.value = { ...conversation.value, title: updated.title };
+    }
+    renamingId.value = '';
+    renameDraft.value = '';
+  } catch (error) {
+    pageError.value = agentError(error);
+  } finally {
+    renamingBusy.value = false;
+  }
+}
+
+function archiveFromMenu(item: AgentConversation) {
+  historyMenu.value = null;
+  void removeConversation(item);
+}
+
+function purgeFromMenu(item: AgentConversation) {
+  historyMenu.value = null;
+  void confirmPurgeConversation(item, false);
+}
+
+async function removeConversation(item: AgentConversation) {
+  const running = item.lastStatus === 'running' || item.lastStatus === 'cancelling';
+  if (running) {
+    try {
+      await ElMessageBox.confirm('该对话正在分析中，归档后会自动停止当前任务，后续可在「归档与回收站」恢复。', '归档对话', {
+        confirmButtonText: '归档',
+        cancelButtonText: '取消',
+        type: 'warning',
+      });
+    } catch {
+      return;
+    }
   }
   deleting.value = item.id;
   try {
@@ -1520,6 +1759,40 @@ async function removeConversation(item: AgentConversation) {
     pageError.value = agentError(error);
   } finally {
     deleting.value = '';
+  }
+}
+
+async function confirmPurgeConversation(item: AgentConversation, fromTrash: boolean) {
+  try {
+    await ElMessageBox.confirm(
+      `将彻底删除「${item.title}」及其全部对话记录与过程证据，此操作不可恢复（已创建的工单与通报不受影响）。`,
+      '永久删除对话',
+      {
+        confirmButtonText: '永久删除',
+        cancelButtonText: '取消',
+        type: 'error',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  purging.value = item.id;
+  try {
+    await permanentlyDeleteConversation(item.id);
+    drafts.delete(item.id);
+    if (fromTrash) {
+      deletedConversations.value = deletedConversations.value.filter((row) => row.id !== item.id);
+      if (restoredNotice.value?.id === item.id) restoredNotice.value = undefined;
+    } else {
+      if (selectedId.value === item.id) newConversation();
+      await refreshList();
+    }
+  } catch (error) {
+    if (fromTrash) trashError.value = agentError(error);
+    else pageError.value = agentError(error);
+  } finally {
+    purging.value = '';
   }
 }
 
@@ -1855,198 +2128,280 @@ onBeforeUnmount(() => {
   color: var(--accent);
   font-size: 15px;
 }
-.agent-composer-popover .acp-model-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.agent-composer-popover.model-popover {
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(26px) saturate(1.4);
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 44px rgba(15, 25, 40, 0.13),
+    0 3px 10px rgba(15, 25, 40, 0.05);
 }
-.agent-composer-popover .acp-badge {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.agent-composer-popover .acp-badge.muted {
-  background: var(--inset);
-  color: var(--muted);
+html.dark .agent-composer-popover.model-popover {
+  background: rgba(23, 33, 46, 0.92);
+  border-color: rgba(74, 98, 126, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 22px 54px rgba(4, 9, 16, 0.58);
 }
 
-/* Tactile Draggable Thinking Effort Slider */
-.agent-composer-popover .acp-slider-section {
+/* Direct 1-click Antigravity/Codex Model List */
+.acp-cmd-models {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+}
+.acp-cmd-head {
   flex: none;
-  margin-top: 6px;
-  padding: 10px 10px 6px;
-  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 9px 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 580;
+  letter-spacing: 0.02em;
 }
-.agent-composer-popover .acp-slider-panel {
-  padding: 6px 8px 6px;
+.acp-cmd-count {
+  font-size: 11px;
+  opacity: 0.72;
 }
-.agent-composer-popover .acp-slider-section.disabled,
-.agent-composer-popover .acp-slider-panel.disabled {
-  opacity: 0.55;
+.acp-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
-.agent-composer-popover .acp-slider-head {
+.acp-model-row {
+  width: 100%;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 530;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.acp-model-row:hover:not(:disabled):not(.selected) {
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+}
+html.dark .acp-model-row:hover:not(:disabled):not(.selected) {
+  background: rgba(255, 255, 255, 0.06);
+}
+.acp-model-row.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.acp-model-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.acp-model-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.acp-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+}
+.acp-model-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.acp-model-tier {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.acp-model-row.selected .acp-model-tier {
+  color: color-mix(in srgb, var(--accent) 78%, var(--muted));
+}
+.acp-model-check-slot {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent);
+  font-size: 13.5px;
+}
+.acp-model-note {
+  margin: 0;
+  padding: 5px 4px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Effort Zone — Codex Precision Stepped Pull-Bar */
+.acp-cmd-effort {
+  flex: none;
+  padding: 11px 12px 11px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 58%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+html.dark .acp-cmd-effort {
+  background: rgba(11, 18, 28, 0.36);
+}
+.acp-effort-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
-  font-size: 12.5px;
+  font-size: 11.5px;
+  font-weight: 580;
   color: var(--muted);
-  font-weight: 600;
 }
-.agent-composer-popover .acp-slider-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
+.acp-effort-hint {
+  font-weight: 480;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.agent-composer-popover .acp-slider-track-wrap {
+.acp-effort-bar {
   position: relative;
-  height: 28px;
+  height: 26px;
+  padding: 0 9px;
   display: flex;
   align-items: center;
-  margin: 0 8px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  border-radius: 7px;
 }
-.agent-composer-popover .acp-slider-rail {
+.acp-effort-bar.dragging {
+  cursor: grabbing;
+}
+.acp-effort-bar.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.acp-effort-bar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.acp-effort-rail {
   position: relative;
   width: 100%;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
-  background: var(--inset);
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
-.agent-composer-popover .acp-slider-fill {
+html.dark .acp-effort-rail {
+  background: rgba(255, 255, 255, 0.14);
+}
+.acp-effort-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  width: var(--slider-pct, 50%);
+  width: var(--bar-pct);
   border-radius: 999px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 68%, var(--action)), var(--accent));
-  transition: width 150ms var(--ease-out);
+  background: var(--active-grad);
+  transition: width 210ms var(--ease-out);
 }
-.agent-composer-popover .acp-slider-dot {
+.acp-effort-bar.dragging .acp-effort-fill {
+  transition: none;
+}
+.acp-effort-tick {
+  position: absolute;
+  top: calc(100% + 4px);
+  width: 1.5px;
+  height: 4px;
+  border-radius: 1px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+  transition: background-color 160ms ease;
+}
+.acp-effort-tick.active {
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+.acp-effort-knob {
   position: absolute;
   top: 50%;
-  width: 10px;
-  height: 10px;
+  left: var(--bar-pct);
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  border: 2px solid var(--surface);
-  background: var(--border-strong);
+  background: #ffffff;
+  border: 0.5px solid rgba(15, 25, 40, 0.18);
+  box-shadow:
+    0 1px 4px rgba(15, 25, 40, 0.22),
+    0 0.5px 1px rgba(15, 25, 40, 0.12);
   transform: translate(-50%, -50%);
-  transition: background 150ms ease;
+  transition: left 210ms var(--ease-out), transform 140ms var(--ease-out), box-shadow 140ms ease;
 }
-.agent-composer-popover .acp-slider-dot.filled {
-  background: var(--accent);
+html.dark .acp-effort-knob {
+  background: #f0f6ff;
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.52);
 }
-.agent-composer-popover .acp-slider-input {
-  position: absolute;
-  inset: 0 -10px;
-  width: calc(100% + 20px);
-  height: 100%;
-  margin: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  cursor: pointer;
+.acp-effort-bar:hover .acp-effort-knob {
+  transform: translate(-50%, -50%) scale(1.08);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent),
+    0 2px 6px rgba(15, 25, 40, 0.22);
 }
-.agent-composer-popover .acp-slider-input:disabled {
-  cursor: not-allowed;
-}
-.agent-composer-popover .acp-slider-input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2.5px solid var(--accent);
-  background: var(--surface);
-  box-shadow: 0 2px 8px rgba(15, 25, 40, 0.24);
-  cursor: grab;
+.acp-effort-bar.dragging .acp-effort-knob {
   transition: transform 140ms var(--ease-out), box-shadow 140ms ease;
+  transform: translate(-50%, -50%) scale(1.13);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 2px 8px rgba(15, 25, 40, 0.26);
 }
-.agent-composer-popover .acp-slider-input:not(:disabled)::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), 0 3px 10px rgba(15, 25, 40, 0.26);
-}
-.agent-composer-popover .acp-slider-input:not(:disabled):active::-webkit-slider-thumb {
-  cursor: grabbing;
-  transform: scale(1.18);
-}
-.agent-composer-popover .acp-slider-input::-moz-range-thumb {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2.5px solid var(--accent);
-  background: var(--surface);
-  box-shadow: 0 2px 8px rgba(15, 25, 40, 0.24);
-  cursor: grab;
-}
-.agent-composer-popover .acp-slider-stops {
+.acp-effort-labels {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 6px;
+  margin-top: 2px;
 }
-.agent-composer-popover .acp-slider-stops button {
-  padding: 4px 2px;
+.acp-effort-stop {
+  padding: 2px 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   font-family: inherit;
   font-size: 12px;
-  font-weight: 540;
+  font-weight: 500;
   cursor: pointer;
-  transition: color 140ms ease, background 140ms ease;
+  transition: color 140ms ease;
 }
-.agent-composer-popover .acp-slider-stops button:first-child {
+.acp-effort-stop:first-child {
   text-align: left;
 }
-.agent-composer-popover .acp-slider-stops button:last-child {
+.acp-effort-stop:last-child {
   text-align: right;
 }
-.agent-composer-popover .acp-slider-stops button.active {
-  color: var(--accent);
-  font-weight: 660;
-}
-.agent-composer-popover .acp-slider-stops button:hover:not(:disabled) {
+.acp-effort-stop:hover:not(:disabled) {
   color: var(--ink);
 }
-.agent-composer-popover .acp-slider-meta {
-  margin: 8px 0 2px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.agent-composer-popover .acp-slider-card {
-  margin-top: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.agent-composer-popover .acp-slider-card strong {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--ink);
-}
-.agent-composer-popover .acp-slider-card p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-.agent-composer-popover .acp-slider-card span {
-  margin-top: 2px;
-  font-size: 12px;
+.acp-effort-stop.active {
   color: var(--accent);
-  font-weight: 560;
+  font-weight: 620;
+}
+.acp-effort-stop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .agent-pop-up-enter-active,
 .agent-pop-up-leave-active,
@@ -2063,5 +2418,87 @@ onBeforeUnmount(() => {
 .agent-pop-down-leave-to {
   opacity: 0;
   transform: translateY(-5px) scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-popover,
+  .model-popover *,
+  .history-context-menu {
+    transition: none !important;
+  }
+}
+
+/* Conversation Right-Click / Overflow Context Menu */
+.history-context-menu {
+  position: fixed;
+  z-index: 2200;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, transparent);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 16px 38px rgba(15, 25, 40, 0.14),
+    0 2px 8px rgba(15, 25, 40, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html.dark .history-context-menu {
+  background: rgba(24, 35, 49, 0.94);
+  border-color: rgba(74, 98, 126, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 44px rgba(4, 9, 16, 0.56);
+}
+.history-context-menu .hcm-item {
+  width: 100%;
+  height: 33px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 520;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.history-context-menu .hcm-item:hover {
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+}
+html.dark .history-context-menu .hcm-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.history-context-menu .hcm-item .el-icon {
+  font-size: 14px;
+  color: var(--muted);
+}
+.history-context-menu .hcm-item.danger {
+  color: #dc2626;
+}
+.history-context-menu .hcm-item.danger .el-icon {
+  color: #dc2626;
+}
+.history-context-menu .hcm-item.danger:hover {
+  background: rgba(220, 38, 38, 0.1);
+}
+html.dark .history-context-menu .hcm-item.danger,
+html.dark .history-context-menu .hcm-item.danger .el-icon {
+  color: #ff5b57;
+}
+html.dark .history-context-menu .hcm-item.danger:hover {
+  background: rgba(255, 91, 87, 0.14);
+}
+.history-context-menu .hcm-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border);
 }
 </style>

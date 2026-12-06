@@ -36,7 +36,7 @@ export interface AgentTask {
   reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TaskTimingBreakdown;
-  model: string; result: string; error: string; draft?: string;
+  model: string; requestedModel?: string; result: string; error: string; draft?: string;
   proposals?: string[]; navigation?: NavigationCard[];
   events: AgentEvent[]; evidence: AgentEvidence[]; actors?: AgentEvent['actor'][]; usage: { input: number; output: number };
   createdAt: string; updatedAt: string;
@@ -109,7 +109,11 @@ export const sendConversationMessage = async (
     ...(deviceCode !== undefined ? { deviceCode } : {}),
     ...(model ? { model } : {}),
   })).data.data);
+export const renameConversation = async (id: string, title: string) =>
+  (await request.patch<Response<AgentConversation>>(`/conversations/${id}`, { title })).data.data;
 export const deleteConversation = async (id: string) => (await request.delete<Response<{id:string}>>(`/conversations/${id}`)).data.data;
+export const permanentlyDeleteConversation = async (id: string) =>
+  (await request.delete<Response<{ id: string; permanentlyDeleted: boolean }>>(`/conversations/${id}/permanent`)).data.data;
 export const getDeletedConversations = async () => (await request.get<Response<AgentConversation[]>>('/conversations/deleted')).data.data;
 export const restoreConversation = async (id: string) => (await request.post<Response<AgentConversation>>(`/conversations/${id}/restore`)).data.data;
 export const getConversationMemory = async (id: string, signal?: AbortSignal) => {
