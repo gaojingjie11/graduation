@@ -1,148 +1,371 @@
 <template>
-  <section class="security-workspace" aria-labelledby="security-title">
-    <header class="security-head">
+  <section class="sec-page" aria-labelledby="security-title">
+    <header class="sec-header">
       <div>
         <h1 id="security-title">加密与凭证</h1>
-        <p>查看在线公参、资源策略和主体密钥签发记录。</p>
+        <p>演示密文越权拦截、核验不同密钥的解密条件，并查看属性私钥签发记录。</p>
       </div>
-      <el-button :loading="loading" @click="load">刷新数据</el-button>
+      <div class="sec-header-right">
+        <div class="sec-tabs" role="tablist" aria-label="功能分区">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'sandbox'"
+            @click="activeTab = 'sandbox'"
+          >
+            越权拦截演示
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'policy'"
+            @click="activeTab = 'policy'"
+          >
+            解密条件试算
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'keys'"
+            @click="activeTab = 'keys'"
+          >
+            密钥签发记录
+            <em v-if="view" class="mono">{{ filteredKeys.length }}</em>
+          </button>
+        </div>
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
     </header>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+
     <template v-if="view">
-      <div class="security-grid">
-        <section class="security-panel">
-          <h2>{{ schemeLabel(view.scheme) }}</h2>
-          <dl class="parameter-list">
-            <div><dt>格维度 n</dt><dd>{{ view.parameters.n }}</dd></div>
-            <div><dt>模数 q</dt><dd>{{ view.parameters.q.toLocaleString("zh-CN") }}</dd></div>
-            <div><dt>属性全集</dt><dd>{{ view.parameters.universeSize }}</dd></div>
-            <div><dt>噪声参数 σ</dt><dd>{{ view.parameters.noiseSigma }}</dd></div>
-          </dl>
-          <p class="security-meta" :title="view.paramsId">参数档案 <code>{{ view.paramsId.slice(0, 16) }}</code></p>
-        </section>
-
-        <section v-if="policy" class="security-panel matrix-panel">
-          <header class="panel-head">
-            <h2>访问策略矩阵</h2>
-            <el-select v-model="resourceId" class="policy-picker" aria-label="受保护资源">
-              <el-option v-for="entry in view.policies" :key="entry.resourceId" :label="entry.title" :value="entry.resourceId" />
-            </el-select>
-          </header>
-          <p class="policy-expression">{{ policyLabel(policy.expression) }}</p>
-          <div class="policy-comparison">
-            <el-select v-model="selectedKeyId" class="policy-picker" clearable placeholder="选择凭证进行对照" aria-label="对照已签发凭证" :disabled="!comparableKeys.length">
-              <el-option v-for="key in comparableKeys" :key="key.keyId" :value="key.keyId"
-                :label="`${key.name} · ${actorLabel(key.actor)} · 版本 ${key.revision} · ${key.keyId.slice(0, 8)}`" />
-            </el-select>
-            <span v-if="!comparableKeys.length" class="security-meta">暂无与当前参数匹配的凭证</span>
-            <span v-else-if="comparison" class="comparison-status" :data-status="comparison.kind" role="status">
-              {{ comparison.kind === 'match' ? `属性匹配 · 重构向量（${comparison.vector.join('，')}）`
-                : comparison.kind === 'denied' ? '属性不足 · 无法重构' : '当前矩阵无法核验' }}
-            </span>
-          </div>
-          <div class="matrix-wrap">
-            <table aria-label="小策略矩阵">
-              <thead><tr><th scope="col">属性</th><th v-for="_, index in policy.matrix.rows[0]" :key="index" scope="col">列 {{ index + 1 }}</th><th v-if="selectedKey" scope="col">凭证对照</th></tr></thead>
-              <tbody>
-                <tr v-for="(row, index) in policy.matrix.rows" :key="index" :class="{
-                  'matrix-held': keyAttributes.has(policy.matrix.labels[index]),
-                  'matrix-selected': comparison?.selected.includes(index),
-                }">
-                  <th scope="row">{{ attributeLabel(policy.matrix.labels[index]) }}</th>
-                  <td v-for="(entry, column) in row" :key="column" :class="{ nonzero: entry !== 0 }">{{ entry }}</td>
-                  <td v-if="selectedKey" class="matrix-status">
-                    {{ comparison?.selected.includes(index) ? '参与重构' : keyAttributes.has(policy.matrix.labels[index]) ? '已具备' : '缺少' }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-
-      <section class="security-panel">
-        <div class="panel-head">
-          <h2>沙箱验证</h2>
-          <span class="security-meta">独立数据与试验凭证</span>
+      <!-- Compact Single-Line Spec Strip -->
+      <section class="spec-strip" aria-label="当前在线加密参数">
+        <span class="spec-badge">{{ schemeLabel(view.scheme) }} + AES-256-GCM</span>
+        <div class="spec-items">
+          <span>格维度 <strong class="mono">n = {{ view.parameters.n }}</strong></span>
+          <span>模数 <strong class="mono">{{ modulusDisplay }}</strong></span>
+          <span>属性全集 <strong class="mono">{{ view.parameters.universeSize }}</strong></span>
+          <span>噪声 <strong class="mono">σ = {{ view.parameters.noiseSigma }}</strong></span>
+          <span>已加密资料 <strong class="mono">{{ view.policies.length }} 份</strong></span>
         </div>
-        <div class="sandbox-layout">
-          <div class="scenario-list" role="group" aria-label="选择沙箱场景">
-            <button v-for="scenario in scenarios" :key="scenario.id" type="button" class="scenario"
-              :aria-pressed="scenarioId === scenario.id" @click="selectScenario(scenario.id)">
-              <span class="scenario-id">{{ scenario.id }}</span>
-              <span><strong>{{ scenario.title }}</strong><small v-if="results[scenario.id]">{{ decisionLabel(results[scenario.id]!.decision) }}</small></span>
-            </button>
+        <span class="spec-id mono" :title="`参数指纹：${view.paramsId}`">参数 {{ view.paramsId.slice(0, 10) }}</span>
+      </section>
+
+      <!-- ==================== TAB 1: ONE-CLICK SECURITY DEMO ==================== -->
+      <section v-if="activeTab === 'sandbox'" class="sec-panel" aria-label="越权拦截演示">
+        <header class="sec-panel-head">
+          <div>
+            <h2>安全攻防演练</h2>
+            <p>在独立隔离沙箱中使用真实格 CP-ABE 算法，验证「授权可解封，越权、跨角色与双密钥拼凑均无法读取」。</p>
           </div>
-          <article class="scenario-view" :aria-busy="active === scenarioId">
-            <header class="panel-head">
-              <div><h3>{{ selectedScenario.title }}</h3><p>{{ selectedScenario.detail }}</p></div>
-              <el-button type="primary" :loading="active === scenarioId" :disabled="!!active" @click="run(scenarioId)">运行验证</el-button>
+          <div class="sec-head-actions">
+            <el-button
+              type="primary"
+              :loading="runningAll"
+              :disabled="!!active && !runningAll"
+              @click="runAllScenarios"
+            >
+              {{ runningAll ? "正在依次验证…" : "一键运行全部 4 项" }}
+            </el-button>
+          </div>
+        </header>
+
+        <el-alert v-if="sandboxError" :title="sandboxError" type="error" :closable="false" show-icon class="sec-inline-alert" />
+
+        <div class="demo-grid">
+          <article
+            v-for="item in scenarios"
+            :key="item.id"
+            class="demo-card"
+            :class="{
+              'is-passed': results[item.id]?.verified === true,
+              'is-failed': results[item.id]?.verified === false,
+            }"
+          >
+            <header class="demo-card-head">
+              <div class="demo-title-wrap">
+                <span class="demo-letter mono">{{ item.id }}</span>
+                <div>
+                  <h3>{{ item.title }}</h3>
+                  <span class="demo-expect" :class="item.expectTone">{{ item.expectLabel }}</span>
+                </div>
+              </div>
+              <el-button
+                size="small"
+                :type="results[item.id] ? 'default' : 'primary'"
+                :plain="!results[item.id]"
+                :loading="active === item.id"
+                :disabled="!!active"
+                @click="run(item.id)"
+              >
+                {{ results[item.id] ? "重测" : "运行" }}
+              </el-button>
             </header>
-            <p v-if="sandboxError" class="security-error" role="alert">{{ sandboxError }}</p>
-            <template v-if="result">
-              <div class="scenario-verdict" role="status">
-                <strong>{{ decisionLabel(result.decision) }}</strong>
-                <span>{{ result.verified ? '预期判定已验证' : '验证未通过' }} · {{ result.elapsedMs.toFixed(1) }} ms · 已记入审计</span>
+
+            <p class="demo-desc">{{ item.detail }}</p>
+
+            <div v-if="results[item.id]" class="demo-result" role="status">
+              <div class="demo-verdict" :class="results[item.id]!.verified ? 'ok' : 'bad'">
+                <span class="demo-verdict-main">
+                  {{ results[item.id]!.verified ? "验证通过" : "验证未通过" }} · {{ decisionLabel(results[item.id]!.decision) }}
+                </span>
+                <span class="demo-verdict-meta mono">
+                  {{ results[item.id]!.elapsedMs.toFixed(1) }} ms · 已写审计
+                </span>
               </div>
-              <p class="scenario-policy">{{ policyLabel(result.policy) }}</p>
-              <div v-if="result.subjects?.length" class="subject-grid">
-                <section v-for="subject in result.subjects" :key="subject.oHash" class="subject">
-                  <strong>{{ subject.label }}</strong>
-                  <p>{{ subject.attributes.map(attributeLabel).join('、') }}</p>
-                  <small :title="subject.oHash">绑定摘要 {{ subject.oHash.slice(0, 12) }} · {{ subject.policyMatched ? '满足策略' : '属性不足' }} · {{ subject.decrypted ? '通过解密' : '拒绝解密' }}</small>
-                </section>
+
+              <p class="demo-policy">
+                <span>密文条件：</span>{{ policyLabel(results[item.id]!.policy) }}
+              </p>
+
+              <div v-if="results[item.id]!.subjects?.length" class="demo-subjects">
+                <div
+                  v-for="sub in results[item.id]!.subjects"
+                  :key="sub.oHash"
+                  class="demo-subject-item"
+                  :title="`主体绑定摘要：${sub.oHash}`"
+                >
+                  <div class="demo-sub-top">
+                    <strong>{{ sub.label }}</strong>
+                    <span class="sub-tag" :class="sub.decrypted ? 'allow' : 'deny'">
+                      {{ sub.decrypted ? "解密成功" : "已拒绝" }}
+                    </span>
+                  </div>
+                  <p class="demo-sub-attrs">
+                    持有属性：{{ sub.attributes.map(attributeLabel).join("、") || "无" }}
+                  </p>
+                </div>
               </div>
-              <dl v-if="result.collusionCheck" class="validation-details">
-                <div><dt>主体绑定</dt><dd>{{ result.collusionCheck.distinctVectors ? '彼此独立' : '出现重复' }}</dd></div>
-                <div><dt>合计属性</dt><dd>{{ result.collusionCheck.unionMatched ? '覆盖策略' : '未覆盖策略' }}</dd></div>
-                <div><dt>密文完整性</dt><dd>{{ result.collusionCheck.gcmAuthPassed ? '通过认证' : '认证拦截' }}</dd></div>
-                <div><dt>授权对照</dt><dd>{{ result.collusionCheck.controlPassed ? '解密成功' : '解密失败' }}</dd></div>
-                <div><dt>未授权明文</dt><dd>{{ result.collusionCheck.leakedBytes }} 字节</dd></div>
-              </dl>
-            </template>
+
+              <div v-if="results[item.id]!.collusionCheck" class="collusion-chips">
+                <span class="c-chip" :class="{ ok: results[item.id]!.collusionCheck!.distinctVectors }">
+                  主体绑定独立：{{ results[item.id]!.collusionCheck!.distinctVectors ? "通过" : "异常" }}
+                </span>
+                <span class="c-chip" :class="{ ok: results[item.id]!.collusionCheck!.unionMatched }">
+                  并集覆盖策略：{{ results[item.id]!.collusionCheck!.unionMatched ? "是" : "否" }}
+                </span>
+                <span class="c-chip" :class="{ ok: !results[item.id]!.collusionCheck!.gcmAuthPassed }">
+                  强拼解密拦截：{{ results[item.id]!.collusionCheck!.gcmAuthPassed ? "未拦截" : "已拦截" }}
+                </span>
+                <span class="c-chip" :class="{ ok: results[item.id]!.collusionCheck!.leakedBytes === 0 }">
+                  未授权泄露：<b class="mono">{{ results[item.id]!.collusionCheck!.leakedBytes }} B</b>
+                </span>
+              </div>
+            </div>
+
+            <div v-else class="demo-idle">
+              点击右上角「运行」，实时调用格 CP-ABE 沙箱验证此场景。
+            </div>
           </article>
         </div>
       </section>
 
-      <details class="security-panel keys-panel" open>
-        <summary class="keys-summary"><strong>主体密钥台账</strong><span class="security-meta">最近 {{ view.keys.length }} 条签发记录</span></summary>
+      <!-- ==================== TAB 2: GUIDED POLICY & KEY CHECKER ==================== -->
+      <section v-else-if="activeTab === 'policy'" class="sec-panel" aria-label="解密条件试算">
+        <header class="sec-panel-head">
+          <div>
+            <h2>解密条件试算</h2>
+            <p>任选一份已加密资料和一把真实签发的属性私钥，直观核对为什么能解开、或缺少哪项条件。</p>
+          </div>
+        </header>
+
+        <div class="checker-controls">
+          <div class="checker-step">
+            <label for="sec-resource-select">
+              <span class="step-num mono">1</span> 选择已加密的资料
+            </label>
+            <el-select id="sec-resource-select" v-model="resourceId" class="checker-select" aria-label="选择已加密资料">
+              <el-option-group v-for="grp in groupedPolicies" :key="grp.label" :label="grp.label">
+                <el-option
+                  v-for="entry in grp.items"
+                  :key="entry.resourceId"
+                  :label="entry.title"
+                  :value="entry.resourceId"
+                />
+              </el-option-group>
+            </el-select>
+          </div>
+
+          <div class="checker-step">
+            <label for="sec-key-select">
+              <span class="step-num mono">2</span> 选择一把密钥试开
+            </label>
+            <el-select
+              id="sec-key-select"
+              v-model="selectedKeyId"
+              class="checker-select"
+              clearable
+              placeholder="选择已签发的属性密钥"
+              :disabled="!comparableKeys.length"
+              aria-label="选择属性密钥"
+            >
+              <el-option
+                v-for="key in comparableKeys"
+                :key="key.keyId"
+                :value="key.keyId"
+                :label="`${key.name} · ${actorLabel(key.actor)}（版本 ${key.revision}）`"
+              />
+            </el-select>
+          </div>
+        </div>
+
+        <template v-if="policy">
+          <div
+            class="verdict-banner"
+            :class="comparison ? comparison.kind : 'neutral'"
+            role="status"
+          >
+            <div class="verdict-main">
+              <strong>
+                <template v-if="!selectedKey">尚未选择试开密钥</template>
+                <template v-else-if="comparison?.kind === 'match'">条件满足 · 该密钥可以解开此份加密资料</template>
+                <template v-else-if="comparison?.kind === 'denied'">条件不足 · 该密钥无法解开此份加密资料</template>
+                <template v-else>当前策略暂不支持自动核验</template>
+              </strong>
+              <p><span>解密要求：</span>{{ policyLabel(policy.expression) }}</p>
+            </div>
+            <span v-if="selectedKey" class="verdict-key-badge">
+              {{ selectedKey.name }} · {{ actorLabel(selectedKey.actor) }}
+            </span>
+          </div>
+
+          <div class="cond-list" aria-label="属性条件核对清单">
+            <div
+              v-for="(label, idx) in policy.matrix.labels"
+              :key="`${label}-${idx}`"
+              class="cond-row"
+              :class="{
+                'is-used': comparison?.selected.includes(idx),
+                'is-held': keyAttributes.has(label) && !comparison?.selected.includes(idx),
+                'is-missing': selectedKey && !keyAttributes.has(label),
+              }"
+            >
+              <span class="cond-name">{{ attributeLabel(label) }}</span>
+              <span v-if="!selectedKey" class="cond-pill neutral">策略条件</span>
+              <span v-else-if="comparison?.selected.includes(idx)" class="cond-pill used">已具备 · 参与解密</span>
+              <span v-else-if="keyAttributes.has(label)" class="cond-pill held">密钥已具备</span>
+              <span v-else class="cond-pill missing">密钥缺少此项</span>
+            </div>
+          </div>
+
+          <!-- Academic SPM Matrix Collapsed by Default -->
+          <details class="spm-details">
+            <summary>
+              <span>查看底层小策略矩阵（SPM）与重构向量</span>
+              <span class="spm-hint">答辩原理展示</span>
+            </summary>
+            <div class="spm-body">
+              <p v-if="comparison?.kind === 'match'" class="spm-vector mono">
+                目标重构系数向量：({{ comparison.vector.join(", ") }})
+              </p>
+              <div class="matrix-wrap">
+                <table aria-label="小策略矩阵">
+                  <thead>
+                    <tr>
+                      <th scope="col">对应属性</th>
+                      <th v-for="(_, index) in policy.matrix.rows[0]" :key="index" scope="col">列 {{ index + 1 }}</th>
+                      <th v-if="selectedKey" scope="col">匹配状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="(row, index) in policy.matrix.rows"
+                      :key="index"
+                      :class="{
+                        'matrix-held': keyAttributes.has(policy.matrix.labels[index]),
+                        'matrix-selected': comparison?.selected.includes(index),
+                      }"
+                    >
+                      <th scope="row">{{ attributeLabel(policy.matrix.labels[index]) }}</th>
+                      <td v-for="(entry, column) in row" :key="column" :class="{ nonzero: entry !== 0 }">{{ entry }}</td>
+                      <td v-if="selectedKey" class="matrix-status">
+                        {{ comparison?.selected.includes(index) ? "参与重构" : keyAttributes.has(policy.matrix.labels[index]) ? "已具备" : "缺少" }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </template>
+      </section>
+
+      <!-- ==================== TAB 3: KEY ISSUANCE LEDGER ==================== -->
+      <section v-else class="sec-panel keys-panel" aria-label="密钥签发记录">
+        <div class="keys-toolbar">
+          <div>
+            <h2>属性私钥签发台账</h2>
+            <p>仅记录公开元数据（归属账号、角色、版本与耗时），私钥内容不暴露给前端。</p>
+          </div>
+          <div class="keys-filters">
+            <el-select v-model="actorFilter" class="actor-filter" aria-label="按使用角色筛选">
+              <el-option label="全部角色" value="" />
+              <el-option label="人工会话" value="human" />
+              <el-option label="数据专家" value="data" />
+              <el-option label="运维专家" value="maintenance" />
+            </el-select>
+            <el-checkbox v-model="includeTestKeys">显示自动化测试记录</el-checkbox>
+          </div>
+        </div>
+
         <div class="keys-table-wrap">
-          <el-table :data="pagedKeys" height="440" row-key="keyId" empty-text="暂无签发记录">
+          <el-table :data="pagedKeys" height="440" row-key="keyId" empty-text="暂无符合条件的密钥签发记录">
             <el-table-column type="expand">
               <template #default="{ row }">
                 <div class="key-detail">
-                  <p>签发属性 {{ row.attributes.map(attributeLabel).join("、") }}</p>
-                  <p>主体绑定摘要 <code>{{ row.vectorHash }}</code></p>
-                  <p>凭证指纹 <code>{{ row.keyId }}</code></p>
+                  <div class="key-attr-list">
+                    <span class="key-detail-label">包含属性：</span>
+                    <span v-for="attr in row.attributes" :key="attr" class="key-attr-chip">{{ attributeLabel(attr) }}</span>
+                  </div>
+                  <p class="key-meta-line mono">
+                    <span>凭证编号：{{ row.keyId }}</span>
+                    <span>绑定摘要：{{ row.vectorHash.slice(0, 24) }}…</span>
+                  </p>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="name" label="账号" min-width="108" />
-            <el-table-column label="主体" min-width="108"><template #default="{ row }">{{ actorLabel(row.actor) }}</template></el-table-column>
-            <el-table-column label="方案" min-width="114"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
-            <el-table-column prop="revision" label="权限版本" min-width="92" />
-            <el-table-column label="密钥字节" min-width="92"><template #default="{ row }">{{ row.keyBytes.toLocaleString("zh-CN") }}</template></el-table-column>
-            <el-table-column label="签发耗时" min-width="104"><template #default="{ row }">{{ row.extractMs.toFixed(1) }} ms</template></el-table-column>
-            <el-table-column label="签发时间" min-width="142"><template #default="{ row }">{{ date.format(new Date(row.issuedAt)) }}</template></el-table-column>
+            <el-table-column prop="name" label="账号" min-width="116" />
+            <el-table-column label="使用角色" min-width="104">
+              <template #default="{ row }">{{ actorLabel(row.actor) }}</template>
+            </el-table-column>
+            <el-table-column label="加密方案" min-width="112">
+              <template #default="{ row }">{{ schemeLabel(row.scheme) }}</template>
+            </el-table-column>
+            <el-table-column prop="revision" label="权限版本" min-width="88" align="center" />
+            <el-table-column label="密钥大小" min-width="106" align="right">
+              <template #default="{ row }">
+                <span class="mono" :title="`${row.keyBytes.toLocaleString('zh-CN')} 字节`">
+                  {{ (row.keyBytes / 1024).toFixed(1) }} KB
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="签发耗时" min-width="100" align="right">
+              <template #default="{ row }"><span class="mono">{{ row.extractMs.toFixed(1) }} ms</span></template>
+            </el-table-column>
+            <el-table-column label="签发时间" min-width="142">
+              <template #default="{ row }"><span class="mono">{{ date.format(new Date(row.issuedAt)) }}</span></template>
+            </el-table-column>
           </el-table>
         </div>
-        <footer class="table-footer" aria-label="主体密钥分页栏">
+
+        <footer class="table-footer" aria-label="密钥台账分页栏">
           <span class="table-footer-meta mono" aria-live="polite">
-            共 <strong>{{ view.keys.length }}</strong> 条 · 第 <strong>{{ keysPage }}</strong> / <strong>{{ keysTotalPages }}</strong> 页
+            共 <strong>{{ filteredKeys.length }}</strong> 条 · 第 <strong>{{ keysPage }}</strong> / <strong>{{ keysTotalPages }}</strong> 页
           </span>
           <el-pagination
             v-model:current-page="keysPage"
             v-model:page-size="keysPageSize"
             :page-sizes="[10, 20, 50]"
             :pager-count="5"
-            :total="view.keys.length"
+            :total="filteredKeys.length"
             background
             layout="sizes, prev, pager, next, jumper"
             @size-change="keysPage = 1"
           />
         </footer>
-      </details>
+      </section>
     </template>
   </section>
 </template>
@@ -153,51 +376,128 @@ import { errorMessage, getVaultSecurity, runVaultSandbox, type SandboxCase, type
 import { actorLabel, attributeLabel, decisionLabel, policyLabel, schemeLabel } from "./securityLabels";
 import { comparePolicy } from "./securityPolicy";
 
+const activeTab = ref<"sandbox" | "policy" | "keys">("sandbox");
 const view = shallowRef<VaultSecurityView>();
 const resourceId = ref("");
 const selectedKeyId = ref("");
 const loading = ref(false);
 const error = ref("");
 const active = ref<SandboxCase>();
+const runningAll = ref(false);
 const sandboxError = ref("");
 const results = ref<Partial<Record<SandboxCase, SandboxResult>>>({});
-const scenarioId = ref<SandboxCase>("A");
+
+const actorFilter = ref("");
+const includeTestKeys = ref(false);
 const keysPage = ref(1);
 const keysPageSize = ref(10);
-const keysTotalPages = computed(() => Math.max(1, Math.ceil((view.value?.keys.length ?? 0) / keysPageSize.value)));
-const pagedKeys = computed(() => {
-  const list = view.value?.keys ?? [];
-  const start = (keysPage.value - 1) * keysPageSize.value;
-  return list.slice(start, start + keysPageSize.value);
-});
-const result = computed(() => results.value[scenarioId.value]);
+
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Shanghai" });
-const policy = computed(() => view.value?.policies.find((entry) => entry.resourceId === resourceId.value));
-const comparableKeys = computed(() => view.value?.keys.filter((key) =>
-  !key.isSandbox && key.paramsId === view.value?.paramsId && key.scheme === view.value?.scheme) ?? []);
-const selectedKey = computed(() => comparableKeys.value.find((key) => key.keyId === selectedKeyId.value));
-const keyAttributes = computed(() => new Set(selectedKey.value?.attributes));
-const comparison = computed(() => policy.value && selectedKey.value
-  ? comparePolicy(policy.value.expression, policy.value.matrix, keyAttributes.value)
-  : undefined);
-const scenarios = [
-  { id: "A", title: "授权解密", detail: "策略匹配，验证密文与数据完整性。" },
-  { id: "B", title: "跨用户访问", detail: "主体缺少设备能力属性，拒绝读取。" },
-  { id: "C", title: "跨智能体访问", detail: "运维专家无法读取数据专家的采样密文。" },
-  { id: "D", title: "双密钥抗合谋", detail: "两份残缺凭证单独均被策略拒绝，属性并集覆盖策略；强拼密钥分量代入格解封后因主体绑定向量独立仍被 AES-GCM 认证拦截。" },
-] as const;
-const selectedScenario = computed(() => scenarios.find((item) => item.id === scenarioId.value) ?? scenarios[0]);
-watch(comparableKeys, () => {
-  if (!selectedKey.value) selectedKeyId.value = "";
-});
-watch(() => view.value?.keys.length, () => {
-  if (keysPage.value > keysTotalPages.value) keysPage.value = 1;
+
+const scenarios: ReadonlyArray<{
+  id: SandboxCase;
+  title: string;
+  expectLabel: string;
+  expectTone: "allow" | "deny";
+  detail: string;
+}> = [
+  {
+    id: "A",
+    title: "正常授权解密",
+    expectLabel: "预期：允许解密",
+    expectTone: "allow",
+    detail: "主体具备目标设备的合法权限属性，验证密文成功解封且 AES-GCM 完整性校验通过。",
+  },
+  {
+    id: "B",
+    title: "越权用户拦截",
+    expectLabel: "预期：策略拒绝",
+    expectTone: "deny",
+    detail: "账号缺少目标设备的数据访问权限，即使拿到密文信封也无法解出数据密钥。",
+  },
+  {
+    id: "C",
+    title: "跨角色 AI 隔离",
+    expectLabel: "预期：策略拒绝",
+    expectTone: "deny",
+    detail: "运维 AI 试图读取仅授权给数据 AI 的传感器采样密文，被密文访问策略直接拒绝。",
+  },
+  {
+    id: "D",
+    title: "双密钥抗合谋",
+    expectLabel: "预期：拦截且 0 泄露",
+    expectTone: "deny",
+    detail: "两份残缺密钥单独均被拒绝；强行拼凑两把密钥尝试联合解封，仍因主体绑定独立被拦截。",
+  },
+];
+
+const modulusDisplay = computed(() => {
+  const q = view.value?.parameters.q;
+  if (!q) return "—";
+  const exp = Math.log2(q);
+  return Number.isInteger(exp) ? `2^${exp}` : q.toLocaleString("zh-CN");
 });
 
-function selectScenario(scenario: SandboxCase) {
-  scenarioId.value = scenario;
-  sandboxError.value = "";
+const groupedPolicies = computed(() => {
+  const list = view.value?.policies ?? [];
+  const telemetry = list.filter((p) => p.resourceId.startsWith("telemetry:"));
+  const docs = list.filter((p) => !telemetry.includes(p));
+  return [
+    ...(telemetry.length ? [{ label: "设备历史数据", items: telemetry }] : []),
+    ...(docs.length ? [{ label: "加密故障排查手册（按章节）", items: docs }] : []),
+  ];
+});
+
+const policy = computed(() => view.value?.policies.find((entry) => entry.resourceId === resourceId.value));
+
+function isSyntheticTestAccount(name: string) {
+  return /^verify[0-9a-z_]+$/i.test(name);
 }
+
+const comparableKeys = computed(() => {
+  const all = view.value?.keys.filter(
+    (key) => !key.isSandbox && key.paramsId === view.value?.paramsId && key.scheme === view.value?.scheme,
+  ) ?? [];
+  const real = all.filter((k) => !isSyntheticTestAccount(k.name));
+  return real.length ? real : all;
+});
+
+const selectedKey = computed(() => comparableKeys.value.find((key) => key.keyId === selectedKeyId.value));
+const keyAttributes = computed(() => new Set(selectedKey.value?.attributes));
+const comparison = computed(() =>
+  policy.value && selectedKey.value
+    ? comparePolicy(policy.value.expression, policy.value.matrix, keyAttributes.value)
+    : undefined,
+);
+
+const filteredKeys = computed(() => {
+  const list = view.value?.keys ?? [];
+  return list.filter((key) => {
+    if (!includeTestKeys.value && isSyntheticTestAccount(key.name)) return false;
+    if (actorFilter.value && key.actor !== actorFilter.value) return false;
+    return true;
+  });
+});
+
+const keysTotalPages = computed(() => Math.max(1, Math.ceil(filteredKeys.value.length / keysPageSize.value)));
+const pagedKeys = computed(() => {
+  const start = (keysPage.value - 1) * keysPageSize.value;
+  return filteredKeys.value.slice(start, start + keysPageSize.value);
+});
+
+watch(comparableKeys, (keys) => {
+  if (!keys.some((k) => k.keyId === selectedKeyId.value)) {
+    selectedKeyId.value = keys[0]?.keyId ?? "";
+  }
+}, { immediate: true });
+
+watch([actorFilter, includeTestKeys], () => {
+  keysPage.value = 1;
+});
+
+watch(() => filteredKeys.value.length, () => {
+  if (keysPage.value > keysTotalPages.value) keysPage.value = 1;
+});
 
 async function load() {
   loading.value = true;
@@ -205,6 +505,9 @@ async function load() {
   try {
     view.value = await getVaultSecurity();
     if (!policy.value) resourceId.value = view.value.policies[0]?.resourceId ?? "";
+    if (!selectedKey.value && comparableKeys.value.length) {
+      selectedKeyId.value = comparableKeys.value[0].keyId;
+    }
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {
@@ -219,9 +522,26 @@ async function run(scenario: SandboxCase) {
   try {
     results.value[scenario] = await runVaultSandbox(scenario);
   } catch (cause) {
-    if (scenarioId.value === scenario) sandboxError.value = errorMessage(cause);
+    sandboxError.value = errorMessage(cause);
   } finally {
     active.value = undefined;
+  }
+}
+
+async function runAllScenarios() {
+  if (active.value || runningAll.value) return;
+  runningAll.value = true;
+  sandboxError.value = "";
+  try {
+    for (const item of scenarios) {
+      active.value = item.id;
+      results.value[item.id] = await runVaultSandbox(item.id);
+    }
+  } catch (cause) {
+    sandboxError.value = errorMessage(cause);
+  } finally {
+    active.value = undefined;
+    runningAll.value = false;
   }
 }
 
@@ -229,57 +549,616 @@ onMounted(load);
 </script>
 
 <style scoped>
-.security-workspace { width: min(100%, 1510px); margin: 0 auto; display: grid; gap: 16px; align-content: start; font-size: 14px; }
-.security-head, .panel-head, summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.security-head h1 { margin: 0; font-size: clamp(23px, 2.6vw, 34px); letter-spacing: -.04em; }
-.security-head p, .security-meta { color: var(--muted); margin: 5px 0 0; font-size: 14px; }
-.security-grid { display: grid; grid-template-columns: minmax(245px, .8fr) minmax(0, 2fr); gap: 16px; }
-.security-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--panel-radius); padding: 16px; background: var(--surface); box-shadow: var(--elevation); }
-.security-panel h2 { margin: 0; font-size: 17px; }
-.parameter-list { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
-.parameter-list div { padding: 9px 12px; border-radius: var(--radius-control); background: var(--surface-raised); }
-.parameter-list dt { color: var(--muted); }
-.parameter-list dd { margin: 4px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.policy-picker { width: min(270px, 100%); }
-.policy-expression { margin: 10px 0; line-height: 1.5; }
-.policy-comparison { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 8px; }
-.comparison-status { font-size: 13px; font-weight: 650; color: var(--muted); }
-.comparison-status[data-status="match"] { color: var(--status-normal); }
-.comparison-status[data-status="denied"] { color: var(--status-critical); }
-.matrix-wrap { overflow-x: auto; }
-.matrix-wrap table { width: 100%; border-collapse: collapse; }
-th, td { border-bottom: 1px solid var(--border); padding: 7px 9px; }
-th { color: var(--muted); font-weight: 550; text-align: left; }
-td { text-align: center; font-variant-numeric: tabular-nums; }
-td.nonzero { color: var(--accent); font-weight: 680; background: var(--accent-soft); }
-.matrix-status { font-size: 13px; color: var(--muted); }
-.matrix-held th, .matrix-held .matrix-status { background: var(--surface-raised); color: var(--ink); }
-.matrix-selected th, .matrix-selected .matrix-status { color: var(--accent); background: var(--accent-soft); }
-.sandbox-layout { display: grid; grid-template-columns: minmax(178px, .8fr) minmax(0, 3fr); gap: 14px; margin-top: 12px; }
-.scenario-list { display: grid; gap: 5px; align-content: start; }
-.scenario { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 6px 8px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); cursor: pointer; font: inherit; transition: background .17s, border-color .17s; }
-.scenario:hover, .scenario[aria-pressed="true"] { border-color: var(--border-strong); background: var(--accent-soft); }
-.scenario-id { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--accent); font-weight: 700; }
-.scenario small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
-.scenario-view { min-width: 0; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-raised); }
-.scenario-view h3 { margin: 0; font-size: 16px; }
-.scenario-view p { margin: 5px 0 0; line-height: 1.55; color: var(--muted); }
-.scenario-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 12px; padding: 9px 12px; border-radius: var(--radius-control); background: var(--accent-soft); color: var(--accent); }
-.scenario-verdict span, .subject small { font-size: 13px; }
-.scenario-view .scenario-policy { margin: 9px 0 0; color: var(--ink); }
-.subject-grid, .validation-details { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 9px 0 0; }
-.subject { flex: 1 1 185px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
-.subject small, .validation-details dt { color: var(--muted); }
-.validation-details div { display: flex; gap: 5px; }
-.validation-details dd { margin: 0; color: var(--ink); font-weight: 650; }
-.security-error { color: var(--status-critical); margin: 10px 0 0; }
-.keys-panel { padding: 0; overflow: hidden; }
-.keys-summary { cursor: pointer; padding: 14px 16px; margin: 0; border-bottom: 1px solid var(--border); }
-.keys-panel:not([open]) .keys-summary { border-bottom: 0; }
-.keys-table-wrap { padding: 0 12px; }
-.key-detail { padding: 4px 18px; overflow-wrap: anywhere; }
-@media (max-width: 720px) {
-  .security-grid, .sandbox-layout { grid-template-columns: minmax(0, 1fr); }
-  .scenario-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sec-page {
+  width: min(100%, 1510px);
+  margin: 0 auto;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  font-size: 14px;
+}
+
+.sec-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.sec-header h1 {
+  margin: 0;
+  font-size: clamp(22px, 2.2vw, 28px);
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+.sec-header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.sec-header-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sec-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--elevation);
+}
+.sec-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.sec-tabs button:hover {
+  color: var(--ink);
+}
+.sec-tabs button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 640;
+}
+.sec-tabs button em {
+  font-style: normal;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+/* Compact Parameter Spec Strip */
+.spec-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 11px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--specular-card), var(--elevation);
+}
+.spec-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 640;
+}
+.spec-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.spec-items strong {
+  margin-left: 4px;
+  color: var(--ink);
+  font-weight: 640;
+}
+.spec-id {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Main Panel */
+.sec-panel {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--specular-card), var(--elevation);
+  display: grid;
+  gap: 16px;
+}
+.sec-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.sec-panel-head h2 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 660;
+}
+.sec-panel-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sec-inline-alert {
+  margin: 0;
+}
+
+/* Tab 1: 2x2 Demo Cards */
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.demo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.demo-card.is-passed {
+  border-color: color-mix(in srgb, var(--status-normal) 42%, var(--border));
+}
+.demo-card.is-failed {
+  border-color: color-mix(in srgb, var(--status-critical) 48%, var(--border));
+}
+.demo-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.demo-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.demo-letter {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+.demo-title-wrap h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.demo-expect {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 560;
+}
+.demo-expect.allow {
+  color: var(--status-normal);
+}
+.demo-expect.deny {
+  color: var(--status-warning);
+}
+.demo-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.demo-idle {
+  margin-top: auto;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.demo-result {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.demo-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 640;
+}
+.demo-verdict.ok {
+  background: color-mix(in srgb, var(--status-normal) 12%, transparent);
+  color: var(--status-normal);
+}
+.demo-verdict.bad {
+  background: var(--danger-soft);
+  color: var(--status-critical);
+}
+.demo-verdict-meta {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.9;
+}
+.demo-policy {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.demo-policy span {
+  color: var(--muted);
+}
+.demo-subjects {
+  display: grid;
+  gap: 7px;
+}
+.demo-subject-item {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.demo-sub-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.sub-tag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 620;
+}
+.sub-tag.allow {
+  background: color-mix(in srgb, var(--status-normal) 13%, transparent);
+  color: var(--status-normal);
+}
+.sub-tag.deny {
+  background: var(--danger-soft);
+  color: var(--status-critical);
+}
+.demo-sub-attrs {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.collusion-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.c-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+}
+.c-chip.ok {
+  border-color: color-mix(in srgb, var(--status-normal) 35%, var(--border));
+  color: var(--status-normal);
+}
+
+/* Tab 2: Guided Policy Checker */
+.checker-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.checker-step {
+  display: grid;
+  gap: 7px;
+}
+.checker-step label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.step-num {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+.checker-select {
+  width: 100%;
+}
+
+.verdict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.verdict-banner.match {
+  border-color: color-mix(in srgb, var(--status-normal) 38%, var(--border));
+  background: color-mix(in srgb, var(--status-normal) 9%, var(--surface));
+}
+.verdict-banner.denied {
+  border-color: color-mix(in srgb, var(--status-critical) 38%, var(--border));
+  background: color-mix(in srgb, var(--status-critical) 8%, var(--surface));
+}
+.verdict-main strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 660;
+}
+.verdict-banner.match .verdict-main strong {
+  color: var(--status-normal);
+}
+.verdict-banner.denied .verdict-main strong {
+  color: var(--status-critical);
+}
+.verdict-main p {
+  margin: 5px 0 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.verdict-main p span {
+  color: var(--muted);
+}
+.verdict-key-badge {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 580;
+}
+
+.cond-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+}
+.cond-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.cond-row.is-used {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+}
+.cond-row.is-missing {
+  border-color: color-mix(in srgb, var(--status-critical) 28%, var(--border));
+}
+.cond-name {
+  font-size: 13.5px;
+  font-weight: 580;
+  color: var(--ink);
+}
+.cond-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cond-pill.used {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cond-pill.held {
+  background: color-mix(in srgb, var(--status-normal) 14%, transparent);
+  color: var(--status-normal);
+}
+.cond-pill.missing {
+  background: var(--danger-soft);
+  color: var(--status-critical);
+}
+.cond-pill.neutral {
+  background: var(--inset);
+  color: var(--muted);
+}
+
+/* Collapsible SPM Academic Matrix */
+.spm-details {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.spm-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  list-style: none;
+}
+.spm-details summary::-webkit-details-marker {
+  display: none;
+}
+.spm-hint {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.spm-body {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.spm-vector {
+  margin: 10px 0 8px;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.matrix-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+.matrix-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.matrix-wrap th,
+.matrix-wrap td {
+  border-bottom: 1px solid var(--border);
+  padding: 7px 9px;
+}
+.matrix-wrap th {
+  color: var(--muted);
+  font-weight: 550;
+  text-align: left;
+}
+.matrix-wrap td {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.matrix-wrap td.nonzero {
+  color: var(--accent);
+  font-weight: 680;
+  background: var(--accent-soft);
+}
+.matrix-status {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.matrix-held th,
+.matrix-held .matrix-status {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.matrix-selected th,
+.matrix-selected .matrix-status {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Tab 3: Key Issuance Ledger */
+.keys-panel {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.keys-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.keys-toolbar h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.keys-toolbar p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.keys-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.actor-filter {
+  width: 140px;
+}
+.keys-table-wrap {
+  padding: 0 12px;
+}
+.key-detail {
+  padding: 8px 18px;
+  display: grid;
+  gap: 8px;
+}
+.key-attr-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.key-detail-label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.key-attr-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 560;
+}
+.key-meta-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 860px) {
+  .demo-grid,
+  .checker-controls {
+    grid-template-columns: 1fr;
+  }
+  .spec-id {
+    margin-left: 0;
+  }
 }
 </style>

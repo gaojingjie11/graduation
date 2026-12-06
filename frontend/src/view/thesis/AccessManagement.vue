@@ -283,9 +283,9 @@
                   </td>
                 </template>
                 <td class="role-capabilities role-narrow">
-                  <span v-if="role.id === 'administrator'">账号、分组及角色管理</span>
+                  <span v-if="role.id === 'administrator'">全平台管理（账号、角色、加密与审计）</span>
                   <template v-else>
-                    <span v-for="cap in enabledRoleCapabilities(role)" :key="cap.id">{{ cap.name }}</span>
+                    <span v-for="cap in enabledRoleCapabilities(role)" :key="cap.id">{{ permissionDisplay(cap).short }}</span>
                   </template>
                 </td>
                 <td class="role-count mono">{{ roleUsers.get(role.id) ?? 0 }}</td>
@@ -470,12 +470,15 @@
             </div>
             <div v-for="cap in devicePermissions" :key="cap.id" class="drawer-cap-row">
               <div>
-                <strong>{{ cap.name }}</strong>
-                <small>{{ cap.description }}</small>
+                <div class="cap-title-line">
+                  <strong>{{ permissionDisplay(cap).name }}</strong>
+                  <span v-if="permissionDisplay(cap).encrypted" class="cap-crypto-tag">关联密文解密</span>
+                </div>
+                <small>{{ permissionDisplay(cap).description }}</small>
               </div>
               <el-switch
                 :model-value="modal.permissions.includes(cap.id)"
-                :aria-label="cap.name"
+                :aria-label="permissionDisplay(cap).name"
                 :disabled="
                   cap.id === permission.assets ||
                   permissionBlocked(modal.permissions,cap.id)
@@ -615,11 +618,56 @@ const copyHint = ref("");
 
 const groups = computed(() => settings.value?.groups ?? []);
 const totalDeviceCount = computed(() => settings.value?.devices.length ?? 0);
-const capabilityTitles:Record<string,string> = {
-  [permission.assets]:"设备档案", [permission.telemetry]:"历史采样", [permission.alarms]:"告警研判",
-  [permission.analysis]:"AI 分析", [permission.knowledge]:"规程 L1", [permission.knowledgeL2]:"联锁 L2",
-  [permission.knowledgeL3]:"工艺 L3", [permission.workorders]:"派单通报",
+const permissionCopy: Record<string, { name: string; short: string; description: string; encrypted?: boolean }> = {
+  [permission.assets]: {
+    name: "设备查看",
+    short: "设备查看",
+    description: "查看产线总览、大屏监控与设备基础运行状态。",
+  },
+  [permission.telemetry]: {
+    name: "历史数据与回放",
+    short: "历史数据",
+    description: "查看历史曲线、时空回放与趋势分析；开启后自动获得对应加密采样数据的解密权限。",
+    encrypted: true,
+  },
+  [permission.alarms]: {
+    name: "告警查看",
+    short: "告警查看",
+    description: "查看越限告警列表、异常详情与大屏告警提示。",
+  },
+  [permission.analysis]: {
+    name: "AI 智能分析",
+    short: "AI 分析",
+    description: "使用 AI 助手对话，在当前账号的数据权限范围内自动调用分析工具。",
+  },
+  [permission.knowledge]: {
+    name: "基础操作手册",
+    short: "基础手册",
+    description: "允许 AI 查阅设备日常点检与标准操作指南。",
+  },
+  [permission.knowledgeL2]: {
+    name: "故障排查手册",
+    short: "故障手册",
+    description: "允许 AI 查阅加密存储的故障排查与应急手册；开启后自动获得对应文档的解密权限。",
+    encrypted: true,
+  },
+  [permission.knowledgeL3]: {
+    name: "内部工艺资料",
+    short: "工艺资料",
+    description: "允许查阅高敏感级别的工艺参数与事故复盘资料。",
+  },
+  [permission.workorders]: {
+    name: "工单与班次通报",
+    short: "工单通报",
+    description: "新建或流转检修工单，并在所属设备分组发布班次通报。",
+  },
 };
+const capabilityTitles: Record<string, string> = Object.fromEntries(
+  Object.entries(permissionCopy).map(([id, item]) => [id, item.short]),
+);
+function permissionDisplay(cap: { id: string; name: string; description: string }) {
+  return permissionCopy[cap.id] ?? { name: cap.name, short: cap.name, description: cap.description };
+}
 const devicePermissions = computed(() => settings.value?.permissions.filter((p) => p.scope === "device") ?? []);
 const assignableRoles = computed(() => settings.value?.roles.filter((r) => r.id !== "administrator") ?? []);
 const defaultScopeOption = computed(() =>
@@ -1713,6 +1761,22 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 .drawer-cap-row strong {
   display: block;
   font-size: 13.5px;
+}
+.cap-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.cap-crypto-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
 }
 .drawer-cap-row small {
   display: block;

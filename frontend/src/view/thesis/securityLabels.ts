@@ -11,9 +11,9 @@ const decisions: Record<string, string> = {
   DENY_STORAGE_UNAVAILABLE: "密文存储不可用",
 };
 const capabilities: Record<string, string> = {
-  "telemetry.read": "历史采样",
-  "knowledge.l2": "联锁规程",
-  "knowledge.l2.numeric": "联锁数值表",
+  "telemetry.read": "历史数据",
+  "knowledge.l2": "故障排查手册",
+  "knowledge.l2.numeric": "故障手册（含数据）",
 };
 
 export function actorLabel(actor: string) { return actors[actor] ?? "其他主体"; }
