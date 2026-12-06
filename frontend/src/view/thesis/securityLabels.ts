@@ -1,7 +1,7 @@
 import { deviceLabel } from "./displayLabels";
 
 const actors: Record<string, string> = { human: "人工会话", data: "数据专家", maintenance: "运维专家" };
-const schemes: Record<string, string> = { lattice_rcr_cpabe: "格 CP-ABE", pairing_bsw07: "双线性对 BSW07" };
+const schemes: Record<string, string> = { plaintext: "明文基线", lattice_rcr_cpabe: "格 CP-ABE", pairing_bsw07: "双线性对 BSW07" };
 const decisions: Record<string, string> = {
   ALLOW: "授权解密",
   DENY_POLICY: "策略拒绝",

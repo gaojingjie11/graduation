@@ -47,6 +47,28 @@ python -m rcr.benchmark --pbc-version 1.0.0 --out /tmp/phase2a
 
 ## Phase 2C 智能体端到端对照
 
+### 固定数据访问实验
+
+用现有 Go 回放生成器导出同一批数据，按北京时间的设备自然日切分。六个场景为单机一日（1 块）、双机一日（2 块）、单机七日（8 个自然日块）、全线一日（10 块）、全线七日（80 块）以及指定设备的四节 L2 联锁规程。三组依次为明文、格 CP-ABE 加 AES-GCM、BSW07 加 AES-GCM。每个场景固定主体的授权属性，分复用凭证和首次签发两档，三组轮换执行，分别预热 6 次、记录 30 次。首次签发使用已有系统公参，每次重新签发该场景的主体密钥。
+
+计时从本地读请求开始，覆盖文件读取、密钥签发或复用、解封、解密和数据处理。时序处理统计采样数与各通道最大值，规程处理读取已选章节及标题。每次将结构化结果和解包后的完整内容与原始语料逐块核对。签发和解封字段在不适用的场景中留空。相对明文开销以同轮样本相减后计算均值、P50 和 P95。
+
+实验文件在一次运行中重复读取，反映本机文件系统及其缓存下的访问耗时。它测量进程内密码和数据访问开销，HTTP、数据库服务、MCP 及模型推理的耗时在智能体端到端实验中测量。
+
+```sh
+fixture=$(mktemp)
+trap 'rm -f "$fixture"' EXIT
+(cd backend && go run ./cmd/bench-fixture) > "$fixture"
+(cd crypto-service && .venv-bsw07/bin/python -m rcr.access_benchmark \
+  --fixture "$fixture" --handbook ../agent-service/knowledge/03-l2-furnace-flue-interlock.md \
+  --pbc-version 1.0.0 --out experiments/fixed-access)
+```
+
+结果存于 [JSON](experiments/fixed-access.json) 与 [CSV](experiments/fixed-access.csv)，可在「审计与性能 → 性能实验 → 固定数据访问」查看和导出。
+
+### 实际模型调用实验
+
+
 本机保留正常工作台和 Agent 服务（8092、8093）。实验脚本按方案启动独立的签发、解封和只读数据网关。格方案使用 8192、8194、8195，BSW07 使用 8292、8294、8295。两个网关都复用同一 Agent，使用同一账号的实时权限、同一批问题和时间窗。访问任务仍使用原有委派鉴权。试验密文由独立参数和密钥保存在沙箱集合，手册对象按方案与参数隔离，在线业务信封沿用原编号。
 
 ```sh

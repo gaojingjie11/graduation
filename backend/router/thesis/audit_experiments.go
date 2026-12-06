@@ -13,6 +13,8 @@ import (
 const experimentDirectory = "../crypto-service/experiments"
 const microbenchArtifact = "2026-12-03-microbench"
 const onlineBenchArtifact = "phase2c-online"
+const onlineQwen4BenchArtifact = "phase2c-qwen4-35b-a3b"
+const accessBenchArtifact = "fixed-access"
 
 type benchArtifact struct {
 	Environment json.RawMessage `json:"environment"`
@@ -46,7 +48,17 @@ func auditBenchResults(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "无法读取端到端基准记录")
 		return
 	}
-	ok(c, gin.H{"micro": micro, "online": online})
+	onlineQwen4, err := readBenchResult(onlineQwen4BenchArtifact)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		fail(c, http.StatusServiceUnavailable, "无法读取 Qwen4 端到端基准记录")
+		return
+	}
+	access, err := readBenchResult(accessBenchArtifact)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		fail(c, http.StatusServiceUnavailable, "无法读取固定数据访问记录")
+		return
+	}
+	ok(c, gin.H{"micro": micro, "online": online, "online_qwen4": onlineQwen4, "access": access})
 }
 
 func auditBenchDownload(c *gin.Context) {
@@ -56,6 +68,10 @@ func auditBenchDownload(c *gin.Context) {
 		name = microbenchArtifact
 	case "online":
 		name = onlineBenchArtifact
+	case "online_qwen4":
+		name = onlineQwen4BenchArtifact
+	case "access":
+		name = accessBenchArtifact
 	default:
 		fail(c, http.StatusNotFound, "实验记录不存在")
 		return

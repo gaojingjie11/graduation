@@ -471,6 +471,7 @@ export interface VaultAuditEntry {
   createdAt: string; timing: { storageMs: number; abeAlgoMs: number; abeRpcMs: number; aesDecMs: number; keyIssueMs: number };
 }
 export interface BenchMetric { mean: number; p50: number; p95: number }
+export type BenchType = "micro" | "online" | "online_qwen4" | "access";
 export interface BenchGroup {
   series: string; variation: string; scheme: string; trials: number; successes: number; failures: number;
   providerFailures?: number;
@@ -487,8 +488,8 @@ export interface VaultAuditPage {
 }
 export const getVaultAudits = (params: Record<string, string>) =>
   get<VaultAuditPage>("/audit-bench/audits", params);
-export const getBenchResults = () => get<{ micro: BenchArtifact; online?: BenchArtifact }>("/audit-bench/results");
+export const getBenchResults = () => get<Record<BenchType, BenchArtifact | null>>("/audit-bench/results");
 export const downloadVaultAudits = async (params: Record<string, string>) =>
   (await request.get<Blob>("/audit-bench/audits/export", { params, responseType: "blob" })).data;
-export const downloadBenchResults = async (kind: "micro" | "online", format: "csv" | "json") =>
+export const downloadBenchResults = async (kind: BenchType, format: "csv" | "json") =>
   (await request.get<Blob>(`/audit-bench/results/${kind}/${format}`, { responseType: "blob" })).data;

@@ -3,7 +3,7 @@
     <header class="audit-head">
       <div>
         <h1 id="audit-title">审计与性能</h1>
-        <p>按访问主体和判定追查密文读取，比较两套方案的实测耗时。</p>
+        <p>追查密文读取，比较明文与加密方案的实测开销。</p>
       </div>
       <div class="audit-segment" role="group" aria-label="切换工作区">
         <button type="button" :aria-pressed="active === 'ledger'" @click="active = 'ledger'">访问审计</button>
@@ -86,6 +86,7 @@
     <section v-else class="audit-panel bench-panel">
       <div class="audit-head">
         <div class="audit-segment" role="group" aria-label="实验层级">
+          <button type="button" :aria-pressed="benchType === 'access'" @click="benchType = 'access'">固定数据访问</button>
           <button type="button" :aria-pressed="benchType === 'micro'" @click="benchType = 'micro'">密码微基准</button>
           <button type="button" :aria-pressed="benchType === 'online'" @click="benchType = 'online'">智能体端到端</button>
         </div>
@@ -96,7 +97,7 @@
         </div>
       </div>
       <el-alert v-if="benchError" :title="benchError" type="error" :closable="false" show-icon />
-      <el-empty v-else-if="!artifact" :description="benchType === 'online' ? '端到端实验暂无实测结果' : '正在读取密码微基准'" :image-size="70" />
+      <el-empty v-else-if="!artifact" :description="benchLoading ? '正在读取实验结果' : `${benchNames[benchType]}暂无实测结果`" :image-size="70" />
       <template v-else>
         <el-alert v-if="artifact.stopReason === 'provider_billing'" type="warning" :closable="false" show-icon
           title="模型服务欠费，实验未跑满。服务拒绝的请求已从耗时和密码失败率中剔除。" />
@@ -110,17 +111,38 @@
             <el-option label="公参体积" value="publicKeyBytes" /><el-option label="主体密钥体积" value="subjectKeyBytes" />
             <el-option label="密文体积" value="ciphertextBytes" />
           </el-select>
-          <el-select v-else v-model="onlineMetric" aria-label="端到端测量指标">
+          <el-select v-if="benchType === 'online' && results?.online_qwen4" v-model="onlineBatch" aria-label="端到端实验模型">
+            <el-option label="Qwen Flash（180 轮）" value="online" />
+            <el-option label="Qwen4-35B-A3B（180 轮）" value="online_qwen4" />
+          </el-select>
+          <el-select v-if="benchType === 'online'" v-model="onlineMetric" aria-label="端到端测量指标">
             <el-option label="端到端总耗时" value="totalMs" /><el-option label="首次签发耗时" value="keyIssueMs" />
             <el-option label="ABE 解封耗时" value="abeDecMs" /><el-option label="业务解密耗时" value="aesDecMs" />
             <el-option label="密码开销占比" value="cryptoShare" /><el-option label="工具调用次数" value="toolCalls" />
           </el-select>
+          <template v-if="benchType === 'access'">
+            <el-select v-model="accessMode" aria-label="凭证使用场景">
+              <el-option label="复用凭证" value="reuse" /><el-option label="首次签发" value="issue" />
+            </el-select>
+            <el-select v-model="accessMetric" aria-label="固定访问测量指标">
+              <el-option label="总耗时" value="totalMs" /><el-option label="读取耗时" value="storageMs" />
+              <el-option label="签发耗时" value="keyIssueMs" :disabled="accessMode === 'reuse'" />
+              <el-option label="ABE 解封" value="abeDecMs" /><el-option label="AES 解密" value="aesDecMs" />
+              <el-option label="数据处理" value="processMs" /><el-option label="读取体积" value="storedBytes" />
+            </el-select>
+            <el-select v-model="accessStatistic" aria-label="图表统计量">
+              <el-option label="P50 中位值" value="p50" /><el-option label="P95 分位值" value="p95" />
+            </el-select>
+          </template>
           <span v-if="artifact.environment.architecture" class="bench-meta">{{ artifact.environment.architecture }} · Python {{ artifact.environment.python }}</span>
           <span v-if="onlineProgress" class="bench-meta">{{ onlineProgress }}</span>
         </div>
+        <p v-if="benchType === 'access'" class="bench-meta access-scope">
+          本机文件读取、密钥处理与数据解析 · 每组 {{ artifact.environment.trialsPerGroup }} 次 · 大模型调用 {{ artifact.environment.llmCalls }} 次
+        </p>
         <div v-if="chartRows.length" class="bench-chart">
-          <div class="bench-chart-head"><strong>P50 方案对比</strong><span class="bench-meta">{{ chartUnit || "次数" }}</span></div>
-          <ChartCanvas class="bench-canvas" :option="chartOption" label="按实验条件比较两套加密方案的中位数，精确值见下表" />
+          <div class="bench-chart-head"><strong>{{ chartStatistic.toUpperCase() }} 方案对比</strong><span class="bench-meta">{{ chartUnit || "次数" }}</span></div>
+          <ChartCanvas class="bench-canvas" :option="chartOption" label="按实验条件比较各方案的统计值，详细数据见下表" />
         </div>
         <el-table :data="chartRows" empty-text="当前分组暂无样本">
           <el-table-column label="实验条件" min-width="100"><template #default="{ row }">{{ variationLabel(row) }}</template></el-table-column>
@@ -128,6 +150,9 @@
           <el-table-column label="均值" min-width="85"><template #default="{ row }">{{ formatMetric(value(row, 'mean')) }}</template></el-table-column>
           <el-table-column label="P50" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p50')) }}</template></el-table-column>
           <el-table-column label="P95" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p95')) }}</template></el-table-column>
+          <el-table-column v-if="benchType === 'access' && accessMetric === 'totalMs'" label="相对明文差值" min-width="132">
+            <template #default="{ row }">{{ baselineDelta(row) }}</template>
+          </el-table-column>
           <el-table-column label="失败 / 总数" min-width="104"><template #default="{ row }">{{ row.failures }} / {{ row.trials }}</template></el-table-column>
         </el-table>
       </template>
@@ -138,7 +163,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import type { EChartsOption } from "echarts";
-import { downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, type BenchGroup, type BenchMetric, type VaultAuditEntry } from "../../api/thesis";
+import { downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, type BenchGroup, type BenchMetric, type BenchType, type VaultAuditEntry } from "../../api/thesis";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { deviceLabel } from "./displayLabels";
 import { actorLabel, decisionLabel, schemeLabel } from "./securityLabels";
@@ -158,25 +183,46 @@ const ledgerError = ref("");
 const benchError = ref("");
 const benchLoading = ref(false);
 const results = shallowRef<Awaited<ReturnType<typeof getBenchResults>>>();
-const benchType = ref<"micro" | "online">("micro");
+const benchType = ref<"micro" | "online" | "access">("access");
+const onlineBatch = ref<"online" | "online_qwen4">("online");
+const activeBenchKey = computed<BenchType>(() => (benchType.value === "online" ? onlineBatch.value : benchType.value));
+const benchNames: Record<BenchType, string> = {
+  micro: "密码微基准",
+  online: "智能体端到端-QwenFlash",
+  online_qwen4: "智能体端到端-Qwen4-35B-A3B",
+  access: "固定数据访问",
+};
 const series = ref("attributes");
 const metric = ref("decapsMs");
 const onlineMetric = ref("totalMs");
-const artifact = computed(() => results.value?.[benchType.value]);
+const accessMode = ref<"reuse" | "issue">("reuse");
+const accessMetric = ref("totalMs");
+const accessStatistic = ref<"p50" | "p95">("p50");
+const chartStatistic = computed(() => benchType.value === "access" ? accessStatistic.value : "p50");
+const metricKey = computed(() => {
+  if (benchType.value === "access") return accessMetric.value;
+  return benchType.value === "micro" ? metric.value : onlineMetric.value;
+});
+const artifact = computed(() => results.value?.[activeBenchKey.value]);
 const onlineProgress = computed(() => {
   if (benchType.value !== "online" || !artifact.value) return "";
   const expected = Number(artifact.value.environment.trialsPerSchemeAndQuestion);
   if (!expected) return "";
-  const done = artifact.value.groups.reduce((total, group) => total + group.trials, 0);
-  return `已记录 ${done} / ${expected * 6} 次任务`;
+  const done = artifact.value.groups.reduce((acc, group) => acc + group.trials, 0);
+  const ok = artifact.value.groups.reduce((acc, group) => acc + group.successes, 0);
+  return `已通过 ${ok} / ${done} 次（目标 ${expected * 6} 次）`;
 });
-const chartRows = computed(() => artifact.value?.groups.filter((row) => benchType.value === "online" || row.series === series.value) ?? []);
+const chartRows = computed(() => {
+  const rows = artifact.value?.groups ?? [];
+  if (benchType.value === "access") return rows.filter((row) => row.series === accessMode.value);
+  return benchType.value === "online" ? rows : rows.filter((row) => row.series === series.value);
+});
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Shanghai" });
 const actors = ["human", "data", "maintenance"];
 const schemes = ["lattice_rcr_cpabe", "pairing_bsw07"];
 const decisions = ["ALLOW", "DENY_POLICY", "DENY_COLLUSION", "DENY_GCM_AUTH", "DENY_CRYPTO_UNAVAILABLE", "DENY_STORAGE_UNAVAILABLE"];
 const ms = (time: number) => `${time.toFixed(2)} ms`;
-const isSize = computed(() => benchType.value === "micro" && metric.value.endsWith("Bytes"));
+const isSize = computed(() => metricKey.value.endsWith("Bytes"));
 const chartUnit = computed(() => {
   if (isSize.value) return "KiB";
   if (benchType.value === "online" && onlineMetric.value === "cryptoShare") return "%";
@@ -185,15 +231,17 @@ const chartUnit = computed(() => {
 });
 const chartOption = computed<EChartsOption>(() => {
   const categories = Array.from(new Map(chartRows.value.map((row) => [row.variation, variationLabel(row)])));
+  const isAccess = benchType.value === "access";
+  const plottedSchemes = isAccess ? ["plaintext", ...schemes] : schemes;
   return {
-    color: ["#5785a7", "#c67a52"],
+    color: isAccess ? ["#778795", "#5785a7", "#c67a52"] : ["#5785a7", "#c67a52"],
     grid: { left: 66, right: 18, top: 44, bottom: 29 },
     legend: { top: 4, itemWidth: 15 },
     tooltip: { trigger: "axis", valueFormatter: (point) =>
-      typeof point === "number" ? `${point.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} ${chartUnit.value}`.trim() : "—" },
+      typeof point === "number" ? `${point.toLocaleString("zh-CN", { maximumFractionDigits: isAccess ? 3 : 2 })} ${chartUnit.value}`.trim() : "—" },
     xAxis: { type: "category", data: categories.map(([, label]) => label) },
     yAxis: { type: "value", axisLabel: { hideOverlap: true } },
-    series: schemes.filter((scheme) => chartRows.value.some((row) => row.scheme === scheme)).map((scheme) => ({
+    series: plottedSchemes.filter((scheme) => chartRows.value.some((row) => row.scheme === scheme && value(row, chartStatistic.value) !== null)).map((scheme) => ({
       name: schemeLabel(scheme),
       type: "bar",
       barMaxWidth: 35,
@@ -201,7 +249,7 @@ const chartOption = computed<EChartsOption>(() => {
       itemStyle: { borderRadius: [5, 5, 0, 0] },
       data: categories.map(([variation]) => {
         const row = chartRows.value.find((entry) => entry.scheme === scheme && entry.variation === variation);
-        const point = row ? value(row, "p50") : null;
+        const point = row ? value(row, chartStatistic.value) : null;
         return point === null ? "-" : isSize.value ? point / 1024 : point;
       }),
     })),
@@ -215,18 +263,28 @@ function resourceLabel(row: VaultAuditEntry) {
   return row.resourceType === "knowledge_l2" ? "联锁手册 · " + row.resourceId.split("#").pop() : row.resourceId;
 }
 function value(row: BenchGroup, statistic: keyof BenchMetric) {
-  const key = benchType.value === "micro" ? metric.value : onlineMetric.value;
-  return row.metrics[key]?.[statistic] ?? null;
+  return row.metrics[metricKey.value]?.[statistic] ?? null;
 }
 function formatMetric(value: number | null) {
   if (value === null) return "—";
   if (isSize.value) return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} B · ${(value / 1024).toFixed(2)} KiB`;
   if (benchType.value === "online" && onlineMetric.value === "cryptoShare") return `${value.toFixed(2)}%`;
   if (benchType.value === "online" && onlineMetric.value === "toolCalls") return value.toFixed(1);
+  if (benchType.value === "access") return `${value.toFixed(3)} ms`;
   return ms(value);
+}
+function baselineDelta(row: BenchGroup) {
+  const delta = row.metrics.baselineDeltaMs?.[chartStatistic.value];
+  const percent = row.metrics.baselineDeltaPercent?.[chartStatistic.value];
+  if (delta === undefined || percent === undefined) return "—";
+  return `${delta >= 0 ? "+" : ""}${delta.toFixed(3)} ms / ${percent >= 0 ? "+" : ""}${percent.toFixed(1)}%`;
 }
 function variationLabel(row: BenchGroup) {
   const names: Record<string, string> = { and: "全满足", or: "任一满足", mixed: "混合策略", single: "单机趋势", compare: "双机对比", knowledge: "规程检索" };
+  if (benchType.value === "access") {
+    const workloads: Record<string, string> = { single: "单机 1 日", compare: "双机 1 日", week: "单机 7 日", line_day: "全线 1 日", line_week: "全线 7 日", knowledge: "联锁规程 4 节" };
+    return workloads[row.variation] ?? row.variation;
+  }
   if (row.series === "dimension") return `n = ${row.variation}`;
   if (row.series === "attributes") return `${row.variation} 个属性`;
   return names[row.variation] ?? row.variation;
@@ -287,7 +345,8 @@ async function exportRows() {
   finally { exporting.value = false; }
 }
 async function exportBench(format: "csv" | "json") {
-  try { saveFile(await downloadBenchResults(benchType.value, format), `${benchType.value === "micro" ? "密码微基准" : "智能体端到端"}.${format}`); }
+  const kind = activeBenchKey.value;
+  try { saveFile(await downloadBenchResults(kind, format), `${benchNames[kind]}.${format}`); }
   catch (cause) { benchError.value = errorMessage(cause); }
 }
 async function loadBench() {
@@ -299,6 +358,9 @@ async function loadBench() {
 }
 watch(active, (tab) => {
   if (tab === "bench" && !results.value) void loadBench();
+});
+watch(accessMode, (mode) => {
+  if (mode === "reuse" && accessMetric.value === "keyIssueMs") accessMetric.value = "totalMs";
 });
 onMounted(load);
 </script>
@@ -342,6 +404,7 @@ onMounted(load);
 .allowed { color: var(--status-normal); }
 .denied { color: var(--status-critical); }
 .bench-meta { color: var(--muted); font-size: 14px; }
+.access-scope { margin: 0; line-height: 1.5; }
 .bench-chart { min-width: 0; background: var(--surface-raised); border: 1px solid var(--border); padding: 12px; border-radius: 12px; }
 .bench-chart-head { display: flex; justify-content: space-between; gap: 10px; }
 .bench-canvas { height: clamp(218px, 30dvh, 300px); }
