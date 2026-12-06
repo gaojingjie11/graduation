@@ -168,29 +168,43 @@ const server = createServer(async (request, response) => {
       }
       throw new HttpError(405, '请求方法不支持');
     }
-    const conversationMatch = path.match(new RegExp(`^/api/agent/conversations/(${uuid})(/(?:messages|restore|memory))?$`));
+    const conversationMatch = path.match(new RegExp(`^/api/agent/conversations/(${uuid})(/(?:messages|restore|memory|permanent))?$`));
     if (conversationMatch) {
-      const conversation = await store.conversation(conversationMatch[1], owner, tags, conversationMatch[2] === '/restore');
+      const subroute = conversationMatch[2];
+      const lookupMode = subroute === '/restore' ? true : subroute === '/permanent' ? 'any' : false;
+      const conversation = await store.conversation(conversationMatch[1], owner, tags, lookupMode);
       if (!conversation) throw new HttpError(404, '未找到该账号的会话');
-      if (request.method === 'DELETE' && !conversationMatch[2]) {
+      if (request.method === 'PATCH' && !subroute) {
+        const input = await body(request);
+        const title = typeof input.title === 'string' ? input.title : '';
+        json(response, 200, await store.renameConversation(conversation.id, owner, tags, title)); return;
+      }
+      if (request.method === 'DELETE' && subroute === '/permanent') {
+        const entries = [...active.values()].filter((entry) => entry.task.conversationId === conversation.id && entry.task.owner === owner);
+        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已永久删除，分析已停止')); }
+        await Promise.allSettled(entries.map((entry) => entry.done));
+        await store.purgeConversation(conversation.id, owner, tags);
+        json(response, 200, { id: conversation.id, permanentlyDeleted: true }); return;
+      }
+      if (request.method === 'DELETE' && !subroute) {
         await store.deleteConversation(conversation.id, owner);
         const entries = [...active.values()].filter((entry) => entry.task.conversationId === conversation.id && entry.task.owner === owner);
-        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已删除，分析已停止')); }
+        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已归档，分析已停止')); }
         await Promise.allSettled(entries.map((entry) => entry.done));
         json(response, 200, { id: conversation.id, deleted: true }); return;
       }
-      if (request.method === 'POST' && conversationMatch[2] === '/restore') { json(response, 200, await store.restoreConversation(conversation.id, owner, tags)); return; }
-      if (request.method === 'GET' && conversationMatch[2] === '/memory') {
+      if (request.method === 'POST' && subroute === '/restore') { json(response, 200, await store.restoreConversation(conversation.id, owner, tags)); return; }
+      if (request.method === 'GET' && subroute === '/memory') {
         const memory = await store.memory(conversation.id, owner, tags);
         json(response, 200, memory); return;
       }
-      if (request.method === 'GET' && !conversationMatch[2]) {
+      if (request.method === 'GET' && !subroute) {
         const turns = (await store.turns(conversation.id, owner)).map((task,index) => {
           const entry = active.get(task.id); return entry ? brief(entry.task, entry.draft) : {...task,turn:task.turn??index+1};
         });
         json(response, 200, { conversation: { ...conversation, turnCount: turns.length }, turns }); return;
       }
-      if (request.method === 'POST' && conversationMatch[2] === '/messages') {
+      if (request.method === 'POST' && subroute === '/messages') {
         const input = await body(request);
         const level = input.reasoningLevel ?? 'medium';
         if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');

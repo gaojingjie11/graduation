@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { completionIssues } from '../src/runtime.js';
-import { requiredEvidenceTool, scopedQueryArgs } from '../src/evidence-policy.js';
+import { directSamplingTask, requiredEvidenceTool, scopedQueryArgs } from '../src/evidence-policy.js';
+import { verifiedSamplingSummary } from '../src/sampling-summary.js';
 import { maintenanceEvidence } from '../src/maintenance.js';
 import { searchScopedKnowledge } from '../src/knowledge.js';
 import type { Device } from '../src/industrial.js';
@@ -14,6 +15,34 @@ const overview = record('E1', 'get_overview', { devices, start: day('02','08:00'
 const series = (deviceCode: string, metric = 'temperature', from = day('08','00:00'), to = day('08','23:55')) => ({ deviceCode, metric, from, to, sampleCount: 288 });
 const history = { text: '', evidence: [] };
 const task = (prompt: string, ...items: Evidence[]) => ({ prompt, evidence: [overview, ...items] } as Task);
+
+test('the direct sampling route requires one explicit interval and all named channels', () => {
+  assert.deepEqual(directSamplingTask(task('查询 1号炉 2026-11-08 12:00 至 18:00 的炉温趋势')), {
+    taskKind: 'single_trend', deviceCodes: ['RHF-01'], metrics: ['temperature'],
+    from: '2026-11-08T12:00:00.000+08:00', to: '2026-11-08T18:00:00.000+08:00',
+  });
+  assert.deepEqual(directSamplingTask(task('比较 RHF-01 炉温和 IDF-01 转速在 2026-11-08T04:00Z 至 10:00 的越限先后')), {
+    taskKind: 'lead_lag', deviceCodes: ['RHF-01', 'IDF-01'], metrics: ['temperature', 'rpm'],
+    from: '2026-11-08T12:00:00.000+08:00', to: '2026-11-08T18:00:00.000+08:00',
+  });
+  for (const prompt of [
+    '查询昨天 1号炉炉温趋势', '查询 2026-11-08 12:00 至 18:00 的炉温趋势',
+    '查询 RHF-01 2026-11-08 12:00 至 18:00 的炉温趋势，然后创建工单',
+    '比较 RHF-01 2026-11-08 12:00 至 18:00 和 2026-11-07 的炉温趋势',
+  ]) assert.equal(directSamplingTask(task(prompt)), undefined, prompt);
+});
+
+test('a deterministic summary uses only categorical values for redacted diagnostics', () => {
+  const item = { ...record('E2', 'compare_metrics', {
+    kind: 'diagnostic', redacted: true, sequence: 'second_leads', correlation: 0.999,
+    left: { deviceCode: 'RHF-01', state: 'breach', trend: 'rising', maximum: 999 },
+    right: { deviceCode: 'IDF-01', state: 'normal', trend: 'falling' },
+  }), actor: 'data' as const, title: '温度与风机转速' };
+  const result = verifiedSamplingSummary([item]);
+  assert.match(result ?? '', /\[E2\].*RHF-01 出现越限，趋势上升.*IDF-01 阈值内，趋势下降.*后一通道先越限/);
+  assert.doesNotMatch(result ?? '', /999|相关系数/);
+  assert.equal(verifiedSamplingSummary([{ ...item, actor: 'coordinator' }]), undefined);
+});
 
 test('yesterday is bound to the replay clock, the named furnace and actually cited evidence', () => {
   const prompt = '请查询2号炉昨天的炉温趋势';

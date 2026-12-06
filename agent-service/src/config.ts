@@ -1,6 +1,7 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
+import { homedir } from 'node:os';
 import { parse } from 'yaml';
 
 export const serviceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -9,6 +10,8 @@ export const benchmarkApi = {
   pairing_bsw07: 'http://127.0.0.1:8292/api/thesis',
 } as const;
 export type BenchmarkScheme = keyof typeof benchmarkApi;
+export const wenxinModelId = 'baidu/ernie-5.5-flash-preview:free';
+const openRouterEndpoint = 'https://openrouter.ai/api/v1';
 
 export interface ModelConfig { model: string; api_key: string; base_url: string }
 export interface ModelOption {
@@ -29,6 +32,7 @@ export interface Config {
 }
 
 const KNOWN_MODEL_META: Record<string, { label: string; subtitle: string }> = {
+  [wenxinModelId]: { label: '文心 5.5 Flash Preview', subtitle: 'OpenRouter 免费版本，受额度限制' },
   'deepseek-v4.1-flash': {
     label: 'DeepSeek V4.1 Flash',
     subtitle: '支持低 / 高 / 极致三档推理强度，兼顾速度与复杂根因分析',
@@ -51,7 +55,7 @@ const KNOWN_MODEL_META: Record<string, { label: string; subtitle: string }> = {
   },
 };
 
-const MODEL_NAME_PATTERN = /^[\w./-]{1,100}$/;
+const MODEL_NAME_PATTERN = /^(?=.{1,100}$)[\w./-]+(?::[\w-]+)?$/;
 
 function validateEndpoint(item: ModelConfig) {
   if (!item?.model || !item?.api_key || !item?.base_url) throw new Error('模型配置缺少模型、地址或凭证');
@@ -163,6 +167,36 @@ export function resolveModelOption(config: Config, requestedModel?: string): Mod
   return config.availableModels.find((item) => item.id === requestedModel);
 }
 
+export function backupFor(config: Config, current: ModelConfig, role: 'coordinator' | 'maintenance'): ModelConfig | undefined {
+  const settings = (option: ModelOption) => role === 'coordinator' ? option.mainModel : option.workerModel;
+  const other = config.availableModels.filter(option => settings(option).model !== current.model);
+  const endpoint = (model: ModelConfig) => model.base_url.replace(/\/+$/, '');
+  const sibling = other.filter(option => endpoint(settings(option)) === endpoint(current));
+  // Existing providers retain their own data path. Users who select the OpenRouter
+  // model may fall back to the platform's configured default.
+  const candidates = current.model === wenxinModelId && endpoint(current) === openRouterEndpoint ? other : sibling;
+  const backup = candidates.find(option => option.isDefault)
+    ?? candidates.find(option => option.id === 'qwen-flash')
+    ?? candidates[0];
+  return backup && settings(backup);
+}
+
+export async function loadOpenRouterModel() {
+  let key = process.env.OPENROUTER_API_KEY?.trim();
+  if (!key) {
+    const path = resolve(homedir(), '.local/state/industrial-thesis/openrouter.key');
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    if (!info) return undefined;
+    if (!info.isFile() || (info.mode & 0o077) !== 0) throw new Error('OpenRouter 密钥必须保存在仅所有者可读的普通文件中');
+    key = (await readFile(path, 'utf8')).trim();
+  }
+  if (!/^sk-or-v1-[a-f0-9]{64}$/i.test(key)) throw new Error('OpenRouter 密钥格式无效');
+  return { id: wenxinModelId, api_key: key, base_url: openRouterEndpoint };
+}
+
 export async function loadConfig(): Promise<Config> {
   const local = JSON.parse(await readFile(resolve(serviceRoot, 'config/local.json'), 'utf8'));
   const oncall = parse(await readFile(local.modelConfigPath ?? local.oncallConfigPath, 'utf8'));
@@ -196,12 +230,13 @@ export async function loadConfig(): Promise<Config> {
   for (const item of [mainModel, workerModel]) {
     validateEndpoint(item);
   }
-  const availableModels = buildAvailableModels(
-    mainModel,
-    workerModel,
-    selectionData?.availableModels ?? oncall.available_models ?? oncall.models,
-    baseModelName,
-  );
+  const configuredModels = selectionData?.availableModels ?? oncall.available_models ?? oncall.models;
+  const catalog = Array.isArray(configuredModels) ? configuredModels : [];
+  const wenxin = await loadOpenRouterModel().catch(() => {
+    console.warn('OpenRouter 凭证不可用，文心暂未启用');
+    return undefined;
+  });
+  const availableModels = buildAvailableModels(mainModel, workerModel, wenxin ? [wenxin, ...catalog] : catalog, baseModelName);
   const industrialApiBaseUrl = local.industrialApiBaseUrl ?? 'http://127.0.0.1:8092/api/thesis';
   const apiUrl = new URL(industrialApiBaseUrl);
   if (!['127.0.0.1', 'localhost', '::1'].includes(apiUrl.hostname)) throw new Error('工业数据接口须指向本机');

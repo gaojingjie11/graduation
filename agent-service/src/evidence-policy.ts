@@ -1,6 +1,7 @@
 import type { Task, Evidence } from './store.js';
 import type { ConversationContext } from './context.js';
 import type { Overview } from './industrial.js';
+import type { DataTask } from './agent-contract.js';
 
 const metrics: [string, RegExp][] = [
   ['pressure', /烟道静压|烟道压力|出口压力|压力|静压|(?:系统)?油压|\bpressure\b/gi],
@@ -14,7 +15,7 @@ export function evidenceRequest(prompt = '') {
   const lookup = /查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
   const contextOnly = !lookup && /总结|摘要|整理|归纳|复述|解释|刚才.*(?:什么|哪个|哪台|说)|上一轮.*(?:结论|结果)/.test(prompt);
   const correlation = !contextOnly && /相关系数|相关性|计算.*相关|关联分析/.test(prompt);
-  const history = !contextOnly && (correlation || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限/.test(prompt));
+  const history = !contextOnly && (correlation || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));
   return { contextOnly, correlation, metrics: history ? metrics.filter(([, re]) => [...prompt.matchAll(re)].length).map(([key]) => key) : [],
     trend: !contextOnly && (correlation || /变化|趋势|曲线/.test(prompt)) };
 }
@@ -72,8 +73,18 @@ function requestedChannels(task: Task): Channel[] {
 function overviewFor(task: Task) {
   return task.evidence.find(e => (e.tool === 'get_overview' || e.tool === 'get_catalog'))?.data as Partial<Overview> | undefined;
 }
+
+const explicitInterval = /(\d{4}-\d\d-\d\d)[ T](\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)(Z|[+-]\d\d:\d\d)?\s*(?:至|到|~|～|—|-)\s*(?:(\d{4}-\d\d-\d\d)[ T])?(\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)(Z|[+-]\d\d:\d\d)?/gi;
+
 function requestedWindow(task: Task): { start: number; end: number } | undefined {
   const prompt = task.prompt ?? '';
+  const interval = [...prompt.matchAll(explicitInterval)][0];
+  if (interval) {
+    const [, day, start, startZone = '+08:00', endDay = day, end, endZone = startZone] = interval;
+    const parseTime = (date: string, time: string, zone: string) =>
+      Date.parse(`${date}T${time.replace(/^\d:/, '0$&')}${zone}`);
+    return { start: parseTime(day, start, startZone), end: parseTime(endDay, end, endZone) };
+  }
   const stamps: string[] = prompt.match(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?/gi) ?? [];
   const parse = (stamp: string) => Date.parse(stamp.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/i.test(stamp) ? '' : '+08:00'));
   if (stamps.length >= 2) return { start: parse(stamps[0]), end: parse(stamps[1]) };
@@ -137,6 +148,30 @@ export function missingChannels(task: Task, records: Evidence[]) {
 
 function replayTime(ms: number) {
   return new Date(ms + 8 * 3600000).toISOString().slice(0, -1) + '+08:00';
+}
+
+// Only prefetch an explicit, single replay window. Ambiguous follow-ups use the existing planner.
+export function directSamplingTask(task: Task): DataTask | undefined {
+  const prompt = task.prompt ?? '';
+  if (evidenceRequest(prompt).contextOnly ||
+      /账号|权限|协查|工单|通报|审批|提案|导航|规程|手册|联锁|最近|昨天|昨日|今天|刚才|上一轮|历史会话|分别查|另(?:查|一)|不要查|无需查|不用查/.test(prompt)) return;
+  if ([...prompt.matchAll(explicitInterval)].length !== 1 ||
+      /\d{4}-\d\d-\d\d|\d{1,2}:\d\d/.test(prompt.replace(explicitInterval, ''))) return;
+  const window = requestedWindow(task);
+  if (!window || !Number.isFinite(window.start) || !Number.isFinite(window.end) || window.start >= window.end) return;
+  const channels = requestedChannels(task);
+  const codes = new Set(deviceMentions(prompt).map(item => item.code));
+  if (!channels.every(item => item.code && codes.has(item.code)) ||
+      new Set(channels.map(item => item.code)).size !== codes.size) return;
+  const comparison = evidenceRequest(prompt).correlation || /对比|比较|对照|先后|时滞/.test(prompt);
+  if (channels.length !== (comparison ? 2 : 1)) return;
+  return {
+    taskKind: comparison ? 'lead_lag' : 'single_trend',
+    deviceCodes: channels.map(item => item.code!),
+    metrics: channels.map(item => item.metric),
+    from: replayTime(window.start),
+    to: replayTime(window.end),
+  };
 }
 
 // Resolve explicit user windows before the MCP query so a provider cannot shift

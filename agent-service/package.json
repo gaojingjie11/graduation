@@ -11,7 +11,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "mcp": "tsx src/mcp.ts",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "eval:agent": "tsx evals/run.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.87.1",

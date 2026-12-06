@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reasoningPayload, reasoningProfiles, isReasoningLevel, thinkingMode } from '../src/reasoning.js';
-import { buildAvailableModels, resolveModelOption, safeError, type Config } from '../src/config.js';
+import { backupFor, buildAvailableModels, resolveModelOption, safeError, type Config } from '../src/config.js';
 import { memoryState, recallMemory, updateMemory, archiveQuestion } from '../src/memory.js';
 import { conversationContext } from '../src/context.js';
 import { completionIssues } from '../src/runtime.js';
@@ -109,4 +109,22 @@ test('model catalog deduplicates presets, resolves allowed choices, rejects unkn
   assert.equal(resolveModelOption(cfg, 'gpt-nonexistent'), undefined);
   assert.equal(resolveModelOption(cfg, '__proto__'), undefined);
   assert.equal(safeError(new Error('leak sk-custom-secret and sk-primary-secret'), cfg), 'leak [redacted] and [redacted]');
+});
+
+test('an OpenRouter model variant can be explicitly selected without changing the default provider', () => {
+  const id = 'baidu/ernie-5.5-flash-preview:free';
+  const variant = { id, base_url: 'https://openrouter.ai/api/v1', api_key: 'fixture-openrouter-key' };
+  const availableModels = buildAvailableModels(model, model, [variant, { ...variant, id: id + ':extra' }]);
+  const config: Config = {
+    port: 8093, industrialApiBaseUrl: 'http://127.0.0.1:8092/api/thesis',
+    postgres: {}, mainModel: model, workerModel: model, availableModels,
+  };
+  const selected = resolveModelOption(config, id);
+  assert.deepEqual(selected?.mainModel, { model: id, base_url: variant.base_url, api_key: variant.api_key });
+  assert.deepEqual(selected?.workerModel, selected?.mainModel);
+  assert.equal(resolveModelOption(config)?.id, model.model);
+  assert.equal(resolveModelOption(config, id + ':extra'), undefined);
+  assert.ok(selected);
+  assert.deepEqual(backupFor(config, selected.mainModel, 'coordinator'), model);
+  assert.notEqual(backupFor(config, model, 'coordinator')?.model, id);
 });

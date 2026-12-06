@@ -41,11 +41,12 @@ export function recallMemoryTool(recall:(filter:MemoryFilter)=>Promise<unknown>)
 }
 
 export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Device[]>,
-  onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void) {
+  onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void,
+  catalog:()=>ReturnType<IndustrialClient['catalog']> = () => api.catalog()) {
   return [
     defineTool('get_catalog','读取授权目录','获取可分析设备、指标、回放边界及可申请的分组与角色组合。申请目录只用于填写协查提案。',
       Type.Object({},strict),async ()=>{
-        const result = await api.catalog();
+        const result = await catalog();
         return {kind:'overview',title:'授权设备目录',source:'工业平台',summary:`当前可分析 ${result.deviceCount} 台设备`,...result};
       }),
     defineTool('query_platform_records','查询业务记录','查阅授权范围内近期工单、通报或协查申请，包括标题与内容。',

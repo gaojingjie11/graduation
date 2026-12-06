@@ -10,7 +10,7 @@ import { HttpError } from './industrial.js';
 export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export type Actor = 'coordinator' | 'data' | 'maintenance';
 export interface TaskEvent {
-  id: number; at: string; actor: Actor; type: 'start' | 'tool_start' | 'tool_end' | 'tool_error' | 'delegate_start' | 'delegate_end' | 'finish' | 'memory_start' | 'memory_end' | 'thinking_start' | 'thinking_end';
+  id: number; at: string; actor: Actor; type: 'start' | 'tool_start' | 'tool_end' | 'tool_error' | 'delegate_start' | 'delegate_end' | 'finish' | 'memory_start' | 'memory_end' | 'thinking_start' | 'thinking_end' | 'model_switch';
   title: string; summary?: string; tool?: string; durationMs?: number;
 }
 export interface Evidence { id: string; actor: Actor; tool: string; title: string; source: string; summary: string; url?: string; data: unknown }
@@ -21,7 +21,7 @@ export interface Task {
   timingBreakdown?: TimingBreakdown;
   benchmarkScheme?: BenchmarkScheme;
   proposals?: string[]; navigation?: NavigationCard[];
-  model: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
+  model: string; requestedModel?: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;
 }
 export interface Conversation {
@@ -185,10 +185,11 @@ export class TaskStore {
       ) last ON TRUE WHERE c.owner=$1 AND c.access_tag=ANY($2::text[]) AND c.deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY c.updated_at DESC LIMIT 100`, [owner, tags]);
     return result.rows;
   }
-  async conversation(id: string, owner: string, tags: string[], deleted = false): Promise<Conversation | undefined> {
-    const result = await this.database.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt",
+  async conversation(id: string, owner: string, tags: string[], deleted: boolean | 'any' = false): Promise<Conversation | undefined> {
+    const deletedFilter = deleted === 'any' ? '' : ` AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`;
+    const result = await this.database.query(`SELECT id,title,device_code AS "deviceCode",created_at AS "createdAt",updated_at AS "updatedAt",deleted_at AS "deletedAt",
       access_tag <> ($3::text[])[1] AS "readOnly"
-      FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=ANY($3::text[]) AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL`, [id, owner, tags]);
+      FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=ANY($3::text[])${deletedFilter}`, [id, owner, tags]);
     return result.rows[0] ? { ...result.rows[0], turnCount: 0, lastPrompt: '' } : undefined;
   }
   async turns(id: string, owner: string, full = false): Promise<Task[]> {
@@ -234,7 +235,7 @@ export class TaskStore {
       await client.query(`INSERT INTO agent_tasks(id,owner,prompt,status,document,conversation_id,created_at,updated_at)
         VALUES($1,$2,$3,$4,$5::jsonb - ${taskMetadata},$6,$7,$8)`,
         [task.id, task.owner, task.prompt, task.status, JSON.stringify(task), task.conversationId, task.createdAt, task.updatedAt]);
-      await client.query(`UPDATE agent_conversations SET title=CASE WHEN $3=1 THEN LEFT($4,42) ELSE title END,
+      await client.query(`UPDATE agent_conversations SET title=CASE WHEN $3=1 AND title='新会话' THEN LEFT($4,42) ELSE title END,
         device_code=$5, updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt, task.deviceCode]);
       await client.query('COMMIT');
       if (this.connection?.pool !== pool) throw new HttpError(503, '任务数据库连接中断，请稍后重试');
@@ -261,9 +262,49 @@ export class TaskStore {
       FROM agent_tasks t WHERE owner=$1 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$1 AND c.access_tag=ANY($2::text[]) AND c.deleted_at IS NULL) ORDER BY created_at DESC LIMIT 30`, [owner, tags]);
     return result.rows.map((row) => row.document as Task);
   }
+  async renameConversation(id: string, owner: string, tags: string[], rawTitle: string): Promise<Conversation> {
+    const title = rawTitle.replace(/[\r\n\t]+/g, ' ').trim();
+    if (title.length < 1 || title.length > 80) throw new HttpError(400, '对话标题须为 1–80 个字符');
+    const result = await this.database.query(
+      'UPDATE agent_conversations SET title=$3 WHERE id=$1 AND owner=$2 AND access_tag=ANY($4::text[]) AND deleted_at IS NULL RETURNING id',
+      [id, owner, title, tags],
+    );
+    if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
+    return (await this.conversation(id, owner, tags))!;
+  }
   async deleteConversation(id: string, owner: string) {
     const result = await this.database.query('UPDATE agent_conversations SET deleted_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NULL RETURNING id', [id, owner]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
+  }
+  async purgeConversation(id: string, owner: string, tags: string[]) {
+    const pool = this.database;
+    const client = await pool.connect();
+    let discardClient = false;
+    const onError = () => { discardClient = true; };
+    client.on('error', onError);
+    try {
+      await client.query('BEGIN');
+      const found = await client.query(
+        'SELECT id FROM agent_conversations WHERE id=$1 AND owner=$2 AND access_tag=ANY($3::text[]) FOR UPDATE',
+        [id, owner, tags],
+      );
+      if (!found.rowCount) throw new HttpError(404, '未找到该账号的会话');
+      const hasProposals = await client.query<{ exists: boolean }>(
+        "SELECT to_regclass('agent_action_proposals') IS NOT NULL AS exists",
+      );
+      if (hasProposals.rows[0]?.exists) {
+        await client.query('DELETE FROM agent_action_proposals WHERE conversation_id=$1 AND owner=$2', [id, owner]);
+      }
+      await client.query('DELETE FROM agent_tasks WHERE conversation_id=$1 AND owner=$2', [id, owner]);
+      await client.query('DELETE FROM agent_conversations WHERE id=$1 AND owner=$2', [id, owner]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(onError);
+      throw error;
+    } finally {
+      client.off('error', onError);
+      client.release(discardClient);
+    }
   }
   async restoreConversation(id: string, owner: string, tags: string[]) {
     const result = await this.database.query('UPDATE agent_conversations SET deleted_at=NULL,updated_at=NOW() WHERE id=$1 AND owner=$2 AND deleted_at IS NOT NULL RETURNING id', [id, owner]);

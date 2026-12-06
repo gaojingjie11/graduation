@@ -1,0 +1,78 @@
+import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream } from '@earendil-works/pi-ai';
+
+interface ModelAttempt {
+  run: (signal: AbortSignal) => AssistantMessageEventStream;
+  failed: (message: string) => AssistantMessage;
+}
+
+function recoverable(message = '') {
+  return /^\s*(?:408|429|5\d{2})\b/.test(message)
+    || /connection error|fetch failed|timed?\s*out|timeout|network error|ECONNRESET|ETIMEDOUT/i.test(message);
+}
+
+export function guardedModelStream(
+  attempt: ModelAttempt,
+  signal: AbortSignal,
+  idleMs: number,
+  switchModel: (reason: string) => Promise<ModelAttempt | undefined>,
+) {
+  const output = createAssistantMessageEventStream();
+  async function forward(current: ModelAttempt, canSwitch: boolean): Promise<void> {
+    const watchdog = new AbortController();
+    const failure = () => watchdog.signal.aborted ? '模型响应超时' : '模型连接失败';
+    const error = (message: string): AssistantMessageEvent => ({ type: 'error', reason: 'error', error: current.failed(message) });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => watchdog.abort(), idleMs);
+    };
+    let start: AssistantMessageEvent | undefined;
+    let visible = false;
+    let final: AssistantMessageEvent = error('模型返回了空结果');
+    let retryReason = '模型返回了空结果';
+    resetTimer();
+    try {
+      for await (const event of current.run(AbortSignal.any([signal, watchdog.signal]))) {
+        if (event.type === 'start') {
+          start = event;
+        } else if (event.type === 'error') {
+          final = watchdog.signal.aborted && !signal.aborted ? error(failure()) : event;
+          retryReason = watchdog.signal.aborted ? failure()
+            : recoverable(event.error.errorMessage) ? '模型接口暂时不可用' : '';
+          break;
+        } else if (event.type === 'done') {
+          if (event.message.content.some(part => part.type === 'toolCall' || (part.type === 'text' && part.text.trim()))) {
+            if (start) output.push(start);
+            output.push(event);
+            return;
+          }
+          break;
+        } else {
+          if (start) {
+            output.push(start);
+            start = undefined;
+          }
+          visible = true;
+          resetTimer();
+          output.push(event);
+        }
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : '';
+      final = error(watchdog.signal.aborted ? failure() : message || failure());
+      retryReason = watchdog.signal.aborted || recoverable(message) ? failure() : '';
+    } finally {
+      clearTimeout(timer);
+    }
+    if (canSwitch && retryReason && !visible && !signal.aborted) {
+      const backup = await switchModel(retryReason);
+      if (backup) return forward(backup, false);
+    }
+    output.push(final);
+  }
+  void forward(attempt, true).catch(cause => {
+    const message = cause instanceof Error ? cause.message : '模型切换失败';
+    output.push({ type: 'error', reason: 'error', error: attempt.failed(message) });
+  });
+  return output;
+}
