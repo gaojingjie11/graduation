@@ -1,146 +1,124 @@
-# 钢铁厂智能运维平台
+# 钢铁厂热轧一线智能运维平台
 
-基于锐通前端 Vue 3、Element Plus 和 ECharts，以及后端 Gin 工程改造的毕设本地版。前端沿用锐通源码的居中登录、左侧设备树、顶部页签、设备查询和历史记录表。演示范围覆盖热轧一线的板坯加热、烟气系统、轧制输送和层流冷却。
+面向钢铁厂热轧一线场景的工业智能运维与数据安全访问平台，集成**产线三维监控、现场运维协同、多智能体辅助诊断、分层权限治理**以及**基于格的抗合谋属性加密（RCR-CP-ABE + AES-256-GCM）**。
 
-运行总览使用按授权设备绘制的 Three.js 产线。点击设备或定位告警后，可沿采样时间轴查看当时的读数，带着设备、指标和时段打开数据中心或 AI 草稿。三维模型按工艺编排，浏览器缺少 WebGL 时自动切换到工艺流图。
+业务覆盖热轧一线的板坯加热、烟气治理、轧制输送与层流冷却共 10 台核心设备，实现从页面菜单权限、逐设备范围控制到多智能体密文解封与全链路审计的一体化闭环。
 
-工作台右上角的「可视化大屏」进入独立的 `/visualization` 页面。页面沿用原 Web 的独立可视化入口与实验室可视化项目的中心工艺图、两侧设备及指标面板，提供工段筛选、设备联动、指标切换、24 小时 / 3 天 / 7 天趋势、告警详情跳转和浏览器全屏。大屏与工作台共用当前登录权限。
+---
 
-## 本地启动
+## 核心功能
 
-本机 PostgreSQL 由 Apple container 管理，使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。登录会话使用独立的 Redis 容器，端口只绑定本机回环地址。
+- **产线总览与 3D 可视化大屏（`/overview`、`/visualization`）**
+  - 按当前账号授权设备动态渲染 Three.js 三维热轧产线模型（无 WebGL 环境自动降级为工艺流图），支持设备定位、时间轴工况回放，以及携带设备、指标与时段一键跳转趋势页或 AI 工作台。
+  - 独立可视化大屏提供工段筛选、设备联动、指标切换、24 小时 / 3 天 / 7 天历史趋势、告警详情联动与全屏展示，与工作台共用实时登录权限。
+- **监控分析与现场运维（`/devices`、`/trends`、`/replay`、`/alerts`、`/operations`）**
+  - 覆盖 10 台热轧设备与 20 项核心监测指标，支持历史曲线分析、时空回放、持续模拟采样启停、阈值告警详情、检修工单流转、班次通报与个人中心 SMTP 告警邮件通知。
+- **多智能体智能分析工作台（`/agent`）**
+  - 采用协调器（Coordinator）与专业执行体分离的多智能体架构：**数据智能体（`actor:data`）**负责授权范围内的时序采样统计与异常诊断，**运维智能体（`actor:maintenance`）**负责分级规程与联锁手册检索及工单建议。
+  - 支持流式多轮对话、模型切换、思考深度调节、会话记忆管理、归档回收与结构化证据追溯。
+- **格 CP-ABE 密文保护与安全演示（`/security`）**
+  - 采用 **RCR-CP-ABE（KEM）+ AES-256-GCM（DEM）** 混合加密信封，将访问策略、参数标识与密文哈希绑定至 `AAD` 防篡改。
+  - 密码服务拆分为**签发隔离进程（`:8095`，独占主密钥）**与**在线封装/解封进程（`:8094`，不接触主密钥）**，利用属性行按需推导机制支持全 10 台设备（21 属性全集）平滑扩展，并结合权限版本号 `revision` 实现撤权联动失效。
+  - 提供 **A–D 隔离沙箱验证**（授权放行、缺能力拒访、跨主体越域拒访、双密钥拼接抗合谋拦截与阳性对照）、解密条件试算与密钥签发台账。
+- **细粒度权限树与审计性能看板（`/access`、`/audit-bench`）**
+  - 支持五大模块分层权限树（生产监控、现场运维、AI 分析、规程资料、安全与治理），菜单、全局搜索、路由守卫与后端接口共用同一套权限控制，按设备组与单台设备合并生效，提供保存前逐设备授权预览。
+  - 访问审计台账完整记录每次密文访问的 **5 段耗时**（存储读取、密钥签发、ABE 算法、ABE 传输、AES 解密）；性能实验页内置微基准（格 CP-ABE vs BSW07）、固定访问三方案对比及双模型在线端到端实测图表与 CSV/JSON 导出。
+
+---
+
+## 目录结构
+
+```text
+.
+├── frontend/          # 前端工作台（Vue 3 + TypeScript + Element Plus + ECharts + Three.js）
+├── backend/           # 核心业务与密文访问网关（Go + Gin + PostgreSQL / MongoDB / MinIO / Redis）
+├── agent-service/     # 多智能体协同编排服务（TypeScript + Node.js + MCP）
+├── crypto-service/    # RCR-CP-ABE 格密码服务、隔离沙箱与三层评测脚本/数据（Python + FastAPI）
+└── docs/              # 系统架构设计文档与验证记录
+```
+
+---
+
+## 系统架构与端口规划
+
+| 服务 / 组件 | 技术栈 | 默认本机地址 | 主要职责 |
+| --- | --- | --- | --- |
+| 前端工作台 | Vue 3 / Vite | `http://127.0.0.1:5175` | 监控大屏、AI 工作台、加密演示、审计与系统管理 |
+| 核心网关 | Go / Gin | `http://127.0.0.1:8092` | 身份会话、分层权限、密文读写、持续采样、告警与审计 |
+| 多智能体服务 | Node.js / TS | `http://127.0.0.1:8093` | 协调器路由、数据/运维智能体、流式 SSE 与对话持久化 |
+| 密码解封服务 | Python / FastAPI | `http://127.0.0.1:8094` | 在线 `encaps` / `decaps` 与版本号校验（不接触主密钥） |
+| 密码签发服务 | Python / FastAPI | `http://127.0.0.1:8095` | 属性私钥 `extract` 签发与 A–D 隔离沙箱验证 |
+| PostgreSQL | PG 16 | `127.0.0.1:5432` | 账号权限树、逐设备授权、工单/通报、AI 会话与审计台账 |
+| MongoDB | Mongo 8.0 | `127.0.0.1:27017` | 历史单日密文信封、全设备实时分段密文与手册信封头 |
+| MinIO | MinIO | `127.0.0.1:9000` | L2 联锁检修手册 AES-GCM 密文对象（内容寻址校验） |
+| Redis | Redis 7.4 | `127.0.0.1:6382` / `:6383` | 登录会话表（单账号 3 端上限）与版本绑定的加密读缓存 |
+
+---
+
+## 本地运行
+
+### 1. 基础容器与本地配置
+
+本地运行依赖 PostgreSQL、MongoDB、MinIO 与 Redis（均仅绑定 `127.0.0.1` 回环地址）：
+
+- **PostgreSQL**：复制 `backend/config/accounts.example.yaml` 为 `backend/config/accounts.local.yaml`（权限 `0600`，已加入 Git 忽略）并填写本地 `industrial_thesis` 数据库连接。
+- **Redis 会话与读缓存**：会话库默认 `127.0.0.1:6382`（可用 `THESIS_REDIS_ADDR` / `THESIS_REDIS_PASSWORD` 覆盖）；短期加密读缓存默认 `127.0.0.1:6383`（可用 `THESIS_TELEMETRY_CACHE_ADDR` 覆盖，缓存键绑定账号、主体、权限版本、设备与时段并用 AES-GCM 封存）。
+- **告警邮件（可选）**：通过环境变量 `THESIS_SMTP_ADDR`、`THESIS_SMTP_FROM`、`THESIS_SMTP_USERNAME`、`THESIS_SMTP_PASSWORD` 或本机 `~/.local/state/industrial-thesis/smtp.json`（权限 `0600`）配置 SMTP；支持个人中心 6 位验证码绑定与随时启停。
+- **密文库与模型配置**：密码服务凭据与主密钥位于仓库外 `~/.local/state/industrial-thesis/phase1b/`；模型 API 配置位于 `agent-service/config/` 下的本地忽略文件，详见 [Agent 服务说明](agent-service/README.md) 与 [密码服务说明](crypto-service/README.md)。
+
+### 2. 启动各服务
 
 ```sh
-/Users/gao/.local/bin/container system start
-/Users/gao/.local/bin/container start superbiz-postgres
-/Users/gao/.local/bin/container exec superbiz-postgres pg_isready -d industrial_thesis
-/Users/gao/.local/bin/container start industrial-thesis-redis
-/Users/gao/.local/bin/container start industrial-thesis-cache
+# 1. 启动密码服务（解封端 :8094 与签发端 :8095，详见 crypto-service/README.md）
+cd crypto-service
+uv sync
+
+# 2. 启动 Go 核心后端（:8092）
 cd backend
 go run .
-```
 
-首次创建 Redis 容器时执行以下命令。后续直接启动已有容器即可。
+# 3. 启动多智能体编排服务（:8093）
+cd agent-service
+npm ci --ignore-scripts
+npm run build
+npm start
 
-```sh
-/Users/gao/.local/bin/container volume create industrial-thesis-redis-data
-/Users/gao/.local/bin/container run -d --name industrial-thesis-redis --cpus 1 --memory 256M \
-  -p 127.0.0.1:6382:6379 -v industrial-thesis-redis-data:/data redis:7.4-alpine \
-  redis-server --appendonly yes
-```
-
-后端默认使用 `127.0.0.1:6382`，可通过 `THESIS_REDIS_ADDR` 和 `THESIS_REDIS_PASSWORD` 指定连接。Redis 只保存会话 ID，每账号保留最近三次登录。JWT 有效期为 8 小时，第四次登录会撤销最早的会话，退出登录会单独撤销本次会话。首次升级到此版本后，已有浏览器会话需要重新登录。
-
-后端读取 `backend/config/accounts.local.yaml` 中的 PostgreSQL 连接。该本机文件权限为 0600，已加入 Git 忽略。更换本机数据库时可参考 `backend/config/accounts.example.yaml`。
-
-Go 后端启动时在原库内以事务升级结构。版本 3 增加工单、告警研判、交接班通报、协查申请和 AI 动作提案五张表，扩展运维权限目录。Agent 服务随后在同一库中补齐提案与任务的关联约束。
-
-```sh
+# 4. 启动前端工作台（:5175）
 cd frontend
 npm ci --legacy-peer-deps
 npm run dev
 ```
 
-浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 10 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号和未到期的登录会话跨后端重启保留。
+浏览器访问 `http://127.0.0.1:5175/`。首次初始化空库时，可通过环境变量 `THESIS_ADMIN_PASSWORD`、`THESIS_OPERATOR_PASSWORD`、`THESIS_VIEWER_PASSWORD` 写入初始账号密码（采用 `bcrypt` 哈希存储，已存在账号不会被覆盖）。
 
-`THESIS_ADMIN_PASSWORD`、`THESIS_OPERATOR_PASSWORD` 和 `THESIS_VIEWER_PASSWORD` 只用于首次插入缺失账号。已有账号的密码由数据库保存，正常启动无需设置这些变量，初始化操作采用 `ON CONFLICT DO NOTHING`。
+---
 
-### 最新采样和近期回放
+## 权限模型概览
 
-设备台账和近期回放使用独立的 Redis 读缓存。首次创建时执行：
+账号授权由 **角色 × 生效范围（整组或单台设备）** 组成；同一账号可叠加多条授权，后端按设备合并计算最终能力，任意权限调整均会递增全局版本号 `revision` 并使旧版本私钥及加密读缓存失效：
 
-```sh
-/Users/gao/.local/bin/container run -d --name industrial-thesis-cache --cpus 1 --memory 256M \
-  -p 127.0.0.1:6383:6379 redis:7.4-alpine redis-server --save '' --appendonly no --maxmemory 48mb --maxmemory-policy allkeys-lru
-```
-
-新采样写入 MongoDB 后，更新 `live_telemetry_latest` 的加密快照和 Redis。首次读取近期采样仍通过原有权限、格 CP-ABE 解封与审计。Redis 里的近期结果由服务端再次封存，与账号、权限版本、设备和时段绑定。读缓存不可用时，台账只取最新密文快照，回放按最近 24 小时从原密文读取。趋势页仅在选中设备后请求历史。
-
-### 告警邮件
-
-在后端运行环境中配置 `THESIS_SMTP_ADDR`（主机和端口）、`THESIS_SMTP_FROM`（发件地址），以及邮箱服务所需的 `THESIS_SMTP_USERNAME` 与 `THESIS_SMTP_PASSWORD`。也可将同样的配置放在仓库外的 `~/.local/state/industrial-thesis/smtp.json`，文件权限设为 `0600`，JSON 字段为 `addr`、`from`、`username` 和 `password`。可以用 `THESIS_SMTP_CONFIG_FILE` 指定其他路径。端口 465 使用隐式 TLS，其他端口要求 STARTTLS。邮件默认链接到本机工作台 `http://127.0.0.1:5175`。远程部署时使用 `THESIS_MAIL_LINK_BASE` 设置收件人可访问的平台地址。告警邮件会打开对应告警详情。
-
-个人中心用六位数字验证码验证邮箱后开启通知，可随时暂停或解绑。验证码有效期 10 分钟，连续 5 次验证失败后，须等本次验证码过期再重发。后台对新入库的模拟告警按设备检查告警权限，向已开启接收的账号异步发送，并在发送前复核权限和邮箱。SMTP 未配置时，个人中心会显示服务未启用。
-
-### 当前后台运行方式
-
-本机可通过 `launchctl submit` 独立运行 Go、Agent、前端和密码服务，任务标签分别为 `local.industrial-thesis.backend`、`local.industrial-thesis.agent`、`local.industrial-thesis.frontend` 和 `local.industrial-thesis.crypto`。密码服务还包含单独的签发进程 `local.industrial-thesis.crypto-signing`。可用 `launchctl list` 查看状态，日志位于 `/Users/gao/Library/Logs/industrial-thesis/`。后端运行本机编译产物 `/Users/gao/Library/Caches/industrial-thesis/industrial-backend`，前端使用 Vite thesis 配置，Agent 使用 `dist/server.js`。更新 Go 或 Agent 源码后需重建并重启对应进程。
-
-这些任务属于当前登录会话。停止独立后台任务可执行 `launchctl remove <任务标签>`，随后可按上面的命令手动启动。
-
-## Pi 智能分析
-
-左侧「智能分析」进入 [Agent 工作台](http://127.0.0.1:5175/agent)。在 Go 后端和前端之外，另开终端运行 Pi 服务。
-
-```sh
-cd agent-service
-npm ci --ignore-scripts
-npm run build
-npm start
-```
-
-主控复用 Pi Agent Core 做任务调度、证据汇总和提案生成。数据专家与运维专家分别通过本机 MCP stdio 获取授权范围内的采样证据和手册依据。分析、执行事件和证据按账号保存。业务提案由用户在对话卡片中确认，协查申请由平台管理员审批后生效。
-
-智能分析页支持连续追问、会话切换、停止生成、低／中／高思考强度、删除恢复及会话记忆面板。会话保存在 `agent_conversations`，每轮问题与回复仍保存在关联任务中；原分析记录已保留为独立会话。消息通过鉴权 SSE 流式展示，点击当前或历史证据编号可打开出处、执行过程和采样趋势图。会话、任务、删除记录及摘要均按账号隔离；模型默认使用本会话最近五轮，早期记录通过归档工具按需查阅。每个会话的记忆同时受账号与权限指纹约束。产品文案与动态来源显示已规范，原始采样数值和用户输入保留。
-
-模型密钥位于被 Git 忽略、权限为 0600 的私有配置。热轧手册按设备和 L1–L3 分级。加热炉联锁手册由 Go 从密文仓检索，其余手册由 BM25 检索。配置和接口见 [Agent 服务说明](agent-service/README.md)。
-
-## 数据与环境
-
-- Go 入口仅监听 `127.0.0.1:8092`，前端将同源的 `/api/thesis` 请求代理到该地址。两端运行时均只使用本机。账号、权限、Agent 会话和密文访问审计接入本机 PostgreSQL 的 `industrial_thesis`。MongoDB 与 MinIO 承载 [Phase 1B 密文切片](docs/superpowers/plans/2026-12-03-phase1b-online-vault.md)。
-- RHF-01 在 2026-11-08 的 288 点由 AES-GCM 信封提供，其他时段继续使用内存回放。全量回放包含 10 台设备、20 项指标，每台设备有 2,016 个采样点，从 2026-11-02 08:00 至 2026-11-09 07:55，每 5 分钟一个采样点。总计 20,160 个设备采样点、40,320 个指标读数，界面统一显示 UTC+8。大屏的采样计数只统计当前账号可见设备。
-- 两台步进梁加热炉的温度曲线和上限整体增加 390 °C，原压力曲线作为烟道静压演示。引风机沿用原转速与电流序列。趋势与告警引用同一采样源，工艺示意、读数和阈值均为演示设定。
-- 既有设备编码为 `RHF-01`、`RHF-02` 和 `IDF-01`。2026-11-07 08:00 开始的原有 48 小时采样及两条告警继续可用。1 号炉烟气引风机 2026-11-08 14:30 首次低于 1,000 rpm，1 号步进梁加热炉 15:00 首次高于 1,240 °C，此前的设备历史链接仍可访问。
-- 新增设备为 2 号炉引风机 `IDF-02`、出炉辊道 `RLT-01`、粗轧 `RM-01`、精轧 `FM-01` 和层流冷却供水泵 `CLP-01`。新增五次阈值事件，合计七条历史告警。设备状态依据末次采样是否仍然越限生成，历史事件恢复后可显示正常。
-- 上游源码版本分别是 Go `806cdf4415dedda5b4d39dfbbc0b7084be5074d4` 和 Vue `37ea5796c1c2b42a86509304840bd42cb1fa63ed`。本地以这两份 GitLab 快照为底稿。
-
-## API
-
-| 方法 | 相对 `/api/thesis` 的路径 | 输入和返回数据 |
+| 权限模块 | 主要权限项 | 控制范围 |
 | --- | --- | --- |
-| GET | `/healthz` | 本机服务状态 |
-| POST | `/login` | JSON `username` 和 `password`，返回 `token` |
-| GET | `/session` | 账号信息、有效权限和授权版本 |
-| GET | `/overview` | 授权设备、告警、采样范围和总览计数 |
-| GET | `/devices` | 授权设备及末次采样 |
-| GET | `/devices/:code/history` | 可选 `from`、`to` 采用 RFC3339，端点均包含 |
-| GET | `/alerts` | 授权告警 |
-| GET | `/alerts/:id` | 告警的阈值、触发采样与排查提示 |
+| **生产监控** | `page.overview`、`page.board`、`page.devices`、`page.trends`、`page.replay` | 产线总览、3D 大屏、设备台账、数据趋势、时空回放各自独立控制 |
+| **现场运维** | `alarms.read`、`workorder.read`、`workorder.manage`、`notice.read`、`notice.publish`、`access.request` | 告警查看、工单读写分离、班次通报读写分离、跨设备协查申请 |
+| **AI 分析** | `analysis.use` | AI 工作台入口及对应设备的智能体分析与数据取数授权 |
+| **规程资料** | `knowledge.read`、`knowledge.l2`、`knowledge.l3` | 基础巡检、故障联锁手册（密文解封）、内部工艺资料按设备分级授权 |
+| **安全与治理** | `security.read`、`security.sandbox`、`audit.read`、`audit.export`、`access.manage` | 平台级加密台账、沙箱运行、审计查看、报告导出与系统管理 |
 
-业务接口使用 `Authorization: Bearer <token>`，返回 `code`、`message`、`data`。未登录为 401，设备或告警越权为 403，时间参数错误为 400，找不到设备或告警为 404。
+---
 
-### 系统管理与授权
-
-「设备分组」支持新建分组、修改名称、调整设备归属和删除未被设备或授权引用的分组。账号授权由角色与设备组或单设备组成。角色的功能权限从数据库目录读取，前端以功能决定入口可见性，后端对每台设备检查实际权限。单个角色可在多个分组复用，一台设备只归属一个组。运维手册是共用知识，在角色中启用 AI 数据分析后可单独开放检索和运维 Agent 分析。
-
-| 权限码 | 生效位置 |
-| --- | --- |
-| `assets.read` | 总览、设备档案、产线大屏、`/overview` 和 `/devices` |
-| `telemetry.read` | 采样分析、回放与 `/devices/:code/history`。AI 取历史数据时也需要该设备的此项权限 |
-| `alarms.read` | 告警列表与详情、总览和 AI 返回中的告警 |
-| `analysis.use` | Agent 工作台、`/api/agent/*` 和受设备范围约束的 `/agent/*` 数据接口 |
-| `knowledge.read`、`knowledge.l2`、`knowledge.l3` | 逐级开放当前设备范围的运维手册 |
-| `workorder.manage` | 在授权设备范围内提议并确认工单和告警研判 |
-| `access.manage` | 系统管理，限内置管理员 |
-
-| 方法 | 相对 `/api/thesis` 的路径 | 输入或行为 |
-| --- | --- | --- |
-| GET | `/access` | 权限目录、角色、分组、设备归属和账号授权 |
-| POST / PUT | `/access/groups` / `/access/groups/:id` | 新建填写组编码和名称，编辑修改名称 |
-| DELETE | `/access/groups/:id` | 删除无设备和账号授权引用的分组，仍有关联时返回 409 |
-| PUT | `/access/devices/:code/group` | JSON `groupId` |
-| POST / PUT | `/access/roles` / `/access/roles/:id` | 角色名称、编码及选中的权限 |
-| DELETE | `/access/roles/:id` | 删除未被账号引用的自定义角色，仍有关联或为内置角色时返回 409 |
-| POST / PUT | `/access/users` / `/access/users/:username` | 创建账号或保存其状态和角色范围 |
-| POST | `/access/users/:username/reset-password` | 管理员提交 `password` 为普通账号设置新密码，返回 `saved`。新密码立即生效，旧登录会话失效 |
-
-PostgreSQL 使用 `users` 保存身份和凭据，`access_roles` 与 `access_permissions` 保存角色和权限目录，`access_role_permissions` 保存两者的多对多关系，`access_grants` 保存带范围的账号角色关系，授权行有稳定主键，调整账号资料时保留现有授权编号。`asset_groups` 和 `asset_group_members` 保存分组与设备归属，`access_state` 保存迁移版本与前端授权缓存版本。Agent 的会话与任务分别存入 `agent_conversations` 和 `agent_tasks`。任务的状态、归属与时间以关系列为准，JSONB 保存结果、事件和证据。
-
-## 构建验证
+## 构建与测试验证
 
 ```sh
-(cd backend && go test ./... && go build ./... && go vet ./...)
+# Go 后端静态检查与单元测试
+(cd backend && go vet ./router/thesis/... ./service/thesis/... && go test -count=1 ./router/thesis/... ./service/thesis/...)
+
+# 多智能体服务编译与测试
+(cd agent-service && npm run build && npm test)
+
+# Python 密码服务测试
+(cd crypto-service && .venv/bin/pytest -q)
+
+# 前端类型检查与生产构建（产物位于 frontend/dist-thesis）
 (cd frontend && npm run build)
 ```
-
-前端 `npm run build` 检查并构建当前毕设入口，产物位于 `frontend/dist-thesis`。可在后端运行时使用 `npm run preview` 在本机 4175 端口预览。上游依赖锁中 Vite 插件的 peer 约束与 Vite 版本有冲突，安装沿用原锁文件并加 `--legacy-peer-deps`。
