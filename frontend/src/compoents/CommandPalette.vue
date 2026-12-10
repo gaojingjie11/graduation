@@ -122,7 +122,7 @@ const items = computed<PaletteItem[]>(() => {
   });
 
   const deviceItems: PaletteItem[] = props.devices
-    .filter((device) => matches(`${device.name} ${device.code} ${device.area} ${device.type}`))
+    .filter((device) => deviceAllows(device, pagePermission("/device")) && matches(`${device.name} ${device.code} ${device.area} ${device.type}`))
     .slice(0, 10)
     .map((device) => {
       const m = device.metrics[0];

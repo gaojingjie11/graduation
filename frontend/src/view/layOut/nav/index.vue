@@ -148,7 +148,7 @@
         <kbd>⌘K</kbd>
       </button>
 
-      <RouterLink v-if="hasPermission(permission.assets)" class="visualization-link" to="/visualization">
+      <RouterLink v-if="hasPermission(pagePermission('/visualization'))" class="visualization-link" to="/visualization">
         <el-icon><DataAnalysis /></el-icon>
         <span>大屏</span>
       </RouterLink>
@@ -207,7 +207,7 @@
 import { ArrowDown, ArrowRight, DataAnalysis, Fold, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { activeAvatarURL, activeSession, clearToken, getSession, hasPermission, loadProfileAvatar, permission } from "../../../api/thesis";
+import { activeAvatarURL, activeSession, getSession, hasPermission, loadProfileAvatar, logoutSession, pagePermission, permission } from "../../../api/thesis";
 import type { Alert, Device } from "../../../api/thesis";
 import ThemeSwitch from "../../../compoents/identity/ThemeSwitch.vue";
 import AnimatedNumber from "../../../compoents/motion/AnimatedNumber.vue";
@@ -336,7 +336,7 @@ onMounted(async () => {
   window.addEventListener("keydown", handleEscape);
   try {
     session.value = await getSession();
-    if (!session.value.mustChangePassword) void loadProfileAvatar().catch(() => {});
+    void loadProfileAvatar().catch(() => {});
   } catch { /* Session interceptor handles expiration. */ }
 });
 
@@ -355,8 +355,7 @@ function handleAccountCommand(cmd: string) {
     return;
   }
   if (cmd === "logout") {
-    clearToken();
-    void router.replace("/login");
+    void logoutSession().catch(() => {}).finally(() => router.replace("/login"));
   }
 }
 </script>

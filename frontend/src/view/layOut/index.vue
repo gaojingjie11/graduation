@@ -88,16 +88,27 @@ async function loadDevices(force = false) {
   }
 }
 
+let samplingRefreshTimer: ReturnType<typeof setInterval> | undefined;
+function refreshSampling() {
+  if (!document.hidden && !devicesLoading.value) void loadDevices(true);
+}
+
 watch(() => route.fullPath, () => { if (narrow.value) collapsed.value = true; });
 watch(() => activeSession.value?.accessRevision, () => { void loadDevices(true); });
 onMounted(() => {
   viewport.addEventListener("change", syncViewport);
   window.addEventListener("keydown", handleGlobalKeydown);
+  window.addEventListener("thesis-sampling-updated", refreshSampling);
+  window.addEventListener("thesis-business-updated", refreshSampling);
+  samplingRefreshTimer = setInterval(refreshSampling, 30_000);
   void loadDevices();
 });
 onUnmounted(() => {
   viewport.removeEventListener("change", syncViewport);
   window.removeEventListener("keydown", handleGlobalKeydown);
+  window.removeEventListener("thesis-sampling-updated", refreshSampling);
+  window.removeEventListener("thesis-business-updated", refreshSampling);
+  clearInterval(samplingRefreshTimer);
 });
 </script>
 

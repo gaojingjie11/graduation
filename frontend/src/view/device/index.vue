@@ -112,7 +112,7 @@
       </div>
 
       <div v-else class="panel table-shell">
-        <el-table class="device-table" height="100%" :data="pageDevices" row-key="code" empty-text="暂无匹配设备">
+        <el-table class="device-table" height="100%" :data="displayDevices" row-key="code" empty-text="暂无匹配设备">
           <el-table-column label="设备" min-width="200">
             <template #default="{ row }: { row: Device }">
               <RouterLink class="table-name" :to="`/device/${encodeURIComponent(row.code)}`">
@@ -169,7 +169,7 @@ import type { EChartsOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
-import { deviceAllows, errorMessage, getAlerts, getDevices, getHistory, permission } from "../../api/thesis";
+import { deviceAllows, errorMessage, getAlerts, getDevices, getRecentTelemetry, pagePermission, permission } from "../../api/thesis";
 import type { Alert, Device, Metric, Point } from "../../api/thesis";
 import { formatValue, statusText } from "../thesis/format";
 import { isMetricBreached } from "../thesis/metrics";
@@ -221,14 +221,21 @@ const equipmentImages: Record<string, string> = {
 };
 
 const trends = shallowReactive<Partial<Record<string, EChartsOption | null>>>({});
+const latestPoints = shallowReactive<Partial<Record<string, Point>>>({});
+const loadedAt = new Map<string, string>();
+const displayDevices = computed(() => pageDevices.value.map((device) => {
+  const point = latestPoints[device.code];
+  if (!point || !deviceAllows(device, permission.telemetry) || Date.parse(point.time) < Date.parse(device.updatedAt)) return device;
+  return { ...device, updatedAt: point.time, latest: point.values };
+}));
 
-const cards = computed(() => pageDevices.value.map((device) => {
+const cards = computed(() => displayDevices.value.map((device) => {
   const [metric, secondary] = device.metrics;
   const value = metric ? device.latest[metric.key] : undefined;
   const status = dotClass(device);
   return {
     device, metric, secondary, status,
-    trend: trends[device.code],
+    trend: deviceAllows(device, permission.telemetry) ? trends[device.code] : null,
     image: equipmentImages[device.type],
     reading: Number.isFinite(value) ? value : undefined,
     breached: !!metric && isMetricBreached(metric, value),
@@ -237,6 +244,7 @@ const cards = computed(() => pageDevices.value.map((device) => {
 }));
 
 let trendRequests: AbortController | undefined;
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
 const twelveHours = 12 * 60 * 60 * 1000;
 
 function dotClass(device: Device): string {
@@ -300,60 +308,70 @@ function trendOption(points: Point[], metric: Metric, end: number, reduceMotion:
   };
 }
 
-async function loadTrends(list: Device[]) {
+async function loadRecent(list: Device[]) {
   trendRequests?.abort();
   const request = new AbortController();
   trendRequests = request;
   const { signal } = request;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   await Promise.all(list.map(async (device) => {
-    if (trends[device.code] !== undefined) return;
-    const metric = device.metrics[0];
-    const end = Date.parse(device.updatedAt);
-    if (!deviceAllows(device, permission.telemetry) || !metric || !Number.isFinite(end)) {
-      trends[device.code] = null;
-      return;
-    }
+    if (loadedAt.get(device.code) === device.updatedAt) return;
+    if (!deviceAllows(device, permission.telemetry)) return;
     try {
-      const points = await getHistory(device.code, {
-        from: new Date(end - twelveHours).toISOString(),
-        to: new Date(end).toISOString(),
-      }, signal);
-      if (!signal.aborted) trends[device.code] = trendOption(points, metric, end, reduceMotion) ?? null;
+      const points = await getRecentTelemetry(device.code, "ledger", signal);
+      if (signal.aborted) return;
+      const latest = points[points.length - 1];
+      const metric = device.metrics[0];
+      if (latest) {
+        latestPoints[device.code] = latest;
+        const end = Date.parse(latest.time);
+        const window = points.filter(point => Date.parse(point.time) >= end - twelveHours);
+        trends[device.code] = metric ? trendOption(window, metric, end, reduceMotion) ?? null : null;
+      }
+      loadedAt.set(device.code, device.updatedAt);
     } catch {
       if (!signal.aborted) trends[device.code] = null;
     }
   }));
 }
 
-async function load(force = false) {
-  busy.value = true;
-  error.value = "";
-  trendRequests?.abort();
-  trendRequests = undefined;
-  for (const code of Object.keys(trends)) delete trends[code];
+let refreshing = false;
+async function load(force = false, background = false) {
+  if (refreshing) return;
+  refreshing = true;
+  if (!background) {
+    busy.value = true;
+    error.value = "";
+  }
   try {
     const [devList, alertList] = await Promise.all([
-      getDevices(force),
+      getDevices(force).then((items) => items.filter((item) => deviceAllows(item, pagePermission("/device")))),
       getAlerts(force).catch(() => [] as Alert[]),
     ]);
     devices.value = devList;
     alerts.value = alertList;
+    error.value = "";
   } catch (cause) {
-    error.value = errorMessage(cause);
+    if (!background) error.value = errorMessage(cause);
   } finally {
-    busy.value = false;
+    refreshing = false;
+    if (!background) busy.value = false;
   }
 }
 watch([selectedArea, selectedGroup, keyword], () => { page.value = 1; });
 watch(pageCount, (count) => { page.value = Math.min(page.value, count); });
 watch(page, () => cardScroll.value?.scrollTo({ top: 0 }));
-watch([pageDevices, displayMode], ([list, mode]) => {
-  if (mode === "cards") void loadTrends(list);
-  else trendRequests?.abort();
+watch(pageDevices, list => { void loadRecent(list); });
+onMounted(() => {
+  void load(true);
+  refreshTimer = setInterval(() => {
+    if (!document.hidden) void load(true, true);
+  }, 30_000);
 });
-onMounted(() => load());
-onUnmounted(() => trendRequests?.abort());
+onUnmounted(() => {
+  clearInterval(refreshTimer);
+  trendRequests?.abort();
+});
 </script>
 
 <style scoped>

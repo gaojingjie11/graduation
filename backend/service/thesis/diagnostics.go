@@ -20,6 +20,7 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 	count, violations := 0, 0
 	lastBreached := false
 	var firstBreach time.Time
+	var breachDuration time.Duration
 	for _, point := range points {
 		value, present := point.Values[metric.Key]
 		if !present || point.Time.Before(from) || point.Time.After(to) {
@@ -34,6 +35,11 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 			(metric.Direction == BelowThreshold && value < *metric.Threshold))
 		if lastBreached {
 			violations++
+			duration := SampleInterval
+			if point.SampleMinutes > 0 {
+				duration = time.Duration(point.SampleMinutes) * time.Minute
+			}
+			breachDuration += duration
 			if firstBreach.IsZero() {
 				firstBreach = point.Time
 			}
@@ -59,7 +65,7 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 		result.Recovery = "not_needed"
 	default:
 		result.State = "breach"
-		switch duration := time.Duration(violations) * SampleInterval; {
+		switch duration := breachDuration; {
 		case duration < 30*time.Minute:
 			result.DurationBand = "brief"
 		case duration < 2*time.Hour:
@@ -88,4 +94,18 @@ func Clearance(access Access, code string) int {
 		return 2
 	}
 	return 3
+}
+
+// KnowledgeLevels returns only the explicitly authorized levels for this device.
+func KnowledgeLevels(access Access, code string) []int {
+	levels := []int{}
+	if !access.AllowsKnowledge(code) {
+		return levels
+	}
+	for index, permission := range []string{ReadKnowledge, ReadKnowledgeL2, ReadKnowledgeL3} {
+		if access.Allows(code, permission) {
+			levels = append(levels, index+1)
+		}
+	}
+	return levels
 }

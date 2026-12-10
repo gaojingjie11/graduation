@@ -58,13 +58,14 @@ const retry = ref(0);
 const states = { pending:"待确认", approved:"已执行", rejected:"已取消" };
 const labels: Record<string,string> = {deviceCode:"设备",alertId:"告警编号",summary:"工单摘要",workorderId:"工单编号",status:"目标状态",
   priority:"优先级",groupId:"设备组",content:"通报内容",severity:"级别",roleId:"申请角色",reason:"申请理由",requestId:"申请编号",
-  decision:"审批结果",note:"研判备注",checklist:"检修步骤"};
+  decision:"审批结果",note:"处理结果",checklist:"检修步骤"};
 const detailFields = new Set(["summary", "content", "reason", "note", "checklist"]);
 const enumFields = new Set(["status", "priority", "severity", "decision"]);
 const values:Record<string,string> = { low:"低",medium:"中",high:"高",urgent:"紧急",open:"待处理",in_progress:"处理中",resolved:"已解决",
-  closed:"已关闭",investigating:"排查中",info:"信息",warning:"提醒",important:"重要",approved:"同意",rejected:"拒绝" };
+  closed:"已完成",investigating:"排查中",info:"信息",warning:"提醒",important:"重要",approved:"同意",rejected:"拒绝" };
 const safeLink = (link: NavigationCard) => ["/homePage","/dataCenter","/replay"].includes(link.path) || /^\/device\/[A-Z0-9-]+$/.test(link.path);
 function fieldLabel(proposal: ActionProposal, field: string, value: string) {
+  if (field === "status" && value === "resolved" && proposal.actionType === "update_workorder") return "已完成";
   if (field === "groupId") return groupLabel(value, proposal.groupName);
   if (field === "roleId") return roleLabel(value, proposal.roleName);
   if (field === "deviceCode") return deviceLabel(value);
@@ -84,7 +85,7 @@ function opsTarget(proposal: ActionProposal) {
 }
 function resultLabel(proposal:ActionProposal) {
   const result=proposal.result;
-  if (result?.workorderId) return `工单 ${result.workorderId} · ${values[result.status] ?? "已更新"}`;
+  if (result?.workorderId) return `工单 ${result.workorderId} · ${result.status === "resolved" ? "已完成" : values[result.status] ?? "已更新"}`;
   if (result?.noticeId) return `已发布通报 #${result.noticeId}`;
   if (result?.requestId) return `协查申请 #${result.requestId} · ${values[result.status] ?? "待审批"}`;
   return "已更新平台记录";

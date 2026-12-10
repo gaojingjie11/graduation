@@ -16,7 +16,7 @@ type accessAdministration interface {
 	MoveDevice(context.Context, string, string) error
 	SaveRole(context.Context, thesis.AccessRole, bool) error
 	DeleteRole(context.Context, string) error
-	ResetPassword(context.Context, string) (string, error)
+	ResetPassword(context.Context, string, string) error
 	SaveUser(context.Context, thesis.AccessUser, string, bool) error
 }
 
@@ -99,12 +99,13 @@ func registerAccessAdministration(group *gin.RouterGroup, accounts accountStore,
 	admin.POST("/users", saveUser)
 	admin.PUT("/users/:username", saveUser)
 	admin.POST("/users/:username/reset-password", func(c *gin.Context) {
-		password, err := store.ResetPassword(c.Request.Context(), c.Param("username"))
-		if err != nil {
-			writeAccessResult(c, err)
+		var input struct {
+			Password string `json:"password"`
+		}
+		if !accessInput(c, &input) {
 			return
 		}
-		ok(c, gin.H{"temporaryPassword": password})
+		writeAccessResult(c, store.ResetPassword(c.Request.Context(), c.Param("username"), input.Password))
 	})
 }
 

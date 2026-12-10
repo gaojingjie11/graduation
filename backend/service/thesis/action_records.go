@@ -30,8 +30,18 @@ func (a *Accounts) Dispositions(ctx context.Context, ids []string) (map[string]A
 	if len(ids) == 0 {
 		return result, nil
 	}
-	rows, err := a.pool.Query(ctx, `SELECT alert_id,status,note,COALESCE(workorder_id,'')
-		FROM alert_dispositions WHERE alert_id=ANY($1::text[])`, ids)
+	rows, err := a.pool.Query(ctx, `
+		SELECT requested.id,
+		       CASE WHEN d.status='resolved' THEN 'resolved' ELSE 'unacknowledged' END,
+		       COALESCE(d.note,''), COALESCE(work.id,d.workorder_id,'')
+		FROM unnest($1::text[]) AS requested(id)
+		LEFT JOIN alert_dispositions d ON d.alert_id=requested.id
+		LEFT JOIN LATERAL (
+			SELECT w.id FROM maintenance_workorders w
+			WHERE w.alert_id=requested.id OR w.id=d.workorder_id
+			ORDER BY (w.status IN ('open','in_progress')) DESC,w.updated_at DESC,w.id DESC LIMIT 1
+		) work ON TRUE
+		WHERE d.alert_id IS NOT NULL OR work.id IS NOT NULL`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -45,24 +55,38 @@ func (a *Accounts) Dispositions(ctx context.Context, ids []string) (map[string]A
 	return result, nil
 }
 
-func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access, kind string, agent bool) ([]json.RawMessage, error) {
+// ActionRecords returns authorized, current business records, optionally for one workorder device.
+func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access, kind, deviceCode string, agent bool) ([]json.RawMessage, error) {
+	if deviceCode != "" && kind != "workorders" {
+		return nil, ErrInvalidAccess
+	}
 	devices := make([]string, 0)
 	groups := make([]string, 0)
 	for code, d := range access.Devices {
-		if access.Allows(code, ReadAssets) && (!agent || access.Allows(code, UseAnalysis)) {
+		if agent && !access.Allows(code, UseAnalysis) {
+			continue
+		}
+		if access.AllowsCapability(code, ReadWorkorders, ReadAssets) || access.Allows(code, ManageWorkorders) {
 			devices = append(devices, code)
-			if !slices.Contains(groups, d.Group.ID) {
-				groups = append(groups, d.Group.ID)
-			}
+		}
+		if (access.AllowsCapability(code, ReadNotices, ReadAssets) || access.Allows(code, PublishNotices)) &&
+			!slices.Contains(groups, d.Group.ID) {
+			groups = append(groups, d.Group.ID)
 		}
 	}
 	var rows pgx.Rows
 	var err error
 	switch kind {
 	case "workorders":
-		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',w.id,'deviceCode',w.device_code,'status',w.status,'priority',w.priority,
+		if deviceCode != "" {
+			if !slices.Contains(devices, deviceCode) {
+				return nil, ErrActionDenied
+			}
+			devices = []string{deviceCode}
+		}
+		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',w.id,'deviceCode',w.device_code,'status',CASE WHEN w.status='resolved' THEN 'closed' ELSE w.status END,'priority',w.priority,
 			'alertId',w.alert_id,'groupId',w.assignee_group,'groupName',g.name,'createdBy',w.created_by,'createdAt',w.created_at,'updatedAt',w.updated_at,
-			'title',w.title,'summary',w.summary,'checklist',w.checklist)
+			'title',w.title,'summary',w.summary,'checklist',w.checklist,'completionNote',NULLIF(w.completion_note,''))
 			FROM maintenance_workorders w LEFT JOIN asset_groups g ON g.id=w.assignee_group
 			WHERE w.device_code=ANY($1::text[]) ORDER BY w.updated_at DESC,w.id DESC LIMIT 60`, devices)
 	case "notices":
@@ -106,7 +130,7 @@ func boundAgentRecord(record json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(record, &fields); err != nil {
 		return nil, err
 	}
-	for name, maxChars := range map[string]int{"title": 200, "author": 120, "summary": 1200, "content": 1200, "reason": 1200} {
+	for name, maxChars := range map[string]int{"title": 200, "author": 120, "summary": 1200, "content": 1200, "reason": 1200, "completionNote": 800} {
 		var value string
 		if raw := fields[name]; len(raw) != 0 && json.Unmarshal(raw, &value) == nil && utf8.RuneCountInString(value) > maxChars {
 			fields[name], _ = json.Marshal(string([]rune(value)[:maxChars]))

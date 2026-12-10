@@ -33,6 +33,7 @@ export interface TaskTimingBreakdown {
 export interface AgentTask {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; eventCount?: number; evidenceCount?: number;
+  alertId?: string; alertReview?: boolean;
   reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TaskTimingBreakdown;
@@ -102,12 +103,14 @@ export const sendConversationMessage = async (
   reasoningLevel: ReasoningLevel,
   deviceCode?: string,
   model?: string,
+  alertId?: string,
 ) =>
   displayTask((await request.post<Response<AgentTask>>(`/conversations/${id}/messages`, {
     prompt,
     reasoningLevel,
     ...(deviceCode !== undefined ? { deviceCode } : {}),
     ...(model ? { model } : {}),
+    ...(alertId ? { alertId } : {}),
   })).data.data);
 export const renameConversation = async (id: string, title: string) =>
   (await request.patch<Response<AgentConversation>>(`/conversations/${id}`, { title })).data.data;

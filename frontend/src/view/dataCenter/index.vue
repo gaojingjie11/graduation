@@ -10,7 +10,7 @@
         <div class="filter-row">
           <label class="filter-field">
             <span>设备</span>
-            <el-select :model-value="code" aria-label="选择设备" @update:model-value="selectDevice">
+            <el-select :model-value="code" placeholder="选择要查询的设备" aria-label="选择设备" @update:model-value="selectDevice">
               <el-option v-for="item in overview.devices" :key="item.code" :label="item.name" :value="item.code" />
             </el-select>
           </label>
@@ -20,7 +20,7 @@
               <el-option v-for="item in device.metrics" :key="item.key" :label="item.name + '（' + item.unit + '）'" :value="item.key" />
             </el-select>
           </label>
-          <label v-if="crossChannelOptions.length" class="filter-field cross-field">
+          <label v-if="device && crossChannelOptions.length" class="filter-field cross-field">
             <span>叠加对照</span>
             <el-select v-model="compareChannelId" clearable placeholder="可选：叠加关联指标" aria-label="选择叠加对照设备指标">
               <el-option v-for="opt in crossChannelOptions" :key="opt.id" :label="opt.label" :value="opt.id" />
@@ -314,7 +314,7 @@ watch([device, focusedAlert, () => route.fullPath], ([current, alert]) => {
   if (alert) activeView.value = "trend";
 }, { immediate: true });
 
-watch([code, range, comparisonCode, retry], async ([selected, bounds, compared, retryCount], [prevSelected, prevBounds, prevCompared, prevRetry], onCleanup) => {
+watch([() => device.value?.code, range, comparisonCode, retry], async ([selected, bounds, compared, retryCount], [prevSelected, prevBounds, prevCompared, prevRetry], onCleanup) => {
   if (!device.value || !selected || !bounds) { points.value = []; comparisonPoints.value = []; historyBusy.value = false; return; }
   const controller = new AbortController();
   onCleanup(() => controller.abort());
@@ -539,7 +539,7 @@ async function loadCatalog(force = false) {
   catalogBusy.value = true;
   catalogError.value = "";
   try {
-    const result = await getOverview(force);
+    const result = await getOverview(force, "trends");
     overview.value = { ...result, devices: result.devices.filter(d => deviceAllows(d, permission.telemetry)) };
   } catch (cause) { catalogError.value = errorMessage(cause); }
   finally { catalogBusy.value = false; }

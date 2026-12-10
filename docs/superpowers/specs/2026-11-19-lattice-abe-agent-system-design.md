@@ -428,7 +428,6 @@ CREATE TABLE IF NOT EXISTS access_audit_logs (
   is_sandbox BOOLEAN NOT NULL DEFAULT FALSE,
   resource_type TEXT NOT NULL,
   resource_id TEXT NOT NULL,
-  envelope_id TEXT NOT NULL,
   policy_expr TEXT NOT NULL,
   scheme TEXT NOT NULL,
   decision TEXT NOT NULL CHECK (decision IN ('ALLOW', 'DENY_POLICY', 'DENY_COLLUSION', 'DENY_GCM_AUTH', 'DENY_AUTH')),

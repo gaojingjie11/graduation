@@ -345,7 +345,7 @@
                   :disabled="question.trim().length < 2 || sending || loading"
                   aria-label="发送消息"
                   title="发送消息 (Enter)"
-                  @click="submit"
+                  @click="submit()"
                 >
                   <el-icon v-if="sending" class="spinning"><Loading /></el-icon>
                   <el-icon v-else><Top /></el-icon>
@@ -491,11 +491,13 @@
             </div>
 
             <div v-if="contextTab === 'alerts'" class="acp-scroll">
-              <p v-if="!contextAlerts.length" class="acp-empty">
+              <p v-if="contextLoading" class="acp-empty">正在读取最新告警…</p>
+              <p v-else-if="contextErrors.alerts" class="acp-empty">{{ contextErrors.alerts }}</p>
+              <p v-else-if="!contextAlerts.length" class="acp-empty">
                 当前权限范围内暂无越限告警
               </p>
               <button
-                v-for="al in contextAlerts"
+                v-for="al in contextLoading || contextErrors.alerts ? [] : contextAlerts"
                 :key="al.id"
                 type="button"
                 class="acp-option"
@@ -510,11 +512,13 @@
             </div>
 
             <div v-else class="acp-scroll">
-              <p v-if="!analysisDevices.length" class="acp-empty">
+              <p v-if="contextLoading" class="acp-empty">正在读取设备工况…</p>
+              <p v-else-if="contextErrors.devices" class="acp-empty">{{ contextErrors.devices }}</p>
+              <p v-else-if="!analysisDevices.length" class="acp-empty">
                 暂无可分析的授权设备
               </p>
               <button
-                v-for="dev in analysisDevices"
+                v-for="dev in contextLoading || contextErrors.devices ? [] : analysisDevices"
                 :key="dev.code"
                 type="button"
                 class="acp-option"
@@ -523,7 +527,7 @@
                 <i class="acp-dot" :class="dev.status" />
                 <span class="acp-main">
                   <strong>{{ dev.name }}</strong>
-                  <small class="mono">{{ dev.code }} · {{ statusText[dev.status] }} · {{ primaryReading(dev) }}</small>
+                  <small class="mono">{{ dev.code }} · {{ statusText[dev.status] }} · {{ primaryReading(dev) }} · {{ formatTick(Date.parse(dev.updatedAt)) }}</small>
                 </span>
               </button>
             </div>
@@ -721,7 +725,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { isAxiosError } from 'axios';
 import 'element-plus/es/components/message-box/style/css';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -822,6 +827,8 @@ let effortDragStartX = 0;
 const popoverDirection = ref<'up' | 'down'>('up');
 const popoverStyle = ref<Record<string, string>>({});
 const contextTab = ref<'alerts' | 'devices'>('alerts');
+const contextLoading = ref(false);
+const contextErrors = ref({ alerts: '', devices: '' });
 const selectedModel = ref('');
 
 const loading = ref(false);
@@ -935,7 +942,7 @@ const memoryOpen = ref(false);
 const memoryLoading = ref(false);
 const memoryError = ref('');
 const memory = ref<ConversationMemory>();
-const attachedContext = ref<{ label: string; spec: string }>();
+const attachedContext = ref<{ label: string; spec: string; alertId?: string }>();
 
 let memoryController: AbortController | undefined;
 const drafts = new Map<string, string>();
@@ -958,11 +965,8 @@ const analysisDevices = computed(() => devices.value.filter((device) => deviceAl
 const abnormalDevices = computed(() => analysisDevices.value.filter((device) => device.status !== 'normal'));
 const contextAlerts = computed(() => {
   const allowedCodes = new Set(analysisDevices.value.map((d) => d.code));
-  const list = alerts.value.filter((al) => !allowedCodes.size || allowedCodes.has(al.deviceCode));
-  return [...list].sort((a, b) => {
-    if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
-    return Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
-  });
+  return alerts.value.filter(al => allowedCodes.has(al.deviceCode))
+    .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
 });
 
 const scopePillLabel = computed(() => {
@@ -1107,6 +1111,31 @@ function alertMetricSummary(al: Alert): string {
   return `阈值 ${formatValue(al.threshold)} ${al.unit}`;
 }
 
+async function refreshContextSources() {
+  if (contextLoading.value) return;
+  contextLoading.value = true;
+  contextErrors.value = { alerts: '', devices: '' };
+  try {
+    const [assets, alarmList] = await Promise.allSettled([
+      getDevices(true),
+      hasPermission(permission.alarms) ? getAlerts(true) : Promise.resolve([] as Alert[]),
+    ]);
+    if (stopped) return;
+    if (assets.status === 'fulfilled') {
+      devices.value = assets.value;
+    } else {
+      contextErrors.value.devices = '设备工况刷新失败，请重新打开引用工况。';
+    }
+    if (alarmList.status === 'fulfilled' && assets.status === 'fulfilled') {
+      alerts.value = alarmList.value;
+    } else {
+      contextErrors.value.alerts = '告警列表刷新失败，请重新打开引用工况。';
+    }
+  } finally {
+    contextLoading.value = false;
+  }
+}
+
 function toggleComposerMenu(kind: ComposerMenu, event: MouseEvent) {
   if (openComposerMenu.value === kind) {
     openComposerMenu.value = null;
@@ -1115,7 +1144,8 @@ function toggleComposerMenu(kind: ComposerMenu, event: MouseEvent) {
   effortDragPos.value = null;
   effortDragging = false;
   if (kind === 'context') {
-    contextTab.value = contextAlerts.value.length > 0 ? 'alerts' : 'devices';
+    contextTab.value = hasPermission(permission.alarms) ? 'alerts' : 'devices';
+    void refreshContextSources();
   }
   const trigger = event.currentTarget as HTMLElement | null;
   if (trigger) {
@@ -1241,8 +1271,9 @@ function attachAlertContext(alert: Alert) {
       ? `读数 ${formatValue(alert.value)} ${alert.unit}，`
       : '';
   attachedContext.value = {
+    alertId: alert.id,
     label: `${alert.deviceCode} · ${formatTick(Date.parse(alert.occurredAt))}`,
-    spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，${readingPart}阈值 ${formatValue(alert.threshold)} ${alert.unit}`,
+    spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，${readingPart}阈值 ${formatValue(alert.threshold)} ${alert.unit}｜告警编号 ${alert.id}`,
   };
   if (analysisDevices.value.some((d) => d.code === alert.deviceCode)) {
     deviceCode.value = alert.deviceCode;
@@ -1256,11 +1287,12 @@ function attachAlertContext(alert: Alert) {
 
 function attachDeviceContext(device: Device) {
   const readings = device.metrics
+    .filter((m) => Number.isFinite(device.latest[m.key]))
     .map((m) => `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}`)
     .join('，');
   attachedContext.value = {
     label: `${device.code} · 末次工况`,
-    spec: `设备 ${device.name}（${device.code}），当前状态：${statusText[device.status]}${readings ? `，末次观测：${readings}` : ''}`,
+    spec: `设备 ${device.name}（${device.code}），末次工况时间 ${formatDate(device.updatedAt)}，状态：${statusText[device.status]}${readings ? `，末次观测：${readings}` : ''}`,
   };
   deviceCode.value = device.code;
   openComposerMenu.value = null;
@@ -1376,8 +1408,8 @@ async function initialize() {
       hasPermission(permission.alarms) ? getAlerts().catch(() => [] as Alert[]) : Promise.resolve([] as Alert[]),
     ]);
     void getSession()
-      .then((session) => {
-        if (!session.mustChangePassword) void loadProfileAvatar().catch(() => {});
+      .then(() => {
+        void loadProfileAvatar().catch(() => {});
       })
       .catch(() => {});
     if (stopped) return;
@@ -1402,13 +1434,14 @@ async function initialize() {
     const presetDevice = typeof route.query.device === 'string' ? route.query.device : '';
     const presetCtxLabel = typeof route.query.ctxLabel === 'string' ? route.query.ctxLabel.trim() : '';
     const presetCtxSpec = typeof route.query.ctxSpec === 'string' ? route.query.ctxSpec.trim() : '';
+    const alertId = typeof route.query.alertId === 'string' ? route.query.alertId : undefined;
     if (!route.query.conversation && presetPrompt) {
       const draftOnly = route.query.draft === '1';
       if (presetDevice && analysisDevices.value.some((d) => d.code === presetDevice)) {
         deviceCode.value = presetDevice;
       }
       if (presetCtxLabel && presetCtxSpec) {
-        attachedContext.value = { label: presetCtxLabel, spec: presetCtxSpec };
+        attachedContext.value = { label: presetCtxLabel, spec: presetCtxSpec, alertId };
       }
       question.value = presetPrompt;
       await router.replace({ path: '/agent' });
@@ -1448,6 +1481,7 @@ async function selectConversation(id: string, navigate = true) {
   conversation.value = conversations.value.find((item) => item.id === id);
   deviceCode.value = authorizedFocus(conversation.value?.deviceCode);
   question.value = drafts.get(id) || '';
+  pageError.value = '';
   sendError.value = '';
   streamError.value = '';
   loading.value = true;
@@ -1466,7 +1500,13 @@ async function selectConversation(id: string, navigate = true) {
     const running = turns.value.find(active);
     if (running) listen(running.id);
   } catch (error) {
-    if (!controller.signal.aborted && !stopped) pageError.value = agentError(error);
+    if (controller.signal.aborted || stopped || version !== selection) return;
+    if (isAxiosError(error) && error.response?.status === 404) {
+      newConversation();
+      ElMessage.info('这条对话在当前账号下不可用，已返回新对话。');
+      return;
+    }
+    pageError.value = agentError(error);
   } finally {
     if (version === selection) loading.value = false;
   }
@@ -1556,8 +1596,8 @@ function resumeStream() {
   if (currentTask.value) listen(currentTask.value.id);
 }
 
-async function submit() {
-  const text = question.value.trim();
+async function submit(retry?: AgentTask) {
+  const text = retry?.prompt ?? question.value.trim();
   if (sending.value || currentTask.value || conversation.value?.readOnly || text.length < 2) return;
   if (!status.value) {
     sendError.value = '分析服务尚未连接成功，请稍候或点击上方重试。';
@@ -1575,7 +1615,7 @@ async function submit() {
       selectedId.value = created.id;
       await updateRoute(created.id);
     }
-    const outboundText = attachedContext.value
+    const outboundText = !retry && attachedContext.value
       ? `${text}\n\n【工况：${attachedContext.value.label}｜${attachedContext.value.spec}】`
       : text;
     const task = await sendConversationMessage(
@@ -1584,6 +1624,7 @@ async function submit() {
       reasoningLevel.value,
       deviceCode.value,
       selectedModel.value || undefined,
+      retry ? retry.alertId : attachedContext.value?.alertId,
     );
     if (stopped) return;
     upsert(task);
@@ -1862,8 +1903,7 @@ function openMemoryReference(id: string) {
 
 function retryQuestion(task: AgentTask) {
   if (!currentTask.value && !sending.value) {
-    question.value = task.prompt;
-    void submit();
+    void submit(task);
   }
 }
 

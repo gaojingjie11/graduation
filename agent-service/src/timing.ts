@@ -10,6 +10,7 @@ export class TaskTiming {
   private readonly durations: Record<Phase, number> = {
     storageMs: 0, keyIssueMs: 0, abeDecMs: 0, aesDecMs: 0, mcpTransportMs: 0, llmMs: 0,
   };
+  private mcpWave?: { pending:number; start:number; trace:Required<VaultTrace> };
   private readonly started: number;
   private last: number;
 
@@ -44,24 +45,33 @@ export class TaskTiming {
   }
 
   async measureMcp<T>(operation: (trace: (value: VaultTrace) => void) => Promise<T>): Promise<T> {
-    const original = this.durations.mcpTransportMs;
     const stop = this.begin('mcpTransportMs');
-    let trace: VaultTrace | undefined;
+    const wave = this.mcpWave ??= {pending:0,start:this.durations.mcpTransportMs,
+      trace:{storageMs:0,keyIssueMs:0,abeAlgoMs:0,abeRpcMs:0,aesDecMs:0}};
+    wave.pending++;
     try {
-      return await operation(value => { trace = value; });
+      return await operation(trace=>{
+        wave.trace.storageMs += trace.storageMs;
+        wave.trace.keyIssueMs += trace.keyIssueMs ?? 0;
+        wave.trace.abeAlgoMs += trace.abeAlgoMs;
+        wave.trace.abeRpcMs += trace.abeRpcMs;
+        wave.trace.aesDecMs += trace.aesDecMs;
+      });
     } finally {
       stop();
-      if (trace) {
-        const abe = trace.abeAlgoMs + trace.abeRpcMs;
-        const issue = trace.keyIssueMs ?? 0;
-        const total = trace.storageMs + issue + abe + trace.aesDecMs;
-        const allocated = this.durations.mcpTransportMs - original;
-        const scale = total > 0 ? Math.min(1, allocated / total) : 0;
+      if (--wave.pending === 0) {
+        this.mcpWave = undefined;
+        // Multiple reads can overlap. Allocate their reported time within the shared wall-clock interval.
+        const {storageMs,keyIssueMs,abeAlgoMs,abeRpcMs,aesDecMs} = wave.trace;
+        const abe = abeAlgoMs + abeRpcMs;
+        const total = storageMs + keyIssueMs + abe + aesDecMs;
+        const elapsed = this.durations.mcpTransportMs - wave.start;
+        const scale = total > 0 ? Math.min(1,elapsed/total) : 0;
         this.durations.mcpTransportMs -= total * scale;
-        this.durations.storageMs += trace.storageMs * scale;
-        this.durations.keyIssueMs += issue * scale;
+        this.durations.storageMs += storageMs * scale;
+        this.durations.keyIssueMs += keyIssueMs * scale;
         this.durations.abeDecMs += abe * scale;
-        this.durations.aesDecMs += trace.aesDecMs * scale;
+        this.durations.aesDecMs += aesDecMs * scale;
       }
     }
   }

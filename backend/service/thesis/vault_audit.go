@@ -37,6 +37,20 @@ func migrateVaultAudit(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+func migrateVaultAuditResourceID(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		SELECT 1 FROM access_state WHERE singleton FOR UPDATE;
+		LOCK TABLE access_audit_logs IN ACCESS EXCLUSIVE MODE;
+		DO $$ BEGIN
+			IF EXISTS (SELECT 1 FROM access_audit_logs WHERE envelope_id IS DISTINCT FROM resource_id) THEN
+				RAISE EXCEPTION 'audit envelope IDs differ from resource IDs';
+			END IF;
+		END $$;
+		ALTER TABLE access_audit_logs DROP COLUMN envelope_id;
+		UPDATE access_state SET schema_version=12 WHERE singleton`)
+	return err
+}
+
 type VaultAudit struct {
 	RequestID string
 	TaskID    string
@@ -76,9 +90,9 @@ func (a *Accounts) RecordVaultAudit(ctx context.Context, audit VaultAudit) error
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO access_audit_logs(request_id,task_id,username,agent_role,
-			resource_type,resource_id,envelope_id,policy_expr,decision,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
+			resource_type,resource_id,policy_expr,decision,go_handler_ms,storage_ms,abe_algo_ms,abe_rpc_ms,
 			aes_dec_ms,key_issue_ms,key_id,access_revision,scheme,is_sandbox)
-			VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			audit.RequestID, audit.TaskID, audit.Username, audit.Actor, audit.Ref.Kind, audit.Ref.ID, audit.Ref.Policy,
 			audit.Decision, audit.HandlerMS, audit.Timing.Storage, audit.Timing.ABEAlgo, audit.Timing.ABERPC,
 			audit.Timing.AES, audit.Timing.KeyIssue, audit.Timing.KeyID, audit.Revision, audit.Scheme, audit.Sandbox)

@@ -124,7 +124,7 @@ async function loadDevice(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    const ov = await getOverview(force);
+    const ov = await getOverview(force, "devices");
     if (currentCtrl.signal.aborted) return;
     overview.value = ov;
     const found = ov.devices.find((d) => d.code === code.value);

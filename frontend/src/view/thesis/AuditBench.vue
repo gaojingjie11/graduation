@@ -1,11 +1,7 @@
 <template>
-  <section class="audit-page" aria-labelledby="audit-title">
-    <header class="audit-head">
-      <div>
-        <h1 id="audit-title">审计与性能</h1>
-        <p>追查密文读取，比较明文与加密方案的实测开销。</p>
-      </div>
-      <div class="audit-segment" role="group" aria-label="切换工作区">
+  <section class="audit-page" aria-label="审计与性能">
+    <header class="workspace-toolbar">
+      <div class="workspace-tabs" role="group" aria-label="审计与性能视图">
         <button type="button" :aria-pressed="active === 'ledger'" @click="active = 'ledger'">访问审计</button>
         <button type="button" :aria-pressed="active === 'bench'" @click="active = 'bench'">性能实验</button>
       </div>
@@ -14,24 +10,35 @@
     <section v-if="active === 'ledger'" class="audit-panel ledger-panel">
       <div class="ledger-head">
         <form class="audit-filters" @submit.prevent="search">
-          <el-input v-model.trim="draft.username" placeholder="账号" clearable aria-label="账号" />
-          <el-select v-model="draft.actor" aria-label="访问主体" placeholder="全部主体" clearable>
-            <el-option v-for="actor in actors" :key="actor" :value="actor" :label="actorLabel(actor)" />
-          </el-select>
-          <el-select v-model="draft.scheme" aria-label="加密方案" placeholder="全部方案" clearable>
-            <el-option v-for="scheme in schemes" :key="scheme" :value="scheme" :label="schemeLabel(scheme)" />
-          </el-select>
-          <el-select v-model="draft.decision" aria-label="访问判定" placeholder="全部判定" clearable>
-            <el-option v-for="decision in decisions" :key="decision" :value="decision" :label="decisionLabel(decision)" />
-          </el-select>
-          <el-select v-model="draft.scope" aria-label="数据范围" placeholder="全部范围" clearable>
-            <el-option label="在线" value="online" /><el-option label="沙箱" value="sandbox" />
-          </el-select>
-          <el-date-picker v-model="dateRange" type="datetimerange" class="date-range"
-            start-placeholder="起始时间" end-placeholder="结束时间" range-separator="至"
-            format="MM-DD HH:mm" time-format="HH:mm" aria-label="审计时间范围（本机时区）" />
-          <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
-          <el-button :loading="exporting" @click="exportRows">导出当前筛选</el-button>
+          <div class="audit-filter-row">
+            <div class="audit-filter-fields">
+              <el-input v-model.trim="draft.username" placeholder="账号" clearable aria-label="账号" />
+              <el-select v-model="draft.decision" aria-label="访问判定" placeholder="全部判定" clearable>
+                <el-option v-for="decision in decisions" :key="decision" :value="decision" :label="decisionLabel(decision)" />
+              </el-select>
+              <el-date-picker v-model="dateRange" type="datetimerange" class="date-range"
+                start-placeholder="起始时间" end-placeholder="结束时间" range-separator="至"
+                format="MM-DD HH:mm" time-format="HH:mm" aria-label="审计时间范围（本机时区）" />
+            </div>
+            <div class="audit-filter-actions">
+              <el-button native-type="button" :aria-expanded="advancedFilters" aria-controls="audit-advanced-filters" @click="advancedFilters = !advancedFilters">
+                {{ advancedFilters ? "收起筛选" : "更多筛选" }}<span v-if="advancedFilterCount">（{{ advancedFilterCount }}）</span>
+              </el-button>
+              <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
+              <el-button v-if="canExport" native-type="button" :loading="exporting" @click="exportRows">导出当前筛选</el-button>
+            </div>
+          </div>
+          <div v-show="advancedFilters" id="audit-advanced-filters" class="audit-filter-fields advanced-filters">
+            <el-select v-model="draft.actor" aria-label="访问主体" placeholder="全部主体" clearable>
+              <el-option v-for="actor in actors" :key="actor" :value="actor" :label="actorLabel(actor)" />
+            </el-select>
+            <el-select v-model="draft.scheme" aria-label="加密方案" placeholder="全部方案" clearable>
+              <el-option v-for="scheme in schemes" :key="scheme" :value="scheme" :label="schemeLabel(scheme)" />
+            </el-select>
+            <el-select v-model="draft.scope" aria-label="数据范围" placeholder="全部范围" clearable>
+              <el-option label="在线" value="online" /><el-option label="沙箱" value="sandbox" />
+            </el-select>
+          </div>
         </form>
         <el-alert v-if="ledgerError" :title="ledgerError" type="error" :closable="false" show-icon class="ledger-alert" />
       </div>
@@ -58,7 +65,10 @@
           </el-table-column>
           <el-table-column label="时间（UTC+8）" min-width="148"><template #default="{ row }">{{ date.format(new Date(row.createdAt)) }}</template></el-table-column>
           <el-table-column label="资源" min-width="180">
-            <template #default="{ row }"><strong>{{ resourceLabel(row) }}</strong><span v-if="row.isSandbox" class="cell-secondary">沙箱</span></template>
+            <template #default="{ row }">
+              <strong>{{ resourceLabel(row) }}</strong>
+              <span v-if="resourceDetail(row)" class="cell-secondary">{{ resourceDetail(row) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="访问主体" min-width="112">
             <template #default="{ row }"><strong>{{ row.name }}</strong><span class="cell-secondary">{{ actorLabel(row.actor) }}</span></template>
@@ -90,15 +100,15 @@
 
     <section v-else class="audit-panel bench-panel">
       <div class="audit-head">
-        <div class="audit-segment" role="group" aria-label="实验层级">
+        <div class="workspace-tabs" role="group" aria-label="实验层级">
           <button type="button" :aria-pressed="benchType === 'access'" @click="benchType = 'access'">固定数据访问</button>
           <button type="button" :aria-pressed="benchType === 'micro'" @click="benchType = 'micro'">密码微基准</button>
           <button type="button" :aria-pressed="benchType === 'online'" @click="benchType = 'online'">智能体端到端</button>
         </div>
         <div class="audit-switch">
           <el-button :loading="benchLoading" @click="loadBench">刷新结果</el-button>
-          <el-button v-if="artifact" @click="exportBench('csv')">导出 CSV</el-button>
-          <el-button v-if="artifact" @click="exportBench('json')">导出 JSON</el-button>
+          <el-button v-if="artifact && canExport" @click="exportBench('csv')">导出 CSV</el-button>
+          <el-button v-if="artifact && canExport" @click="exportBench('json')">导出 JSON</el-button>
         </div>
       </div>
       <el-alert v-if="benchError" :title="benchError" type="error" :closable="false" show-icon />
@@ -168,13 +178,18 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import type { EChartsOption } from "echarts";
-import { downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, type BenchGroup, type BenchMetric, type BenchType, type VaultAuditEntry } from "../../api/thesis";
+import { activeSession, downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, hasPermission, permission, type BenchGroup, type BenchMetric, type BenchType, type VaultAuditEntry } from "../../api/thesis";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { deviceLabel } from "./displayLabels";
 import { actorLabel, decisionLabel, schemeLabel } from "./securityLabels";
 
+const canExport = computed(() => !activeSession.value?.granularAccess || hasPermission(permission.auditExport));
 const active = ref<"ledger" | "bench">("ledger");
 const draft = reactive({ username: "", actor: "", scheme: "", decision: "", scope: "" });
+const advancedFilters = ref(false);
+const advancedFilterCount = computed(() =>
+  [draft.actor, draft.scheme, draft.scope].filter(Boolean).length,
+);
 const dateRange = ref<[Date, Date] | null>(null);
 const applied = shallowRef<Record<string, string>>({});
 const entries = shallowRef<VaultAuditEntry[]>([]);
@@ -265,10 +280,16 @@ const chartOption = computed<EChartsOption>(() => {
 
 function resourceLabel(row: VaultAuditEntry) {
   if (row.isSandbox && row.resourceType === "sandbox") return "沙箱场景 " + (row.resourceId.split("_")[1] ?? "");
-  const [kind, code, day] = row.resourceId.split(":");
-  if (kind === "telemetry" && code) return `${deviceLabel(code)} · ${day ?? "历史采样"}`;
+  const [kind, code] = row.resourceId.split(":");
+  if ((kind === "telemetry" || kind === "live") && code) return deviceLabel(code);
   return row.resourceType === "knowledge_l2" ? "联锁手册 · " + row.resourceId.split("#").pop() : row.resourceId;
 }
+function resourceDetail(row: VaultAuditEntry) {
+  if (row.isSandbox) return "沙箱";
+  const [kind, , day] = row.resourceId.split(":");
+  return kind === "live" ? (day ? day + " · 在线采样" : "在线采样") : kind === "telemetry" ? (day || "历史采样") : "";
+}
+
 function value(row: BenchGroup, statistic: keyof BenchMetric) {
   return row.metrics[metricKey.value]?.[statistic] ?? null;
 }
@@ -374,8 +395,7 @@ onMounted(load);
 
 <style scoped>
 .audit-page {
-  width: min(100%, 1510px);
-  margin: 0 auto;
+  width: 100%;
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -385,22 +405,25 @@ onMounted(load);
   font-size: 14px;
 }
 .audit-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
-.audit-head h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); letter-spacing: -.035em; }
-.audit-head p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .audit-panel { min-width: 0; padding: 16px; display: grid; gap: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: var(--specular-card), var(--elevation); }
 .ledger-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; }
 .ledger-head { flex: none; padding: 14px 16px; border-bottom: 1px solid var(--border); display: grid; gap: 10px; }
 .ledger-alert { margin: 0; }
 .ledger-table-wrap { flex: 1; min-height: 0; padding: 0 12px; overflow: hidden; }
 .bench-panel { flex: 1; min-height: 0; overflow-y: auto; align-content: start; scrollbar-width: thin; }
-.audit-switch, .audit-filters, .audit-detail, .bench-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
-.audit-segment { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--inset); }
-.audit-segment button { min-height: 34px; padding: 0 13px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; cursor: pointer; transition: background .16s, color .16s; }
-.audit-segment button:hover { color: var(--accent); }
-.audit-segment button[aria-pressed="true"] { border-color: var(--border); background: var(--surface); color: var(--accent); font-weight: 650; box-shadow: var(--elevation); }
-.audit-switch :deep(.el-button + .el-button), .audit-filters :deep(.el-button + .el-button) { margin-left: 0; }
-.audit-filters :deep(.el-input), .audit-filters :deep(.el-select), .bench-toolbar :deep(.el-select) { width: min(148px, 100%); }
-.audit-filters .date-range { flex: 0 1 280px; min-width: min(220px, 100%); }
+.audit-switch, .audit-filter-row, .audit-filter-fields, .audit-filter-actions, .audit-detail, .bench-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.audit-filters { display: grid; gap: 10px; }
+.audit-filter-row { justify-content: space-between; }
+.audit-filter-fields { min-width: 0; }
+.advanced-filters { padding-top: 10px; border-top: 1px solid var(--border); }
+.audit-switch :deep(.el-button + .el-button), .audit-filter-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.audit-filter-fields :deep(.el-input), .audit-filter-fields :deep(.el-select), .bench-toolbar :deep(.el-select) { width: min(148px, 100%); }
+.audit-filter-fields .date-range { flex: 0 1 270px; min-width: min(235px, 100%); }
 .audit-detail { gap: 5px 21px; margin: 0; padding: 12px 18px; overflow-wrap: anywhere; background: var(--surface-raised); border-radius: var(--radius-sm); }
 .audit-detail div { display: flex; gap: 6px; }
 .audit-detail dt, .cell-secondary { color: var(--muted); font-size: 13px; }

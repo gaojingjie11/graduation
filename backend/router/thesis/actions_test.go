@@ -13,7 +13,9 @@ import (
 
 type humanActionAccounts struct {
 	testAccounts
-	executed []struct {
+	recordDevice string
+	dispositions map[string]data.AlertDisposition
+	executed     []struct {
 		kind    string
 		payload data.ActionPayload
 	}
@@ -38,11 +40,74 @@ func (a *humanActionAccounts) ExecuteHumanAction(_ context.Context, _ data.User,
 func (a *humanActionAccounts) ReviewAccessRequest(context.Context, data.User, string, string) (map[string]any, error) {
 	return map[string]any{"status": "approved"}, nil
 }
-func (a *humanActionAccounts) ActionRecords(context.Context, string, data.Access, string, bool) ([]json.RawMessage, error) {
+func (a *humanActionAccounts) ActionRecords(_ context.Context, _ string, _ data.Access, _ string, deviceCode string, _ bool) ([]json.RawMessage, error) {
+	a.recordDevice = deviceCode
+	if deviceCode == "CLP-01" {
+		return nil, data.ErrActionDenied
+	}
 	return []json.RawMessage{}, nil
 }
 func (a *humanActionAccounts) Dispositions(context.Context, []string) (map[string]data.AlertDisposition, error) {
-	return nil, nil
+	return a.dispositions, nil
+}
+
+func TestBoardOverviewExcludesResolvedAlerts(t *testing.T) {
+	alerts := data.NewDataset().Alerts
+	resolved, investigating := alerts[0].ID, alerts[1].ID
+	store := &humanActionAccounts{
+		testAccounts: testAccounts{"operator": {Username: "operator"}},
+		dispositions: map[string]data.AlertDisposition{
+			resolved:      {Status: "resolved"},
+			investigating: {Status: "investigating"},
+		},
+	}
+	sessionKey := bytes.Repeat([]byte("s"), 32)
+	engine, err := newEngine(store, testKey, sessionKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := (&api{key: sessionKey}).signToken("operator", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path         string
+		wantResolved bool
+	}{
+		{path: "/api/thesis/overview?surface=board"},
+		{path: "/api/thesis/overview", wantResolved: true},
+	} {
+		request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d", tc.path, response.Code)
+		}
+		var body struct {
+			Data struct {
+				AlertCount int
+				Alerts     []data.Alert
+			}
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		wantCount := len(alerts) - 1
+		if tc.wantResolved {
+			wantCount++
+		}
+		if body.Data.AlertCount != wantCount || len(body.Data.Alerts) != wantCount {
+			t.Fatalf("%s: count = %d, list size = %d, want %d", tc.path, body.Data.AlertCount, len(body.Data.Alerts), wantCount)
+		}
+		states := make(map[string]string)
+		for _, alert := range body.Data.Alerts {
+			states[alert.ID] = alert.DispositionStatus
+		}
+		if (states[resolved] == "resolved") != tc.wantResolved || states[investigating] != "investigating" {
+			t.Fatalf("%s: unexpected alert states %v", tc.path, states)
+		}
+	}
 }
 
 func TestHumanOperationsEndpointsRejectDelegationAndValidatePayloads(t *testing.T) {
@@ -69,6 +134,13 @@ func TestHumanOperationsEndpointsRejectDelegationAndValidatePayloads(t *testing.
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)
 		return rec
+	}
+
+	if res := send(http.MethodGet, "/agent/records/workorders?deviceCode=RHF-02", nil, delegatedToken, assertion); res.Code != http.StatusOK || store.recordDevice != "RHF-02" {
+		t.Fatalf("scoped workorders must preserve the target device: %d, %q", res.Code, store.recordDevice)
+	}
+	if res := send(http.MethodGet, "/agent/records/workorders?deviceCode=CLP-01", nil, delegatedToken, assertion); res.Code != http.StatusForbidden {
+		t.Fatalf("scoped workorders must report access denial, got %d", res.Code)
 	}
 
 	if res := send(http.MethodPost, "/workorders", map[string]any{

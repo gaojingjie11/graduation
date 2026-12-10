@@ -8,7 +8,7 @@ export function productText(value: string): string {
     .replace(/历史回放/g, "历史监测")
     .replace(/回放结束(?:时间|时刻)?/g, "数据截止时间")
     .replace(/回放(?:区间|窗口|期间|时段)/g, "监测时段")
-    .replace(/演示采样/g, "监测采样")
+    .replace(/(?:模拟|演示)采样/g, "监测采样")
     .replace(/演示布局/g, "工艺布局");
 }
 

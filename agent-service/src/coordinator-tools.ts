@@ -2,10 +2,10 @@ import { Type } from 'typebox';
 import type { IndustrialClient, Device } from './industrial.js';
 import { metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
 import { defineTool } from './tools.js';
+import { navigationPagePermission } from './evidence-policy.js';
 import type { MemoryFilter } from './memory.js';
 
 const text= (maxLength:number) => Type.String({minLength:1,maxLength});
-const status=Type.Union([Type.Literal('open'),Type.Literal('in_progress'),Type.Literal('resolved'),Type.Literal('closed')]);
 const action = Type.Union([
   Type.Object({actionType:Type.Literal('create_workorder'),payload:Type.Object({
     deviceCode:workstationCode,alertId:Type.Optional(text(80)),title:text(100),summary:text(800),
@@ -13,11 +13,11 @@ const action = Type.Union([
     checklist:Type.Optional(Type.Array(text(120),{maxItems:12})),
   },strict)},strict),
   Type.Object({actionType:Type.Literal('update_workorder'),payload:Type.Object({
-    deviceCode:workstationCode,workorderId:text(64),status,
+    deviceCode:workstationCode,workorderId:text(64),status:Type.Literal('in_progress'),
   },strict)},strict),
-  Type.Object({actionType:Type.Literal('acknowledge_alert'),payload:Type.Object({
-    deviceCode:workstationCode,alertId:text(80),status:Type.Union([Type.Literal('investigating'),Type.Literal('resolved')]),
-    note:text(800),workorderId:Type.Optional(text(64)),
+  Type.Object({actionType:Type.Literal('update_workorder'),payload:Type.Object({
+    deviceCode:workstationCode,workorderId:text(64),status:Type.Literal('closed'),
+    note:Type.String({minLength:1,maxLength:800,description:'用户提供的实际处理结果'}),
   },strict)},strict),
   Type.Object({actionType:Type.Literal('publish_notice'),payload:Type.Object({
     deviceCode:Type.Optional(workstationCode),groupId:Type.Optional(text(40)),title:text(100),content:text(1200),
@@ -49,15 +49,18 @@ export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Devic
         const result = await catalog();
         return {kind:'overview',title:'授权设备目录',source:'工业平台',summary:`当前可分析 ${result.deviceCount} 台设备`,...result};
       }),
-    defineTool('query_platform_records','查询业务记录','查阅授权范围内近期工单、通报或协查申请，包括标题与内容。',
-      Type.Object({kind:Type.Union([Type.Literal('workorders'),Type.Literal('notices'),Type.Literal('access_requests')])},strict),
-      async ({kind})=>{
-        const records = await api.records(kind);
+    defineTool('query_platform_records','查询业务记录','查阅授权工单、通报或协查申请。指定设备的工单查询应传 deviceCode。',
+      Type.Object({kind:Type.Union([Type.Literal('workorders'),Type.Literal('notices'),Type.Literal('access_requests')]),
+        deviceCode:Type.Optional(workstationCode)},strict),
+      async ({kind,deviceCode})=>{
+        const authorized = await api.records(kind, deviceCode);
+        const records = deviceCode ? authorized.filter(record => record.deviceCode === deviceCode) : authorized;
         const recent = records.slice(0, 8);
         return {kind:'platform_records',recordType:kind,title:'平台业务记录',source:'业务网关',
-          summary:`返回 ${recent.length} 条授权记录`,records:recent,hasMore:records.length > recent.length};
+          summary:`返回 ${recent.length} 条授权记录`,...(deviceCode ? {deviceCode} : {}),
+          records:recent,hasMore:records.length > recent.length};
       }),
-    defineTool('propose_action','生成待确认动作','仅生成待用户确认的动作，只有用户会话可以执行。',
+    defineTool('propose_action','生成待确认动作','仅生成待用户确认的动作，只有用户会话可以执行。完成工单需记录用户提供的实际处理结果。',
       action,async ({actionType,payload})=>{
         const proposal=await api.propose(actionType,payload);
         onProposal(proposal.id);
@@ -73,6 +76,10 @@ export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Devic
         if (!device || (input.peerCode && !peer) || (input.metric && !device.metrics.some(m=>m.key===input.metric)) ||
           (input.peerMetric && !peer?.metrics.some(m=>m.key===input.peerMetric))) throw new Error('导航使用了未授权的设备或指标');
         const usesHistory=input.target==='trends' || input.target==='replay';
+        const permission = navigationPagePermission[input.target];
+        if (!device.permissions?.includes(permission) || (usesHistory && peer && !peer.permissions?.includes(permission))) {
+          throw new Error('当前账号无权打开所选设备的对应页面');
+        }
         if (usesHistory && (!device.permissions?.includes('telemetry.read') || (peer && !peer.permissions?.includes('telemetry.read')))) {
           throw new Error('历史趋势和回放链接需要对应设备的采样权限');
         }

@@ -53,7 +53,7 @@ export function conversationContext(history: Task[]): ConversationContext {
     const block = JSON.stringify(entry);
     if (block.length + 1 > remaining) break;
     blocks.unshift(block);
-    evidence.unshift(...entry.evidence.map(item => ({ ...sources.find(source => source.id === item.id)!, ...item })));
+    evidence.unshift(...sources.filter(source => included.has(source.id)));
     remaining -= block.length + 1;
   }
   return { text: blocks.join('\n'), evidence };

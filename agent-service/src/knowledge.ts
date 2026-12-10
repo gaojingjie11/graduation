@@ -94,11 +94,14 @@ export async function searchScopedKnowledge(query: string, requested: string[], 
       return sum + (idf.get(word) ?? 0)*tf*2.2/(tf+1.2*(0.25+0.75*chunk.length/avg));
     },0);
     const scopedCodes = chunk.devices.length ? chunk.devices : requested;
-    const levels = scopedCodes.map(code=>access[code]?.level ?? 0);
+    const entitled = scopedCodes.every(code => {
+      const scope = access[code];
+      return scope?.levels ? scope.levels.includes(chunk.level) : (scope?.level ?? 0) >= chunk.level;
+    });
     const hits = [...wanted].filter(word=>chunk.counts.has(word)).length;
     const generalTopic=!chunk.devices.length && [...topic].some(word=>chunk.counts.has(word));
     if (!score || (hits<2 && !generalTopic && !chunk.devices.some(code=>wanted.has(code.toLowerCase())))) return [];
-    if (!levels.length || Math.min(...levels)<chunk.level) {
+    if (!scopedCodes.length || !entitled) {
       result.lockedHighClearanceCount++;
       locked = locked ? Math.min(locked,chunk.level) : chunk.level;
       return [];

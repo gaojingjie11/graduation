@@ -28,6 +28,7 @@ export function guardedModelStream(
     };
     let start: AssistantMessageEvent | undefined;
     let visible = false;
+    const prelude: AssistantMessageEvent[] = [];
     let final: AssistantMessageEvent = error('模型返回了空结果');
     let retryReason = '模型返回了空结果';
     resetTimer();
@@ -41,17 +42,25 @@ export function guardedModelStream(
             : recoverable(event.error.errorMessage) ? '模型接口暂时不可用' : '';
           break;
         } else if (event.type === 'done') {
-          if (event.message.content.some(part => part.type === 'toolCall' || (part.type === 'text' && part.text.trim()))) {
+          if (event.reason === 'length' || event.message.content.some(part => part.type === 'toolCall' || (part.type === 'text' && part.text.trim()))) {
             if (start) output.push(start);
+            for (const header of prelude) output.push(header);
             output.push(event);
             return;
           }
           break;
         } else {
+          // Some providers open a text block before generating its first token.
+          if (!visible && (event.type === 'text_start' || event.type === 'text_end')) {
+            prelude.push(event);
+            continue;
+          }
+          if (!visible && event.type === 'text_delta' && event.delta === '') continue;
           if (start) {
             output.push(start);
             start = undefined;
           }
+          for (const header of prelude.splice(0)) output.push(header);
           visible = true;
           resetTimer();
           output.push(event);

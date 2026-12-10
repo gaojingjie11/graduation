@@ -1,73 +1,51 @@
 <template>
-  <section class="sec-page" aria-labelledby="security-title">
-    <header class="sec-header">
-      <div>
-        <h1 id="security-title">加密与凭证</h1>
-        <p>演示密文越权拦截、核验不同密钥的解密条件，并查看属性私钥签发记录。</p>
+  <section class="sec-page" aria-label="加密与凭证">
+    <header class="workspace-toolbar">
+      <div class="workspace-tabs" role="group" aria-label="加密与凭证视图">
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'sandbox'"
+          @click="activeTab = 'sandbox'"
+        >
+          越权拦截验证
+        </button>
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'policy'"
+          @click="activeTab = 'policy'"
+        >
+          解密条件试算
+        </button>
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'keys'"
+          @click="activeTab = 'keys'"
+        >
+          密钥签发记录
+          <em v-if="view" class="mono">{{ filteredKeys.length }}</em>
+        </button>
       </div>
-      <div class="sec-header-right">
-        <div class="sec-tabs" role="tablist" aria-label="功能分区">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'sandbox'"
-            @click="activeTab = 'sandbox'"
-          >
-            越权拦截演示
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'policy'"
-            @click="activeTab = 'policy'"
-          >
-            解密条件试算
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'keys'"
-            @click="activeTab = 'keys'"
-          >
-            密钥签发记录
-            <em v-if="view" class="mono">{{ filteredKeys.length }}</em>
-          </button>
-        </div>
-        <el-button :loading="loading" @click="load">刷新</el-button>
-      </div>
+      <el-button :loading="loading" @click="load">刷新</el-button>
     </header>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
 
     <template v-if="view">
-      <!-- Compact Single-Line Spec Strip -->
-      <section class="spec-strip" aria-label="当前在线加密参数">
-        <span class="spec-badge">{{ schemeLabel(view.scheme) }} + AES-256-GCM</span>
-        <div class="spec-items">
-          <span>格维度 <strong class="mono">n = {{ view.parameters.n }}</strong></span>
-          <span>模数 <strong class="mono">{{ modulusDisplay }}</strong></span>
-          <span>属性全集 <strong class="mono">{{ view.parameters.universeSize }}</strong></span>
-          <span>噪声 <strong class="mono">σ = {{ view.parameters.noiseSigma }}</strong></span>
-          <span>已加密资料 <strong class="mono">{{ view.policies.length }} 份</strong></span>
-        </div>
-        <span class="spec-id mono" :title="`参数标识：${view.paramsId}`">{{ view.paramsId }}</span>
-      </section>
-
       <!-- ==================== TAB 1: ONE-CLICK SECURITY DEMO ==================== -->
-      <section v-if="activeTab === 'sandbox'" class="sec-panel" aria-label="越权拦截演示">
+      <section v-if="activeTab === 'sandbox'" class="sec-panel" aria-label="越权拦截验证">
         <header class="sec-panel-head">
           <div>
             <h2>安全攻防演练</h2>
-            <p>在独立隔离沙箱中使用真实格 CP-ABE 算法，验证「授权可解封，越权、跨角色与双密钥拼凑均无法读取」。</p>
+            <p>使用独立的沙箱数据和凭证，验证合法解密、越权访问、跨角色访问和双密钥合谋。</p>
           </div>
-          <div class="sec-head-actions">
+          <div v-if="canRunSandbox" class="sec-head-actions">
             <el-button
               type="primary"
               :loading="runningAll"
               :disabled="!!active && !runningAll"
               @click="runAllScenarios"
             >
-              {{ runningAll ? "正在依次验证…" : "一键运行全部 4 项" }}
+              {{ runningAll ? "正在依次验证…" : "运行全部 4 项" }}
             </el-button>
           </div>
         </header>
@@ -93,6 +71,7 @@
                 </div>
               </div>
               <el-button
+                v-if="canRunSandbox"
                 size="small"
                 :type="results[item.id] ? 'default' : 'primary'"
                 :plain="!results[item.id]"
@@ -155,9 +134,6 @@
               </div>
             </div>
 
-            <div v-else class="demo-idle">
-              点击右上角「运行」，实时调用格 CP-ABE 沙箱验证此场景。
-            </div>
           </article>
         </div>
       </section>
@@ -167,9 +143,21 @@
         <header class="sec-panel-head">
           <div>
             <h2>解密条件试算</h2>
-            <p>任选一份已加密资料和一把真实签发的属性私钥，直观核对为什么能解开、或缺少哪项条件。</p>
+            <p>对照资源策略与历史签发的凭证属性。在线访问还会校验账号、设备和当前权限版本。</p>
           </div>
         </header>
+
+        <details class="parameter-details">
+          <summary>在线加密参数</summary>
+          <dl>
+            <div><dt>加密方案</dt><dd>{{ schemeLabel(view.scheme) }} + AES-256-GCM</dd></div>
+            <div><dt>格维度</dt><dd class="mono">{{ view.parameters.n }}</dd></div>
+            <div><dt>模数</dt><dd class="mono">{{ modulusDisplay }}</dd></div>
+            <div><dt>属性全集</dt><dd class="mono">{{ view.parameters.universeSize }}</dd></div>
+            <div><dt>噪声参数</dt><dd class="mono">σ = {{ view.parameters.noiseSigma }}</dd></div>
+            <div><dt>参数标识</dt><dd class="mono">{{ view.paramsId }}</dd></div>
+          </dl>
+        </details>
 
         <div class="checker-controls">
           <div class="checker-step">
@@ -190,7 +178,7 @@
 
           <div class="checker-step">
             <label for="sec-key-select">
-              <span class="step-num mono">2</span> 选择一把密钥试开
+              <span class="step-num mono">2</span> 选择签发记录
             </label>
             <el-select
               id="sec-key-select"
@@ -219,9 +207,9 @@
           >
             <div class="verdict-main">
               <strong>
-                <template v-if="!selectedKey">尚未选择试开密钥</template>
-                <template v-else-if="comparison?.kind === 'match'">条件满足 · 该密钥可以解开此份加密资料</template>
-                <template v-else-if="comparison?.kind === 'denied'">条件不足 · 该密钥无法解开此份加密资料</template>
+                <template v-if="!selectedKey">请选择要核对的签发记录</template>
+                <template v-else-if="comparison?.kind === 'match'">记录中的属性满足密文策略</template>
+                <template v-else-if="comparison?.kind === 'denied'">记录中的属性缺少策略要求</template>
                 <template v-else>当前策略暂不支持自动核验</template>
               </strong>
               <p><span>解密要求：</span>{{ policyLabel(policy.expression) }}</p>
@@ -387,10 +375,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
-import { errorMessage, getVaultSecurity, runVaultSandbox, type SandboxCase, type SandboxResult, type VaultSecurityView } from "../../api/thesis";
+import { activeSession, errorMessage, getVaultSecurity, hasPermission, permission, runVaultSandbox, type SandboxCase, type SandboxResult, type VaultSecurityView } from "../../api/thesis";
 import { actorLabel, attributeLabel, decisionLabel, policyLabel, schemeLabel } from "./securityLabels";
 import { comparePolicy } from "./securityPolicy";
 
+const canRunSandbox = computed(() => !activeSession.value?.granularAccess || hasPermission(permission.sandbox));
 const activeTab = ref<"sandbox" | "policy" | "keys">("sandbox");
 const view = shallowRef<VaultSecurityView>();
 const resourceId = ref("");
@@ -604,119 +593,35 @@ onMounted(load);
 
 <style scoped>
 .sec-page {
-  width: min(100%, 1510px);
-  margin: 0 auto;
+  width: 100%;
   display: grid;
   gap: 14px;
   align-content: start;
   font-size: 14px;
 }
 
-.sec-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.sec-header h1 {
-  margin: 0;
-  font-size: clamp(22px, 2.2vw, 28px);
-  font-weight: 680;
-  letter-spacing: -0.03em;
-}
-.sec-header p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 13.5px;
-}
-.sec-header-right {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.sec-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
+.parameter-details {
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--surface);
-  box-shadow: var(--elevation);
-}
-.sec-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 13px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 560;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.sec-tabs button:hover {
-  color: var(--ink);
-}
-.sec-tabs button[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 640;
-}
-.sec-tabs button em {
-  font-style: normal;
-  font-size: 12px;
-  opacity: 0.8;
-}
-
-/* Compact Parameter Spec Strip */
-.spec-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  padding: 11px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background: var(--surface);
-  box-shadow: var(--specular-card), var(--elevation);
-}
-.spec-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12.5px;
-  font-weight: 640;
-}
-.spec-items {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 18px;
+  background: var(--surface-raised);
   font-size: 13px;
-  color: var(--muted);
 }
-.spec-items strong {
-  margin-left: 4px;
-  color: var(--ink);
-  font-weight: 640;
-}
-.spec-id {
-  margin-left: auto;
+.parameter-details summary {
+  width: fit-content;
   color: var(--muted);
-  font-size: 12px;
+  cursor: pointer;
+}
+.parameter-details dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 12px 0 0;
+}
+.parameter-details dt { color: var(--muted); }
+.parameter-details dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* Main Panel */
@@ -806,7 +711,7 @@ onMounted(load);
 .demo-expect {
   display: inline-block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 560;
 }
 .demo-expect.allow {
@@ -820,14 +725,6 @@ onMounted(load);
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
-}
-.demo-idle {
-  margin-top: auto;
-  padding: 10px 12px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 9px;
-  color: var(--muted);
-  font-size: 12.5px;
 }
 .demo-result {
   display: grid;
@@ -855,7 +752,7 @@ onMounted(load);
   color: var(--status-critical);
 }
 .demo-verdict-meta {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   opacity: 0.9;
 }
@@ -888,7 +785,7 @@ onMounted(load);
 .sub-tag {
   padding: 1px 7px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 620;
 }
 .sub-tag.allow {
@@ -902,7 +799,7 @@ onMounted(load);
 .demo-sub-attrs {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .collusion-chips {
@@ -916,7 +813,7 @@ onMounted(load);
   border-radius: 7px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .c-chip.ok {
   border-color: color-mix(in srgb, var(--status-normal) 35%, var(--border));
@@ -949,7 +846,7 @@ onMounted(load);
   border-radius: 6px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 .checker-select {
@@ -1047,7 +944,7 @@ onMounted(load);
   border-radius: 5px;
   background: var(--inset);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 620;
 }
 .clause-items {
@@ -1093,7 +990,7 @@ onMounted(load);
   flex: none;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .cond-pill.used {
@@ -1141,7 +1038,7 @@ onMounted(load);
   display: none;
 }
 .spm-hint {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--muted);
 }
@@ -1256,7 +1153,7 @@ onMounted(load);
   border-radius: 6px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 560;
 }
 .key-meta-line {
@@ -1265,16 +1162,13 @@ onMounted(load);
   flex-wrap: wrap;
   gap: 8px 20px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 @media (max-width: 860px) {
   .demo-grid,
   .checker-controls {
     grid-template-columns: 1fr;
-  }
-  .spec-id {
-    margin-left: 0;
   }
 }
 </style>

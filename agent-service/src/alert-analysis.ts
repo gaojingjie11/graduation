@@ -1,0 +1,168 @@
+import { minCorrelationSamples, type Alert } from './industrial.js';
+import { verifiedSamplingSummary } from './sampling-summary.js';
+import type { Evidence } from './store.js';
+
+export interface AlertSamples {
+  items: Record<string, unknown>[];
+  comparisons: Record<string, unknown>[];
+  localIssue?: 'restricted' | 'unavailable';
+  restrictedPeerCount: number;
+}
+
+function object(value: unknown) {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function number(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function label(value: unknown) {
+  return typeof value === 'string' ? value.replace(/[\r\n<>[\]*_`]/g,' ').trim().slice(0,160) : '';
+}
+
+const date = new Intl.DateTimeFormat('sv-SE', {
+  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',
+});
+const local = (value: string) => date.format(Date.parse(value));
+const displayNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+
+function eventTime(value: string, occurredAt: string) {
+  const timestamp = local(value);
+  return timestamp.slice(0,10) === local(occurredAt).slice(0,10) ? timestamp.slice(11) : timestamp;
+}
+
+function sentence(value: string) {
+  return value.trim().replace(/[。！？.!?；;、，,\s]+$/u,'');
+}
+
+export function alertHeading(alert: Alert, source: string) {
+  const state = alert.dispositionStatus === 'resolved' ? '已关闭' :
+    ['unacknowledged','investigating'].includes(alert.dispositionStatus ?? '') ? '待处理' : '状态待核对';
+  return [
+    `**${label(alert.title)}**`,
+    `${label(alert.deviceName)}（${alert.deviceCode}） · ${local(alert.occurredAt)}（UTC+8） · ${state} [${source}]。`,
+  ].join('\n\n');
+}
+
+function samplingTimeline(alert: Alert, series: Record<string, unknown>) {
+  const unit = label(series.unit);
+  const withUnit = (value: number|string) => [value,unit].filter(Boolean).join(' ');
+  const ref = `[${series.evidenceId}]`;
+  const change = object(series.changePoint);
+  const onset = object(series.firstBreach);
+  const formatTime = (value: string) => eventTime(value,alert.occurredAt);
+  const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+  const at = Date.parse(alert.occurredAt);
+  const timeline: {time: number; text: string}[] = [];
+  const direction = series.thresholdDirection;
+  const delta = validTime(change.time) && number(change.delta) && Math.abs(change.delta) >= 0.005
+    ? `较上一采样${change.delta < 0 ? '下降' : '上升'} ${withUnit(displayNumber.format(Math.abs(change.delta)))}` : '';
+  const changeIsOnset = validTime(change.time) && validTime(onset.time) && Date.parse(change.time) === Date.parse(onset.time);
+  if (validTime(change.time) && delta && !changeIsOnset) {
+    timeline.push({time:Date.parse(change.time),text:`**${formatTime(change.time)}**，${delta}`});
+  }
+  if (validTime(onset.time) && number(onset.value)) {
+    const threshold = number(series.threshold) && (direction === 'below' || direction === 'above')
+      ? `，${direction === 'below' ? '低于' : '高于'} **${withUnit(series.threshold)}** ${direction === 'below' ? '下限' : '上限'}` : '';
+    timeline.push({ time:Date.parse(onset.time), text:`**${formatTime(onset.time)}** 首次采到越限，读数为 **${withUnit(onset.value)}**${threshold}${changeIsOnset && delta ? '，'+delta : ''}` });
+  }
+  const changes = timeline.sort((left,right)=>left.time-right.time).map(item=>item.text);
+  const lines = [changes.length
+    ? `${changes.join('。')} ${ref}。`
+    : `已取得告警指标的采样，具体曲线见证据 ${ref}。`];
+
+  if (validTime(series.to)) {
+    const last = Date.parse(series.to);
+    if (last <= at) {
+      const lastSample = last < at ? `末次采样在 ${formatTime(series.to)}。` : '';
+      lines.push(`${lastSample}告警后缺少采样，恢复情况待核实 ${ref}。`);
+    } else if (Array.isArray(series.breachWindows)) {
+      const window = series.breachWindows.map(object).find(item=>
+        validTime(item.start) && validTime(item.end) && Date.parse(item.start) <= at && at <= Date.parse(item.end));
+      if (window?.recovered === true) lines.push(`该次越限后的连续采样已回到阈值内 ${ref}。`);
+      else if (window) lines.push(`截至 ${formatTime(series.to)} 的采样仍未能确认恢复 ${ref}。`);
+      else lines.push(`已有告警后的采样，恢复情况待核实 ${ref}。`);
+    }
+
+    const coverage = object(series.coverage);
+    const tailOnly = last <= at && coverage.gapCount === 1 && validTime(coverage.requestedFrom) &&
+      validTime(series.from) && Date.parse(series.from) === Date.parse(coverage.requestedFrom);
+    if (number(coverage.missingMinutes) && coverage.missingMinutes > 0 && !tailOnly) {
+      lines.push(`查询时段内累计缺测 ${displayNumber.format(coverage.missingMinutes)} 分钟 ${ref}。`);
+    }
+  }
+  return lines.join('\n\n');
+}
+
+export function alertSamplingFacts(alert: Alert, sampling: AlertSamples | undefined, evidence: Evidence[]) {
+  const refs = (ids: unknown) => evidence.filter(e=>e.id===ids);
+  const series = sampling?.items.find(item=>item.metric===alert.metric);
+  const diagnostic = sampling?.items.find(item=>item.kind === 'diagnostic');
+  let observations: string;
+  if (series?.kind === 'history') observations = samplingTimeline(alert,series);
+  else if (series?.kind === 'no_samples') observations = `告警前后未查到该指标的有效采样 [${series.evidenceId}]。`;
+  else if (diagnostic) observations = verifiedSamplingSummary(refs(diagnostic.evidenceId))?.split('\n').at(-1)
+    ?? `可查看该指标的定性诊断 [${diagnostic.evidenceId}]。`;
+  else observations = sampling?.localIssue === 'restricted'
+    ? '当前权限允许查看告警记录，采样未获授权。' : '本机采样暂未取得。';
+
+  const related = sampling?.comparisons.map(item=>{
+    const ref = `[${item.evidenceId}]`;
+    const title = label(item.title).split(' / ').at(-1);
+    if (item.kind === 'restricted') return `- ${title}，当前权限无法读取相关采样 ${ref}。`;
+    if (item.kind === 'unavailable') return `- ${title}，查询未完成 ${ref}。`;
+    if (item.kind === 'diagnostic') {
+      return verifiedSamplingSummary(refs(item.evidenceId))?.split('\n').at(-1)
+        ?? `- ${title}，当前权限仅允许查看定性诊断 ${ref}。`;
+    }
+    const count = number(item.alignedSamples) ? item.alignedSamples : 0;
+    if (count < minCorrelationSamples) return `- ${title}，对齐 ${count} 点，样本不足 ${ref}。`;
+    return `- ${title}，对齐 ${count} 点${number(item.correlation) ? `，相关系数 ${item.correlation}` : '，无法计算相关系数'} ${ref}。`;
+  }) ?? [];
+  if (sampling?.restrictedPeerCount) related.push('- 部分工艺关联设备超出本次授权范围。');
+  const hasComparisons = sampling?.comparisons.some(item => item.kind === 'comparison' && number(item.correlation));
+  return ['**变化过程**',observations,'**关联设备**',related.length ? related.join('\n')
+    : sampling ? '工艺目录中暂无可联查的关联设备。' : '关联设备的采样查询暂未完成。',
+    hasComparisons ? '设备之间是否相互影响，仍需核实。' : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+export function alertChecks(alert: Alert, source: string, sampling: AlertSamples | undefined, knowledge?: Record<string, unknown>) {
+  const action = sentence(label(alert.action));
+  const history = sampling?.items.filter(item=>item.kind === 'history') ?? [];
+  const primary = history.find(item=>item.metric === alert.metric);
+  const secondary = history.find(item=>item.metric !== alert.metric);
+  const topics = Array.isArray(knowledge?.chunks) ? knowledge.chunks.map(item=>label(object(item).title)).filter(Boolean).slice(0,3) : [];
+  const steps = [action ? `${action} [${source}]。` : '核对告警前后的当班运行记录，确认是否有工况切换。'];
+  if (primary && secondary) {
+    const metricName = (item: Record<string, unknown>) => label(item.title).split(' · ').at(-1);
+    steps.push(`对照本机的${metricName(primary)}和${metricName(secondary)}曲线，检查两项读数是否同步变化 [${primary.evidenceId}][${secondary.evidenceId}]。`);
+  }
+  return ['**排查步骤**',
+    steps.map((step,index)=>`${index + 1}. ${step}`).join('\n'),
+    topics.length ? `可参考「${topics.join('」「')}」 [${knowledge?.evidenceId}]。` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+export function alertHypotheses(raw: string, evidence: Evidence[]) {
+  const usableIds = new Set(evidence.filter(item=>['query_metric_history','compare_metrics','search_knowledge'].includes(item.tool)
+    && !['no_samples','restricted','unavailable'].includes(String(object(item.data).kind))).map(item=>item.id));
+  let value: unknown;
+  try { value = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')); }
+  catch { return; }
+  if (!Array.isArray(value) || value.length > 2) return;
+  const lines: string[] = [];
+  for (const item of value) {
+    const {hypothesis, check, sources} = object(item);
+    if (!Array.isArray(sources) || !sources.length || sources.length > 4 ||
+      !sources.every(id=>typeof id==='string' && usableIds.has(id))) return;
+    if (![hypothesis,check].every(t=>typeof t==='string' && t.trim() && t.length<=100 &&
+      !/[\d<>\[\]\r\n*`_]/u.test(t))) return;
+    const reason = sentence(hypothesis as string);
+    const action = sentence((check as string).replace(/^\s*建议(?:核查(?=查阅|核对|查看|复核|检查|对照))?\s*/u,''));
+    if (!reason || !action) return;
+    lines.push(`- ${reason}。${action} ${[...new Set(sources)].map(id=>`[${id}]`).join('')}。`);
+  }
+  return lines.length ? '**待验证的原因**\n\n'+lines.join('\n') : '';
+}

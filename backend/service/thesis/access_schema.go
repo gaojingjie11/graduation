@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS credential_version BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legacy_agent_scope TEXT;
 CREATE TABLE IF NOT EXISTS asset_groups (
 	id TEXT PRIMARY KEY, name TEXT NOT NULL
@@ -111,7 +110,48 @@ func (a *Accounts) InitializeAccess(ctx context.Context, devices []Device) error
 			}
 		}
 		if version < 6 {
-			return migrateVaultEvaluation(ctx, tx)
+			if err := migrateVaultEvaluation(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 7 {
+			_, err := tx.Exec(ctx, `
+				CREATE INDEX IF NOT EXISTS workorders_alert_updated_idx ON maintenance_workorders(alert_id,updated_at DESC);
+				UPDATE access_state SET schema_version=7 WHERE singleton`)
+			if err != nil {
+				return err
+			}
+		}
+		if version < 8 {
+			if err := migrateGranularAccess(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 9 {
+			if err := migrateAlertEmail(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 10 {
+			if err := migrateHTMLMail(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 11 {
+			_, err := tx.Exec(ctx, `
+				ALTER TABLE users DROP COLUMN IF EXISTS must_change_password;
+				UPDATE access_state SET schema_version=11 WHERE singleton`)
+			if err != nil {
+				return err
+			}
+		}
+		if version < 12 {
+			if err := migrateVaultAuditResourceID(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 13 {
+			return migrateOperationsLifecycle(ctx, tx)
 		}
 		return nil
 	})

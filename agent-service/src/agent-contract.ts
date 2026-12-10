@@ -8,13 +8,18 @@ export const instant = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{
 export const windowFields = { from: Type.Optional(instant), to: Type.Optional(instant) };
 export const limitDevices = Type.Array(workstationCode, { minItems: 1, maxItems: 10, uniqueItems: true });
 export const focus = Type.Union([Type.Literal('异常机理'), Type.Literal('联锁核查'), Type.Literal('现场SOP'), Type.Literal('应急处置')]);
-export const dataTask = Type.Object({
+const channel = Type.Object({deviceCode:workstationCode,metric:metricKey},strict);
+const legacyDataTask = Type.Object({
   taskKind: Type.Union([Type.Literal('workshop_scan'), Type.Literal('single_trend'), Type.Literal('lead_lag'), Type.Literal('alarms')]),
   deviceCodes: Type.Optional(Type.Array(workstationCode, { minItems: 1, maxItems: 10 })),
   metrics: Type.Optional(Type.Array(metricKey, { minItems: 1, maxItems: 2 })),
   ...windowFields,
 }, strict);
-export type DataTask = Static<typeof dataTask>;
+export const dataTask = Type.Union([
+  Type.Object({taskKind:Type.Literal('lead_lag'),left:channel,right:channel,...windowFields},strict),
+  legacyDataTask,
+]);
+export type DataTask = Static<typeof legacyDataTask>;
 export const maintenanceTask = Type.Object({
   focus, deviceCodes: limitDevices,
   evidenceIds: Type.Array(Type.String({pattern: '^E[1-9][0-9]{0,2}$'}), { maxItems: 8, uniqueItems: true }),
@@ -24,6 +29,10 @@ const dataValidator = Compile(dataTask), maintenanceValidator = Compile(maintena
 
 export function checkDataTask(input: unknown): DataTask {
   if (!dataValidator.Check(input)) throw new Error('数据委派参数不符合设备、指标和时间字段约束');
+  if ('left' in input) {
+    const {left,right,...request} = input;
+    return checkDataTask({...request,deviceCodes:[left.deviceCode,right.deviceCode],metrics:[left.metric,right.metric]});
+  }
   const count = input.deviceCodes?.length ?? 0;
   const metrics = input.metrics?.length ?? 0;
   if ((input.taskKind === 'single_trend' && (count !== 1 || metrics !== 1)) ||

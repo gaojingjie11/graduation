@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { completionIssues } from '../src/runtime.js';
-import { directSamplingTask, requiredEvidenceTool, scopedQueryArgs } from '../src/evidence-policy.js';
+import { completionIssues, verifiedPartialAnalysis } from '../src/runtime.js';
+import { directSamplingTask, explicitKnowledgeDevices, impliedRelatedScope, requiredEvidenceTool, scopedNavigationArgs, scopedQueryArgs } from '../src/evidence-policy.js';
 import { verifiedSamplingSummary } from '../src/sampling-summary.js';
+import { deviceWorkorderRequest, quickLookup } from '../src/quick-lookup.js';
+import { isAlertReviewQuestion } from '../src/alert-review.js';
 import { maintenanceEvidence } from '../src/maintenance.js';
 import { searchScopedKnowledge } from '../src/knowledge.js';
 import type { Device } from '../src/industrial.js';
@@ -15,6 +17,63 @@ const overview = record('E1', 'get_overview', { devices, start: day('02','08:00'
 const series = (deviceCode: string, metric = 'temperature', from = day('08','00:00'), to = day('08','23:55')) => ({ deviceCode, metric, from, to, sampleCount: 288 });
 const history = { text: '', evidence: [] };
 const task = (prompt: string, ...items: Evidence[]) => ({ prompt, evidence: [overview, ...items] } as Task);
+
+test('scoped workorder routing distinguishes reads and explicit creation', () => {
+  assert.deepEqual(deviceWorkorderRequest('查看 RHF-02 的工单'), {mode:'read', deviceCode:'RHF-02'});
+  assert.deepEqual(deviceWorkorderRequest('2号加热炉有没有工单？'), {mode:'read', deviceCode:'RHF-02'});
+  assert.deepEqual(deviceWorkorderRequest('帮我创建一个关于RHF-02 的工单'), {mode:'create', deviceCode:'RHF-02'});
+  assert.deepEqual(deviceWorkorderRequest('请帮我给 IDF-01 建一张检修工单'), {mode:'create', deviceCode:'IDF-01'});
+  for (const question of [
+    '帮我创建一个 RHF-02 2 号步进梁加热炉 工单， 派人去检查',
+    '请开一张 RHF-02（2 号步进梁加热炉）的检修工单',
+    '麻烦给 2号加热炉（RHF-02）建一条检修单，并安排人现场点检。',
+    '为二号炉登记一份工单，安排人员到现场核查',
+  ]) assert.deepEqual(deviceWorkorderRequest(question), {mode:'create',deviceCode:'RHF-02'},question);
+  for (const question of [
+    '查看 2号步进梁加热炉（RHF-02）的工单',
+    '查看 RHF-02 2号加热炉的检修工单',
+  ]) assert.deepEqual(deviceWorkorderRequest(question), {mode:'read',deviceCode:'RHF-02'},question);
+  for (const prompt of [
+    '查看 RHF-02 和 IDF-01 的工单', '不要给 RHF-02 创建工单', '怎么给 RHF-02 创建工单',
+    '查看 RHF-02 的工单并比较趋势', '创建一个工单',
+    '帮我创建 RHF-02 和 IDF-01 的工单',
+    '创建 RHF-02 的工单，然后把 IDF-01 的单关闭',
+    '如果 RHF-02 有异常就建一张工单',
+  ]) assert.equal(deviceWorkorderRequest(prompt), undefined, prompt);
+});
+
+test('referenced alarm diagnostics preserve extra operations and custom evidence requirements', () => {
+  const standardQuestion = '分析该越限告警的变化过程、关联设备影响及排查步骤。';
+  assert.equal(isAlertReviewQuestion(standardQuestion + '\n这个我应该怎么解决，发生了什么？'), true);
+  assert.equal(isAlertReviewQuestion('这条告警怎么排查？'), true);
+  for (const question of [
+    '然后创建检修工单', '再和 RHF-02 的趋势比较', '查一下 11-07 到 11-09 的采样', '还有哪些已关闭的工单',
+  ]) {
+    assert.equal(isAlertReviewQuestion(standardQuestion + '\n' + question), false, question);
+  }
+});
+
+test('quick lookups match complete read-only questions', () => {
+  const questions = [
+    ['最近有什么警告吗？值得我关注的', 'alarms'],
+    ['你帮我看看近期有没有需要留意的警报？', 'alarms'],
+    ['查查最近有啥值得关注的告警', 'alarms'],
+    ['请看一下最近的检修工单', 'workorders'],
+    ['最近有什么工单？', 'workorders'],
+    ['帮我看看近期有哪些交接班通报', 'notices'],
+    ['最近班次通报有哪些？', 'notices'],
+    ['我现在能分析哪些设备？', 'devices'],
+    ['列出我当前可分析的设备', 'devices'],
+  ];
+  for (const [prompt, route] of questions) assert.equal(quickLookup(prompt), route, prompt);
+  for (const prompt of [
+    '分析最近告警背后的原因', '最近有什么警告，帮我确认掉', 'IDF-01 最近有哪些告警',
+    '最近有哪些工单，顺便关闭第一个', '最近有什么工单和班次通报', '帮我创建工单',
+    '打开全部没有权限的工单', '最近有什么通报，给上面的通报发邮件',
+    '我能看哪些设备', '我能分析哪些设备，帮我开通其他设备', 'FM-01 和 RM-01 最近10天趋势对比',
+    '最近有什么告警？\n\n【工况：RHF-01】',
+  ]) assert.equal(quickLookup(prompt), undefined, prompt);
+});
 
 test('the direct sampling route requires one explicit interval and all named channels', () => {
   assert.deepEqual(directSamplingTask(task('查询 1号炉 2026-11-08 12:00 至 18:00 的炉温趋势')), {
@@ -91,6 +150,67 @@ test('correlation and line speed must come from the requested channels', () => {
   assert.deepEqual(completionIssues(t,'相关系数 0.45 [E2]'),[]);
 });
 
+test('combined requests verify the breach order, cited handbook scope and actual trend card', () => {
+  const from = day('08','14:20'), to = day('08','15:20');
+  const prompt = '对比 2026-11-08 14:20 至 15:20 的 RHF-01 炉温与 IDF-01 转速，说明谁先越限。然后查阅 RHF-01 的授权规程，再把同一时段的双设备趋势入口给我。';
+  const scope = ['RHF-01','IDF-01'].map((code,index)=>({code,permissions:['telemetry.read','knowledge.read','page.trends'],
+    metrics:[{key:index===0?'temperature':'rpm'}]}));
+  const observation = (deviceCode:string,metric:string,hm:string)=>({
+    ...series(deviceCode,metric,from,to),sampleMinutes:5,firstBreach:{time:day('08',hm)},coverage:{requestedFrom:from,requestedTo:to,gapCount:0},
+  });
+  const pair = record('E2','compare_metrics',{kind:'comparison',alignedSamples:13,
+    left:observation('RHF-01','temperature','15:00'),right:observation('IDF-01','rpm','14:30')});
+  const t = task(prompt,pair);
+  t.evidence[0]=record('E1','get_catalog',{devices:scope,sampleMinutes:5});
+  assert.deepEqual(explicitKnowledgeDevices(t),['RHF-01']);
+  const fabricated = completionIssues(t,'RHF-01 先越限，IDF-01 后越限 [E2]。已准备双设备趋势入口 [E2]。');
+  assert.ok(fabricated.some(issue=>issue.includes('哪台设备先越限')));
+  assert.ok(fabricated.some(issue=>issue.includes('尚未生成')));
+  assert.ok(fabricated.some(issue=>issue.includes('引用适用设备的授权规程')));
+  assert.equal(requiredEvidenceTool(t,history),'consult_maintenance');
+  t.evidence.push(record('E3','search_knowledge',{deviceCodes:['IDF-01'],chunks:[{title:'风机巡检'}]}));
+  assert.ok(completionIssues(t,'IDF-01 先越限 [E2]。查阅规程并核对测点 [E3]。').some(issue=>issue.includes('授权规程')));
+  t.evidence.push(record('E5','search_knowledge',{deviceCodes:['RHF-01','IDF-01'],chunks:[{title:'联查规程'}]}));
+  assert.ok(completionIssues(t,'IDF-01 先越限 [E2]。查阅规程并核对测点 [E5]。').some(issue=>issue.includes('授权规程')));
+  t.evidence.push(record('E4','search_knowledge',{deviceCodes:['RHF-01'],chunks:[{title:'加热炉温度波动与观察'}]}));
+  assert.equal(requiredEvidenceTool(t,history),'propose_navigation');
+  const args = {target:'trends',deviceCode:'RHF-01',peerCode:'IDF-01',from:day('08','22:20'),to:day('08','23:20')};
+  assert.throws(()=>scopedNavigationArgs(t,{...args,peerCode:'RHF-02'}),/用户指定的设备/);
+  assert.throws(()=>scopedNavigationArgs(t,{...args,target:'replay'}),/用户要求的页面/);
+  const pinned = scopedNavigationArgs(t,args);
+  assert.equal(Date.parse(String(pinned.from)),Date.parse(from));
+  assert.equal(Date.parse(String(pinned.to)),Date.parse(to));
+  assert.equal(pinned.metric,'temperature');
+  assert.equal(pinned.peerMetric,'rpm');
+  const good = 'IDF-01 先越限，RHF-01 后越限 [E2]。按加热炉规程核对测点 [E4]。已生成双设备趋势入口。';
+  const card = {title:'双设备对照趋势',path:'/dataCenter',query:{code:'RHF-01',metric:'temperature',compare:'IDF-01:rpm',from,to}};
+  t.navigation=[{...card,query:{...card.query,from:day('08','14:30')}}];
+  assert.ok(completionIssues(t,good).some(issue=>issue.includes('指定设备和时段')));
+  t.navigation=[card];
+  assert.deepEqual(completionIssues(t,good),[]);
+  assert.deepEqual(completionIssues(t,good+'对齐采样点 13 个、间隔 5 分钟 [E2]。'),[]);
+  assert.ok(completionIssues(t,good+'对齐采样点 13 个、间隔 10 分钟 [E2]。').some(issue=>issue.includes('采样间隔')));
+  assert.ok(completionIssues(t,good+'有 7 个有效对齐点 [E2]。').some(issue=>issue.includes('对齐点数')));
+  assert.ok(completionIssues(t,good.replace('IDF-01 先越限，RHF-01 后越限','RHF-01 和 IDF-01 同时越限'))
+    .some(issue=>issue.includes('先越限')));
+  assert.ok(completionIssues(t,good.replace('IDF-01 先越限，RHF-01 后越限','最先越限的是 RHF-01'))
+    .some(issue=>issue.includes('先越限')));
+  assert.ok(completionIssues(t,good.replace('IDF-01 先越限，RHF-01 后越限','RHF-01 早于 IDF-01 越限'))
+    .some(issue=>issue.includes('先越限')));
+  t.navigation=[];
+  assert.deepEqual(completionIssues(t,good.replace('已生成双设备趋势入口','当前权限无法生成双设备趋势入口')),[]);
+});
+
+test('a failed analysis keeps authorized business and handbook records with their evidence', () => {
+  const t = task('核对班次通报和规程',
+    record('E2','query_platform_records',{recordType:'notices',records:[{title:'交接提醒',content:'交接前复核测点'}]}),
+    record('E3','search_knowledge',{deviceCodes:['RHF-01'],chunks:[{title:'炉温巡检'}]}));
+  const facts = verifiedPartialAnalysis(t);
+  assert.match(facts,/班次通报.*\[E2\]/);
+  assert.match(facts,/交接前复核测点/);
+  assert.match(facts,/炉温巡检.*\[E3\]/);
+});
+
 test('auxiliary equipment names resolve to their own history channels', () => {
   const t = task('比较高压除鳞泵出口压力和粗轧液压站系统油压的相关系数');
   t.evidence[0] = record('E1', 'get_overview', {
@@ -160,9 +280,36 @@ test('project reference chapters distinguish furnace, fan, cooling pump, and unr
 
 test('an explicit maintenance request with sampling evidence routes once, respecting opt-out', () => {
   const t = task('请运维 Agent 核查2号炉昨天的炉温趋势',record('E2','query_metric_history',series('RHF-02')));
+  t.evidence[0] = record('E1','get_overview',{...(overview.data as object),devices:devices.map(item=>({
+    ...item,permissions:[...item.permissions!,'knowledge.read'],
+  }))});
   assert.equal(requiredEvidenceTool(t,history),'consult_maintenance');
-  t.events=[{type:'delegate_end',actor:'maintenance'} as Task['events'][number]];
+  t.evidence.push(record('E3','search_knowledge',{deviceCodes:['RHF-02'],chunks:[{title:'加热炉点检'}]}));
   assert.equal(requiredEvidenceTool(t,history),undefined);
-  t.events=[]; t.prompt='不要委派运维 Agent，查询2号炉昨天的炉温趋势';
+  t.evidence.pop(); t.prompt='不要委派运维 Agent，查询2号炉昨天的炉温趋势';
   assert.equal(requiredEvidenceTool(t,history),undefined);
+});
+
+test('live catalog permits an explicit replay query and requires matching replay evidence', () => {
+  const t = task('查询 RHF-01 在 2026-11-08 12:00 至 12:10 的炉温趋势');
+  t.evidence[0] = record('E1','get_catalog',{devices,start:'2026-12-07T00:00:00Z',end:'2026-12-07T12:00:00Z',sampleMinutes:10});
+  assert.equal(requiredEvidenceTool(t,history),'query_metric_history');
+  t.evidence.push(record('E2','query_metric_history',series('RHF-01','temperature',day('08','12:00'),day('08','12:10'))));
+  assert.deepEqual(completionIssues(t,'采样结果 [E2]'),[]);
+  t.evidence[1]=record('E2','query_metric_history',{kind:'no_samples',deviceCode:'RHF-01',metric:'temperature',from:day('08','12:00'),to:day('08','12:10')});
+  assert.equal(requiredEvidenceTool(t,history),undefined);
+  assert.ok(completionIssues(t,'炉温正常 [E2]').length);
+  assert.deepEqual(completionIssues(t,'没有有效采样 [E2]'),[]);
+});
+test('implicit process neighbors use the correct branch and explicit cross-device comparisons stay available', () => {
+  const prompt = '分析 1 号引风机及关联设备';
+  assert.deepEqual(impliedRelatedScope(task(prompt)),new Set(['IDF-01','RHF-01']));
+  assert.ok(completionIssues(task(prompt),'判断 2 号加热炉受到影响 [E1]').length);
+  assert.deepEqual(impliedRelatedScope({...task('它的上下游有哪些？'),deviceCode:'CLP-01'}),new Set(['CLP-01','FM-01']));
+  assert.equal(impliedRelatedScope(task('对比 IDF-01 与 RHF-02 的关联设备影响')),undefined);
+});
+test('maintenance handoff uses actual interval durations for ten-minute data', () => {
+  const result=record('E2','query_metric_history',{...series('RHF-02'),minimum:1230,maximum:1260,
+    threshold:1240,thresholdDirection:'above',breachCount:3,breachWindows:[{durationMinutes:30}]});
+  assert.equal(maintenanceEvidence([result],devices)[0].durationBand,'sustained');
 });

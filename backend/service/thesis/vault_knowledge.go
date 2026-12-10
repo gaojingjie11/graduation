@@ -60,6 +60,20 @@ func (a Access) VaultAttributes(actor string) []string {
 	return slices.Compact(attributes)
 }
 
+// LiveVaultAttributes adds compatible telemetry capabilities for all enrolled devices.
+func (a Access) LiveVaultAttributes(actor string) []string {
+	claims := a.VaultAttributes(actor)
+	if actor == "human" || actor == "data" {
+		for code := range a.Devices {
+			if code != ReheatFurnace1Code && a.AllowsTelemetry(code, actor == "data") {
+				claims = append(claims, TelemetryAttribute(code))
+			}
+		}
+		slices.Sort(claims)
+	}
+	return claims
+}
+
 // KnowledgeAttributes applies the same per-device prerequisites as the knowledge gateway.
 func (a Access) KnowledgeAttributes(actor string, chapter VaultChapter) []string {
 	attributes := make([]string, 0, len(chapter.Devices)+1)
@@ -68,7 +82,7 @@ func (a Access) KnowledgeAttributes(actor string, chapter VaultChapter) []string
 	}
 	attributes = append(attributes, "actor:"+actor)
 	for _, code := range chapter.Devices {
-		if a.AllowsKnowledge(code) && Clearance(a, code) >= 2 &&
+		if a.AllowsKnowledge(code) && slices.Contains(KnowledgeLevels(a, code), 2) &&
 			(!chapter.Numeric || a.Allows(code, ReadTelemetry)) {
 			attributes = append(attributes, knowledgeAttribute(code, chapter.Numeric))
 		}

@@ -18,7 +18,7 @@ export function thinkingMode(model: ModelConfig): ThinkingMode {
   if (supportsTokenThinkingBudget(model)) return 'budget';
   return 'none';
 }
-export function reasoningPayload(payload: unknown, model: ModelConfig, level: ReasoningLevel, forcedTool?: string, worker = false) {
+export function reasoningPayload(payload: unknown, model: ModelConfig, level: ReasoningLevel, forcedTool?: string, worker = false, conciseAnswer = false) {
   if (!payload || typeof payload !== 'object') return payload;
   const result = { ...payload } as Record<string, unknown>;
   const profile = reasoningProfiles[level];
@@ -27,8 +27,8 @@ export function reasoningPayload(payload: unknown, model: ModelConfig, level: Re
   delete result.enable_thinking;
   result.max_tokens = worker ? Math.min(profile.maxTokens, 3072) : profile.maxTokens;
   if (supportsThinking(model)) {
-    result.enable_thinking = !forcedTool;
-    if (!forcedTool) {
+    result.enable_thinking = !forcedTool && !conciseAnswer;
+    if (result.enable_thinking) {
       if (usesThinkingEffort(model)) result.reasoning_effort = deepSeekEffort[level];
       else result.thinking_budget = worker ? Math.max(256, Math.floor(profile.thinkingBudget / 2)) : profile.thinkingBudget;
     }

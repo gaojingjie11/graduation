@@ -20,6 +20,7 @@ const (
 	ReadAssets       = "assets.read"
 	ReadTelemetry    = "telemetry.read"
 	ReadAlarms       = "alarms.read"
+	CloseAlarms      = "alarms.manage"
 	UseAnalysis      = "analysis.use"
 	ReadKnowledge    = "knowledge.read"
 	ReadKnowledgeL2  = "knowledge.l2"
@@ -60,6 +61,7 @@ type GroupMember struct {
 }
 
 type AccessRole struct {
+	Scope       string   `json:"scope"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Permissions []string `json:"permissions"`
@@ -74,14 +76,14 @@ type RoleGrant struct {
 }
 
 type AccessUser struct {
-	Username           string      `json:"username"`
-	Name               string      `json:"name"`
-	Enabled            bool        `json:"enabled"`
-	MustChangePassword bool        `json:"mustChangePassword"`
-	Grants             []RoleGrant `json:"grants"`
+	Username string      `json:"username"`
+	Name     string      `json:"name"`
+	Enabled  bool        `json:"enabled"`
+	Grants   []RoleGrant `json:"grants"`
 }
 
 type AccessSettings struct {
+	Revision    int64              `json:"revision"`
 	Permissions []AccessPermission `json:"permissions"`
 	Groups      []AssetGroup       `json:"groups"`
 	Devices     []GroupMember      `json:"devices"`
@@ -111,6 +113,7 @@ type DeviceAccess struct {
 }
 
 type Access struct {
+	Granular    bool
 	Revision    int64
 	Permissions []string
 	Devices     map[string]DeviceAccess
@@ -133,7 +136,8 @@ func (a Access) LegacyAgentScope() string { return a.agentScope(false) }
 func (a Access) CanReadLegacyAgent() bool {
 	for code := range a.Devices {
 		if a.Allows(code, UseAnalysis) && (!a.Allows(code, ReadTelemetry) ||
-			(slices.Contains(a.Permissions, ReadKnowledge) && !a.Allows(code, ReadKnowledge))) {
+			(slices.Contains(a.Permissions, ReadKnowledge) && !a.Allows(code, ReadKnowledge)) ||
+			(a.Granular && (!a.Allows(code, ReadWorkorders) || !a.Allows(code, ReadNotices)))) {
 			return false
 		}
 	}
@@ -157,6 +161,16 @@ func (a Access) agentScope(scoped bool) string {
 					if a.Allows(code, permission) {
 						entries = append(entries, code+":"+permission)
 					}
+				}
+			}
+			if scoped && a.Granular {
+				for _, capability := range []string{ReadWorkorders, ReadNotices} {
+					if !a.Allows(code, capability) {
+						entries = append(entries, code+":no:"+capability)
+					}
+				}
+				if a.Allows(code, PublishNotices) != a.Allows(code, ManageWorkorders) {
+					entries = append(entries, code+":notice-policy")
 				}
 			}
 			if a.Allows(code, ReadTelemetry) {
@@ -194,7 +208,7 @@ func (a *Accounts) ResolveAccess(ctx context.Context, username string) (Access, 
 func resolveAccess(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, username string) (Access, error) {
-	access := Access{Permissions: []string{}, Devices: make(map[string]DeviceAccess)}
+	access := Access{Granular: true, Permissions: []string{}, Devices: make(map[string]DeviceAccess)}
 	rows, err := db.Query(ctx, `
 		WITH grants AS (
 			SELECT g.group_id, g.device_code, rp.permission_id FROM access_grants g
@@ -222,20 +236,16 @@ func resolveAccess(ctx context.Context, db interface {
 		if err := rows.Scan(&access.Revision, &code, &device.Group.ID, &device.Group.Name, &device.Permissions); err != nil {
 			return Access{}, err
 		}
-		if code != "" {
+		if code == "" {
+			access.Permissions = device.Permissions
+		} else {
 			access.Devices[code] = device
-		}
-		for _, p := range device.Permissions {
-			if !slices.Contains(access.Permissions, p) {
-				access.Permissions = append(access.Permissions, p)
-			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return Access{}, err
 	}
-	slices.Sort(access.Permissions)
-	return access, nil
+	return effectiveAccess(access), nil
 }
 
 func collectAccessRows[T any](ctx context.Context, tx pgx.Tx, query string) ([]T, error) {
@@ -250,6 +260,9 @@ func collectAccessRows[T any](ctx context.Context, tx pgx.Tx, query string) ([]T
 func (a *Accounts) Settings(ctx context.Context) (AccessSettings, error) {
 	var settings AccessSettings
 	err := pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT revision FROM access_state WHERE singleton`).Scan(&settings.Revision); err != nil {
+			return err
+		}
 		var err error
 		if settings.Groups, err = collectAccessRows[AssetGroup](ctx, tx, `SELECT id,name FROM asset_groups ORDER BY id`); err != nil {
 			return err
@@ -258,11 +271,11 @@ func (a *Accounts) Settings(ctx context.Context) (AccessSettings, error) {
 			return err
 		}
 		if settings.Permissions, err = collectAccessRows[AccessPermission](ctx, tx, `
-			SELECT id,name,description,scope FROM access_permissions ORDER BY display_order`); err != nil {
+			SELECT id,name,description,scope FROM access_permissions WHERE id NOT IN ('assets.read','telemetry.read') ORDER BY display_order`); err != nil {
 			return err
 		}
 		if settings.Roles, err = collectAccessRows[AccessRole](ctx, tx, `
-			SELECT r.id,r.name,ARRAY(SELECT rp.permission_id FROM access_role_permissions rp
+			SELECT r.role_scope,r.id,r.name,ARRAY(SELECT rp.permission_id FROM access_role_permissions rp
 				JOIN access_permissions p ON p.id=rp.permission_id
 				WHERE rp.role_id=r.id ORDER BY p.display_order), false
 			FROM access_roles r ORDER BY r.id`); err != nil {
@@ -272,7 +285,7 @@ func (a *Accounts) Settings(ctx context.Context) (AccessSettings, error) {
 			settings.Roles[i].BuiltIn = builtInRole(settings.Roles[i].ID)
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT u.username,u.name,u.enabled,u.must_change_password,COALESCE(
+			SELECT u.username,u.name,u.enabled,COALESCE(
 				jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',r.id::text,'roleId',r.role_id,'groupId',r.group_id,'deviceCode',r.device_code))
 					ORDER BY r.role_id,r.group_id,r.device_code) FILTER (WHERE r.role_id IS NOT NULL), '[]')
 			FROM users u LEFT JOIN access_grants r ON r.username=u.username
@@ -292,7 +305,7 @@ func (a *Accounts) Profile(ctx context.Context, username string) (AccountProfile
 	err := pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
 		if profile.Permissions, err = collectAccessRows[AccessPermission](ctx, tx, `
-			SELECT id,name,description,scope FROM access_permissions ORDER BY display_order`); err != nil {
+			SELECT id,name,description,scope FROM access_permissions WHERE id NOT IN ('assets.read','telemetry.read') ORDER BY display_order`); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `
@@ -393,20 +406,20 @@ func (a *Accounts) MoveDevice(ctx context.Context, code, groupID string) error {
 }
 
 func (a *Accounts) SaveRole(ctx context.Context, role AccessRole, create bool) error {
+	if role.Scope == "" {
+		role.Scope = "device"
+	}
 	if !identifier.MatchString(role.ID) || role.ID == adminRole || !validName(role.Name) ||
-		!slices.Contains(role.Permissions, ReadAssets) ||
-		(slices.Contains(role.Permissions, ReadKnowledge) && !slices.Contains(role.Permissions, UseAnalysis)) ||
-		(slices.Contains(role.Permissions, ReadKnowledgeL2) && !slices.Contains(role.Permissions, ReadKnowledge)) ||
-		(slices.Contains(role.Permissions, ReadKnowledgeL3) && !slices.Contains(role.Permissions, ReadKnowledgeL2)) {
+		(role.Scope != "device" && role.Scope != "platform") {
 		return ErrInvalidAccess
 	}
 	return a.changeAccess(ctx, func(tx pgx.Tx) error {
 		if create {
-			if _, err := tx.Exec(ctx, `INSERT INTO access_roles(id,name) VALUES($1,$2)`, role.ID, role.Name); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO access_roles(id,name,role_scope) VALUES($1,$2,$3)`, role.ID, role.Name, role.Scope); err != nil {
 				return err
 			}
 		} else {
-			result, err := tx.Exec(ctx, `UPDATE access_roles SET name=$2 WHERE id=$1`, role.ID, role.Name)
+			result, err := tx.Exec(ctx, `UPDATE access_roles SET name=$2 WHERE id=$1 AND role_scope=$3`, role.ID, role.Name, role.Scope)
 			if err != nil {
 				return err
 			}
@@ -419,7 +432,7 @@ func (a *Accounts) SaveRole(ctx context.Context, role AccessRole, create bool) e
 		}
 		result, err := tx.Exec(ctx, `INSERT INTO access_role_permissions(role_id,permission_id)
 			SELECT $1,item.id FROM unnest($2::text[]) item(id)
-			JOIN access_permissions p ON p.id=item.id AND p.scope='device'`, role.ID, role.Permissions)
+			JOIN access_permissions p ON p.id=item.id AND p.scope=$3 AND p.id NOT IN ('assets.read','telemetry.read')`, role.ID, role.Permissions, role.Scope)
 		if err == nil && result.RowsAffected() != int64(len(role.Permissions)) {
 			return ErrInvalidAccess
 		}
@@ -465,7 +478,7 @@ func (a *Accounts) SaveUser(ctx context.Context, user AccessUser, password strin
 	}
 	seen := make(map[RoleGrant]struct{}, len(user.Grants))
 	for _, grant := range user.Grants {
-		if !identifier.MatchString(grant.RoleID) || grant.RoleID == adminRole || (grant.GroupID == "") == (grant.DeviceCode == "") {
+		if !identifier.MatchString(grant.RoleID) || grant.RoleID == adminRole || (grant.GroupID != "" && grant.DeviceCode != "") {
 			return ErrInvalidAccess
 		}
 		grant.ID = ""
@@ -479,6 +492,18 @@ func (a *Accounts) SaveUser(ctx context.Context, user AccessUser, password strin
 		return err
 	}
 	return a.changeAccess(ctx, func(tx pgx.Tx) error {
+		for _, grant := range user.Grants {
+			var scope string
+			if err := tx.QueryRow(ctx, `SELECT role_scope FROM access_roles WHERE id=$1`, grant.RoleID).Scan(&scope); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrAccessNotFound
+				}
+				return err
+			}
+			if (scope == "platform") != (grant.GroupID == "" && grant.DeviceCode == "") {
+				return ErrInvalidAccess
+			}
+		}
 		if create {
 			if _, err := tx.Exec(ctx, `INSERT INTO users(username,password_hash,name,enabled)
 				VALUES($1,$2,$3,$4)`, user.Username, hash, user.Name, user.Enabled); err != nil {

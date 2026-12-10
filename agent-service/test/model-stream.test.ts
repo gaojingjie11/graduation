@@ -13,13 +13,14 @@ function message(model: string, text: string): AssistantMessage {
 }
 const failed = (model: string, errorMessage: string): AssistantMessage => ({ ...message(model, ''), stopReason: 'error', errorMessage });
 
-function stalls(afterText = false) {
+function stalls(afterText = false, openText = false) {
   return {
     failed: (reason: string) => failed('primary', reason),
     run: (signal: AbortSignal) => {
       const stream = createAssistantMessageEventStream();
       const partial = message('primary', '');
       stream.push({ type: 'start', partial });
+      if (openText) stream.push({ type:'text_start', contentIndex:0, partial });
       if (afterText) stream.push({ type: 'text_delta', contentIndex: 0, delta: '未完成内容', partial });
       signal.addEventListener('abort', () => {
         stream.push({ type: 'error', reason: 'aborted', error: failed('primary', 'aborted') });
@@ -68,4 +69,12 @@ test('authentication failures do not route the same input to a backup', async ()
     },
   }, new AbortController().signal, 15, async () => assert.fail('unexpected fallback'));
   assert.equal((await stream.result()).errorMessage, '401 unauthorized');
+});
+
+test('opening an empty text block still permits timeout fallback before the first token', async () => {
+  const stream = guardedModelStream(stalls(false,true),new AbortController().signal,15,async () => backup);
+  const events = [];
+  for await (const event of stream) events.push(event.type);
+  assert.deepEqual(events,['start','done']);
+  assert.equal((await stream.result()).model,'backup');
 });

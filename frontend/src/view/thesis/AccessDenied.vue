@@ -34,7 +34,7 @@
 import { computed } from "vue";
 import { ArrowLeft, ArrowRight, Refresh } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
-import { clearToken, hasPermission, permission } from "../../api/thesis";
+import { logoutSession, hasPermission, permission } from "../../api/thesis";
 
 const route = useRoute();
 const router = useRouter();
@@ -46,8 +46,7 @@ function retry() {
 }
 
 function logout() {
-  clearToken();
-  void router.replace("/login");
+  void logoutSession().catch(() => {}).finally(() => router.replace("/login"));
 }
 </script>
 

@@ -12,6 +12,8 @@ export const benchmarkApi = {
 export type BenchmarkScheme = keyof typeof benchmarkApi;
 export const wenxinModelId = 'baidu/ernie-5.5-flash-preview:free';
 const openRouterEndpoint = 'https://openrouter.ai/api/v1';
+const deepSeekFlash = 'deepseek-v4.1-flash';
+const deepSeekFlashVersion = /^deepseek-v4\.1-flash-(\d{4})$/;
 
 export interface ModelConfig { model: string; api_key: string; base_url: string }
 export interface ModelOption {
@@ -28,12 +30,13 @@ export interface Config {
   postgres: Record<string, string | number>;
   mainModel: ModelConfig;
   workerModel: ModelConfig;
+  intentModel?: ModelConfig;
   availableModels: ModelOption[];
 }
 
 const KNOWN_MODEL_META: Record<string, { label: string; subtitle: string }> = {
   [wenxinModelId]: { label: '文心 5.5 Flash Preview', subtitle: 'OpenRouter 免费版本，受额度限制' },
-  'deepseek-v4.1-flash': {
+  [deepSeekFlash]: {
     label: 'DeepSeek V4.1 Flash',
     subtitle: '支持低 / 高 / 极致三档推理强度，兼顾速度与复杂根因分析',
   },
@@ -64,6 +67,11 @@ function validateEndpoint(item: ModelConfig) {
 }
 
 function modelMetadata(id: string): { label: string; subtitle: string } {
+  const version = deepSeekFlashVersion.exec(id);
+  if (version) {
+    const base = KNOWN_MODEL_META[deepSeekFlash];
+    return { ...base, label: `${base.label} ${version[1]}` };
+  }
   return KNOWN_MODEL_META[id] ?? { label: id, subtitle: '已配置的兼容 OpenAI 协议分析模型' };
 }
 
@@ -140,7 +148,8 @@ export function buildAvailableModels(
   try {
     const host = new URL(mainModel.base_url).hostname.toLowerCase();
     if (host.endsWith('dashscope.aliyuncs.com')) {
-      for (const preset of ['deepseek-v4.1-flash', 'qwen-flash', 'qwen-plus', 'qwen3-max', 'deepseek-v3.2']) {
+      const flash = deepSeekFlashVersion.test(mainModel.model) ? mainModel.model : deepSeekFlash;
+      for (const preset of [flash, 'qwen-flash', 'qwen-plus', 'qwen3-max', 'deepseek-v3.2']) {
         register(preset);
       }
     }
@@ -164,7 +173,12 @@ export function resolveModelOption(config: Config, requestedModel?: string): Mod
       }
     );
   }
-  return config.availableModels.find((item) => item.id === requestedModel);
+  const selected = config.availableModels.find((item) => item.id === requestedModel);
+  if (selected || requestedModel !== deepSeekFlash || !deepSeekFlashVersion.test(config.mainModel.model)) {
+    return selected;
+  }
+  // A browser tab opened before the model switch may still submit the previous ID.
+  return config.availableModels.find((item) => item.id === config.mainModel.model);
 }
 
 export function backupFor(config: Config, current: ModelConfig, role: 'coordinator' | 'maintenance'): ModelConfig | undefined {
@@ -237,10 +251,12 @@ export async function loadConfig(): Promise<Config> {
     return undefined;
   });
   const availableModels = buildAvailableModels(mainModel, workerModel, wenxin ? [wenxin, ...catalog] : catalog, baseModelName);
+  const intentModel = oncall.ds_quick_chat_model as ModelConfig;
+  validateEndpoint(intentModel);
   const industrialApiBaseUrl = local.industrialApiBaseUrl ?? 'http://127.0.0.1:8092/api/thesis';
   const apiUrl = new URL(industrialApiBaseUrl);
   if (!['127.0.0.1', 'localhost', '::1'].includes(apiUrl.hostname)) throw new Error('工业数据接口须指向本机');
-  return { port: local.port ?? 8093, industrialApiBaseUrl, postgres, mainModel, workerModel, availableModels };
+  return { port: local.port ?? 8093, industrialApiBaseUrl, postgres, mainModel, workerModel, intentModel, availableModels };
 }
 
 export function safeError(error: unknown, config?: Config): string {
@@ -248,6 +264,7 @@ export function safeError(error: unknown, config?: Config): string {
   const keys = new Set<string>();
   if (config?.mainModel.api_key) keys.add(config.mainModel.api_key);
   if (config?.workerModel.api_key) keys.add(config.workerModel.api_key);
+  if (config?.intentModel?.api_key) keys.add(config.intentModel.api_key);
   for (const item of config?.availableModels ?? []) {
     if (item.mainModel.api_key) keys.add(item.mainModel.api_key);
     if (item.workerModel.api_key) keys.add(item.workerModel.api_key);

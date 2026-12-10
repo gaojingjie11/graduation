@@ -68,9 +68,11 @@ export function maintenanceEvidence(records: Evidence[], authorized: Device[]) {
       const band = (maximum - minimum) * 0.1;
       trend = lastValue - firstValue > band ? 'rising' : firstValue - lastValue > band ? 'falling' : 'stable';
     }
-    const minutes = typeof breachCount === 'number' ? breachCount * 5 : 0;
+    const minutes = Array.isArray(data.breachWindows)
+      ? data.breachWindows.reduce((sum, w) => sum + (finite(w?.durationMinutes) ? w.durationMinutes : 0), 0)
+      : undefined;
     return { deviceCode, metric, unit:spec.unit, state: !hasThreshold ? 'unmonitored' : breached ? 'breach' : 'normal',
-      trend, durationBand: !breached ? 'none' : minutes < 30 ? 'brief' : minutes < 120 ? 'sustained' : 'prolonged',
+      trend, durationBand: !breached ? 'none' : minutes === undefined ? undefined : minutes < 30 ? 'brief' : minutes < 120 ? 'sustained' : 'prolonged',
       recovery: !hasThreshold ? 'unknown' : !breached ? 'not_needed' : breachedLast ? 'ongoing' : 'recovered',
       redacted: false, ...quantitative(data) };
   }

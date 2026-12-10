@@ -9,7 +9,7 @@ import { IndustrialClient, type Device, type Point } from '../src/industrial.js'
 import { runTask } from '../src/runtime.js';
 import type { Task, TaskStore } from '../src/store.js';
 import { watchTaskAccess } from '../src/task-access.js';
-import { scenarios, timestamp, type Scenario } from './scenarios.js';
+import { comparisonEnd, scenarios, timestamp, type Scenario } from './scenarios.js';
 
 const permissions = ['assets.read', 'analysis.use', 'telemetry.read'];
 const devices: Device[] = [
@@ -95,6 +95,8 @@ async function dispatch(request: IncomingMessage, response: ServerResponse, log:
     }
     return sendJSON(response, { token: agentRole });
   }
+  const enough = ['comparison','correlation-repair'].includes(log.scenario.id);
+  const lastMinute = enough ? comparisonEnd : '10';
   const catalog = path === '/api/agent/catalog';
   const authorized = log.scenario.scope === 'furnace' ? devices.slice(0, 1) : devices;
   const canReadSamples = log.scenario.scope !== 'diagnostic';
@@ -109,7 +111,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse, log:
       ...device, permissions: canReadSamples ? permissions : permissions.slice(0, 2),
       metrics: device.metrics.map(({ threshold, ...metric }) => ({ ...metric, threshold: !catalog && canReadSamples ? threshold : undefined })),
     }));
-    return sendJSON(response, { devices: returnedDevices, start: timestamp('00'), end: timestamp('10'), sampleMinutes: 5, alerts: [] });
+    return sendJSON(response, { devices: returnedDevices, start: timestamp('00'), end: timestamp(lastMinute), sampleMinutes: 5, alerts: [] });
   }
   const history = path.match(/^\/api\/agent\/devices\/([^/]+)\/history$/);
   if (history) {
@@ -121,10 +123,14 @@ async function dispatch(request: IncomingMessage, response: ServerResponse, log:
     }
     const start = Date.parse(url.searchParams.get('from') ?? '');
     const end = Date.parse(url.searchParams.get('to') ?? '');
-    if (start !== Date.parse(timestamp('00')) || end !== Date.parse(timestamp('10'))) {
+    if (start !== Date.parse(timestamp('00')) || end !== Date.parse(timestamp(lastMinute))) {
       log.issues.push('实际请求的 UTC+8 时间窗口不符');
     }
-    return sendJSON(response, points[code].filter(p => Date.parse(p.time) >= start && Date.parse(p.time) <= end));
+    const rows = enough ? Array.from({length:10},(_,i)=>({
+      time:timestamp(String(i*5).padStart(2,'0')),
+      values:code==='RHF-01' ? {temperature:1200+i*50} : {rpm:1120-i*40},
+    })) : points[code];
+    return sendJSON(response, rows.filter(p => Date.parse(p.time) >= start && Date.parse(p.time) <= end));
   }
   if (path === '/api/agent/diagnose/RHF-01') {
     log.gatewayCalls.push('RHF-01/diagnose');
@@ -155,7 +161,8 @@ function check(log: Trace, task: Task, lastDraft: string) {
   if (scenario.tools.includes('IDF-01/history')) {
     const data = task.evidence.find(e => e.tool === 'compare_metrics')?.data as
       { alignedSamples: number; correlation: number; breachLeadMinutes: number } | undefined;
-    if (data?.alignedSamples !== 3 || data.correlation !== -1 || data.breachLeadMinutes !== 5) issues.push('实际对齐统计与固定数据真值不符');
+    const sparse = scenario.id==='sparse-comparison';
+    if (data?.alignedSamples !== (sparse ? 3 : 10) || data.correlation !== (sparse ? null : -1) || data.breachLeadMinutes !== 5) issues.push('实际对齐统计与固定数据真值不符');
   } else if (scenario.tools.includes('RHF-01/history')) {
     const data = task.evidence.find(e => e.tool === 'query_metric_history')?.data as
       { sampleCount: number; maximum: number; firstBreach?: { time: string } } | undefined;

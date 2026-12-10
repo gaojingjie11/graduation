@@ -10,6 +10,12 @@
             AI 分析
           </RouterLink>
         </div>
+        <div class="replay-source">
+          <span>{{ sourceLabel }}</span>
+          <RouterLink v-if="overview?.liveEnd && !latestMode" to="/replay">最新采样</RouterLink>
+          <button v-if="latestMode" type="button" @click="loadAll(true)">刷新最新</button>
+          <RouterLink v-if="route.query.mode !== 'demo'" :to="{ path: '/replay', query: { mode: 'demo' } }">往期回放</RouterLink>
+        </div>
       </div>
 
       <div v-if="ready && focusReading" class="focus-body">
@@ -250,7 +256,7 @@ import { useRoute } from "vue-router";
 import { ArrowRight, DArrowLeft, DArrowRight, MagicStick, VideoPause, VideoPlay } from "@element-plus/icons-vue";
 import type { EChartsOption, LineSeriesOption } from "echarts";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
-import { deviceAllows, errorMessage, getHistory, getOverview, permission } from "../../api/thesis";
+import { deviceAllows, errorMessage, getHistory, getOverview, getRecentTelemetry, permission } from "../../api/thesis";
 import type { Alert, Device, DeviceStatus, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText } from "./format";
 import { evaluatePointStatus, isMetricBreached, pearsonCorrelation, thresholdLabel } from "./metrics";
@@ -264,6 +270,8 @@ interface ChannelOption {
 
 const route = useRoute();
 const overview = ref<Overview>();
+const latestMode = ref(false);
+const sourceLabel = ref("");
 const historyByCode = ref<Record<string, Point[]>>({});
 const loading = ref(true);
 const error = ref("");
@@ -280,6 +288,7 @@ const leftChannelId = ref("");
 const rightChannelId = ref("");
 let playTimer: ReturnType<typeof setInterval> | undefined;
 let loadController: AbortController | undefined;
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
 const slots = [
   { code: "RHF-01", x: 124, y: 96, w: 156, h: 74 },
@@ -651,67 +660,85 @@ watch(selectedCode, (code) => {
   }
 });
 
-async function loadAll(force = false) {
+async function loadAll(force = false, fresh?: Overview) {
+  pause();
   loadController?.abort();
   const controller = new AbortController();
   loadController = controller;
   loading.value = true;
   error.value = "";
   try {
-    const result = await getOverview(force);
+    const result = fresh ?? await getOverview(force, "replay");
+    if (controller.signal.aborted) return;
     const readable = result.devices.filter(d => deviceAllows(d, permission.telemetry));
     const codes = new Set(readable.map(d => d.code));
+    const queryAlertId = typeof route.query.alert === "string" ? route.query.alert : "";
+    const queryDevice = typeof route.query.device === "string" ? route.query.device : "";
+    const queryAlert = result.alerts.find(alert => alert.id === queryAlertId && codes.has(alert.deviceCode));
     const from = typeof route.query.from === "string" ? Date.parse(route.query.from) : NaN;
     const to = typeof route.query.to === "string" ? Date.parse(route.query.to) : NaN;
-    const lower = Math.max(Date.parse(result.start),Number.isFinite(from) ? from : Date.parse(result.start));
-    const upper = Math.min(Date.parse(result.end),Number.isFinite(to) ? to : Date.parse(result.end));
-    if (lower > upper) {
+    const at = typeof route.query.at === "string" ? Date.parse(route.query.at) : NaN;
+    const focusTime = queryAlert ? Date.parse(queryAlert.occurredAt) : at;
+    const demo = route.query.mode === "demo";
+    const recent = !!result.liveEnd && !demo && !queryAlert && ![from, to, at].some(Number.isFinite);
+    latestMode.value = recent;
+    sourceLabel.value = recent ? "最近 24 小时采样" : "历史回放";
+    const twelveHours = 12 * 60 * 60 * 1000;
+    const availableStart = Date.parse(result.start);
+    const availableEnd = Date.parse(result.end);
+    const center = Number.isFinite(focusTime) ? focusTime : undefined;
+    const lower = Math.max(availableStart, Number.isFinite(from) ? from
+      : center === undefined ? availableStart : center - twelveHours);
+    const upper = Math.min(availableEnd, Number.isFinite(to) ? to : center !== undefined
+      ? center + twelveHours : demo ? Date.parse(result.replayEnd ?? result.end) : availableEnd);
+    if (!recent && lower > upper) {
       error.value = "导航时间窗超出当前产线数据范围";
       return;
     }
-    const ov = { ...result, start:new Date(lower).toISOString(),end:new Date(upper).toISOString(),devices: readable,
-      alerts: result.alerts.filter(a => codes.has(a.deviceCode) && Date.parse(a.occurredAt)>=lower && Date.parse(a.occurredAt)<=upper) };
+    const loaded = await Promise.all(readable.map(async device => {
+      const points = recent
+        ? await getRecentTelemetry(device.code, "replay", controller.signal)
+        : await getHistory(device.code, { from: new Date(lower).toISOString(), to: new Date(upper).toISOString() }, controller.signal, force);
+      return [device.code, points] as const;
+    }));
     if (controller.signal.aborted) return;
+    const times = [...new Set(loaded.flatMap(([, points]) => points.map(point => Date.parse(point.time))))]
+      .filter(Number.isFinite).sort((a, b) => a - b);
+    if (times.length === 0) {
+      error.value = "该时段没有可回放的采样。";
+      return;
+    }
+    historyByCode.value = Object.fromEntries(loaded.map(([code, points]) => {
+      const each = new Map(points.map(point => [Date.parse(point.time), point]));
+      return [code, times.map(time => each.get(time) ?? { time: new Date(time).toISOString(), values: {} })];
+    }));
+    const first = times[0];
+    const last = times[times.length - 1];
+    const ov = {
+      ...result, start: new Date(first).toISOString(), end: new Date(last).toISOString(), devices: readable,
+      alerts: result.alerts.filter(alert => codes.has(alert.deviceCode) &&
+        Date.parse(alert.occurredAt) >= first && Date.parse(alert.occurredAt) <= last),
+    };
     overview.value = ov;
-    const entries = await Promise.all(
-      ov.devices.map(async (device) => {
-        const pts = await getHistory(device.code, { from: ov.start, to: ov.end }, controller.signal, force);
-        return [device.code, pts] as const;
-      }),
-    );
-    if (controller.signal.aborted) return;
-    historyByCode.value = Object.fromEntries(entries);
-
-    // Initialize selection from query or highest-priority incident
-    const queryAlertId = typeof route.query.alert === "string" ? route.query.alert : "";
-    const queryDevice = typeof route.query.device === "string" ? route.query.device : "";
-    const targetAlert = ov.alerts.find((a) => a.id === queryAlertId) ?? ov.alerts.find((a) => a.id === "ALM-002") ?? ov.alerts[0];
-
-    if (queryDevice && ov.devices.some((d) => d.code === queryDevice)) {
-      selectedCode.value = queryDevice;
-    } else if (targetAlert) {
-      selectedCode.value = targetAlert.deviceCode;
-      const idx = alertFrameIndex(targetAlert);
-      frameIndex.value = Math.max(0, idx);
-    } else if (ov.devices[0]) {
-      selectedCode.value = ov.devices[0].code;
-      frameIndex.value = Math.max(0, Math.floor((entries[0]?.[1].length ?? 1) * 0.85));
-    }
-
-    const initial = ov.devices.find(d => d.code === selectedCode.value);
-    if (initial) {
-      const focusMetric = initial.metrics.find(metric=>metric.key===route.query.metric)?.key ??
-        (targetAlert?.deviceCode === initial.code ? targetAlert.metric : initial.metrics[0]?.key);
-      leftChannelId.value = initial.code + ':' + (focusMetric ?? '');
-      const counterpart = initial.code === 'RHF-01' ? 'IDF-01:rpm' : initial.code === 'IDF-01' ? 'RHF-01:temperature' : '';
-      const other = initial.metrics.find(m => m.key !== focusMetric);
-      const comparison = typeof route.query.compare === "string" ? channelOptions.value.find(item=>item.id===route.query.compare)?.id : undefined;
-      rightChannelId.value = comparison ?? (counterpart && hasDev(counterpart.split(':')[0]) ? counterpart : other ? initial.code + ':' + other.key : '');
-    }
-    const jumpTo = typeof route.query.at === "string" ? Date.parse(route.query.at) : from;
+    const targetAlert = queryAlert ?? (!recent && demo ? ov.alerts.find(alert => alert.id === "ALM-002") : undefined);
+    selectedCode.value = codes.has(queryDevice) ? queryDevice : targetAlert?.deviceCode ?? readable[0]?.code ?? "";
+    frameIndex.value = recent ? Math.max(0, timeline.value.length - 1) : 0;
+    const jumpTo = Number.isFinite(at) ? at : targetAlert ? Date.parse(targetAlert.occurredAt) : from;
     if (Number.isFinite(jumpTo)) {
-      const target=timeline.value.findIndex(value=>Date.parse(value)>=jumpTo);
-      frameIndex.value=target<0 ? Math.max(0,timeline.value.length-1) : target;
+      const target = times.findIndex(time => time >= jumpTo);
+      frameIndex.value = target < 0 ? times.length - 1 : target;
+    }
+    const initial = ov.devices.find(device => device.code === selectedCode.value);
+    if (initial) {
+      const focusMetric = initial.metrics.find(metric => metric.key === route.query.metric)?.key ??
+        (targetAlert?.deviceCode === initial.code ? targetAlert.metric : initial.metrics[0]?.key);
+      leftChannelId.value = initial.code + ":" + (focusMetric ?? "");
+      const counterpart = initial.code === "RHF-01" ? "IDF-01:rpm" : initial.code === "IDF-01" ? "RHF-01:temperature" : "";
+      const other = initial.metrics.find(metric => metric.key !== focusMetric);
+      const comparison = typeof route.query.compare === "string"
+        ? channelOptions.value.find(item => item.id === route.query.compare)?.id : undefined;
+      rightChannelId.value = comparison ?? (counterpart && hasDev(counterpart.split(":")[0])
+        ? counterpart : other ? initial.code + ":" + other.key : "");
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorMessage(cause);
@@ -720,8 +747,26 @@ async function loadAll(force = false) {
   }
 }
 
-onMounted(() => void loadAll());
+watch(() => route.fullPath, () => { if (route.path === "/replay") void loadAll(); });
+onMounted(() => {
+  void loadAll();
+  refreshTimer = setInterval(async () => {
+    if (document.hidden || !latestMode.value || loading.value || playing.value || frameIndex.value < timeline.value.length - 1) return;
+    const lastSeen = overview.value?.liveEnd;
+    const refreshRoute = route.fullPath;
+    try {
+      const fresh = await getOverview(true, "replay");
+      if (route.fullPath === refreshRoute && !playing.value && !loading.value &&
+          frameIndex.value === timeline.value.length - 1 && fresh.liveEnd && fresh.liveEnd !== lastSeen) {
+        void loadAll(false, fresh);
+      }
+    } catch {
+      // Continue showing the current playable window until the next refresh.
+    }
+  }, 30_000);
+});
 onUnmounted(() => {
+  clearInterval(refreshTimer);
   pause();
   loadController?.abort();
 });
@@ -755,6 +800,8 @@ onUnmounted(() => {
   box-shadow: 0 3px 12px #243a4f18;
 }
 .theater-head.is-breached { --focus-figure: #ffd1aa; }
+.replay-source { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; font-size: 13px; }
+.replay-source a, .replay-source button { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: var(--radius-control); padding: 4px 9px; font: inherit; cursor: pointer; }
 .theater-top {
   display: flex;
   flex-wrap: wrap;

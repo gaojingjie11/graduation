@@ -1,11 +1,28 @@
 package thesis
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func TestScopedWorkorderDeniesCrossDevicePermission(t *testing.T) {
+	access := Access{Granular: true, Devices: map[string]DeviceAccess{
+		"IDF-01": {Permissions: []string{UseAnalysis, ReadWorkorders}},
+		"RHF-02": {Permissions: []string{UseAnalysis}},
+		"CLP-01": {Permissions: []string{ReadWorkorders}},
+	}}
+	accounts := &Accounts{}
+	for _, code := range []string{"RHF-02", "CLP-01"} {
+		_, err := accounts.ActionRecords(context.Background(), "viewer", access, "workorders", code, true)
+		if !errors.Is(err, ErrActionDenied) {
+			t.Fatalf("expected denied scoped lookup for %s, got %v", code, err)
+		}
+	}
+}
 
 func TestAgentRecordPreservesReadableFieldsWithBounds(t *testing.T) {
 	steps := make([]string, 14)

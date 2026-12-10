@@ -74,3 +74,34 @@ export function verifiedSamplingSummary(evidence: readonly Evidence[]): string |
   }
   return items.length ? ['## 已核验的采样证据', '', ...items].join('\n') : undefined;
 }
+
+export function replaySamplingSummary(evidence: readonly Evidence[]) {
+  return evidence.map(item=>{
+    const data = object(item.data);
+    if (data.kind === 'no_samples') return `- ${label(item.title)}在该窗口没有有效采样 [${item.id}]。`;
+    if (data.kind !== 'history' || data.redacted === true) {
+      return verifiedSamplingSummary([item])?.split('\n').at(-1);
+    }
+    const change = object(data.changePoint);
+    const clockAt = (value: unknown) => {
+      const ms = typeof value === 'string' ? Date.parse(value) : NaN;
+      return Number.isFinite(ms) ? new Date(ms+8*3_600_000).toISOString().slice(5,16).replace('T',' ') : '';
+    };
+    const unit = label(data.unit);
+    const value = (raw: number) => String(raw)+(unit ? ' '+unit : '');
+    const changes = [number(data.firstValue) && number(data.lastValue) &&
+      `从 ${value(data.firstValue)} 变为 ${value(data.lastValue)}`];
+    const at = clockAt(change.time);
+    if (at && number(change.delta) && change.delta!==0) {
+      changes.push(`${at} 较上一采样${change.delta<0 ? '下降' : '上升'} ${value(Number(Math.abs(change.delta).toFixed(3)))}`);
+    }
+    const firstBreach = object(data.firstBreach);
+    if (clockAt(firstBreach.time) && number(firstBreach.value)) {
+      changes.push(`${clockAt(firstBreach.time)} 首次采到越限，读数为 ${value(firstBreach.value)}`);
+    }
+    const missing = object(data.coverage).missingMinutes;
+    if (number(missing) && missing>0) changes.push(`此窗口缺测 ${Number(missing.toFixed(2))} 分钟`);
+    const detail = changes.filter(Boolean).join('。');
+    return `- **${label(item.title)}**。${detail ? detail+' ' : ''}[${item.id}]。`;
+  }).filter(Boolean);
+}

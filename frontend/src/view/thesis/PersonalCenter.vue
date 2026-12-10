@@ -6,7 +6,6 @@
     </div>
 
     <div v-else-if="profile" class="profile-grid">
-      <!-- Left Card (Primary Focus): Identity + Role & Grouped Equipment Scope -->
       <section class="profile-card scope-card" aria-labelledby="profile-name">
         <header class="identity-head">
           <div class="identity-left">
@@ -23,7 +22,6 @@
                   <el-icon><EditPen /></el-icon>
                   <span>改名</span>
                 </button>
-                <span class="cred-state"><i aria-hidden="true" />正常</span>
               </div>
               <form v-else class="name-edit-form" @submit.prevent="saveName">
                 <el-input
@@ -47,73 +45,58 @@
             </div>
           </div>
 
-          <div class="coverage-stat">
-            <span>可访问设备</span>
-            <strong class="mono">
-              <AnimatedNumber :value="profile.devices.length" :duration="300" />
-              <small>/ {{ profile.totalPlatformDevices }} 台</small>
-            </strong>
-          </div>
         </header>
 
         <div class="roles-section">
           <div class="section-head">
-            <h2>我的角色与管辖范围</h2>
+            <h2>角色与授权范围</h2>
             <RouterLink v-if="canManageSystem" to="/system" class="manage-link">
-              前往系统管理<el-icon><ArrowRight /></el-icon>
-            </RouterLink>
-            <RouterLink v-else-if="profile.devices.length" to="/device" class="manage-link">
-              打开设备总表<el-icon><ArrowRight /></el-icon>
+              管理授权<el-icon><ArrowRight /></el-icon>
             </RouterLink>
           </div>
-
-          <div v-if="roleBlocks.length" class="role-blocks">
-            <article
-              v-for="block in roleBlocks"
-              :key="block.roleId"
-              class="role-block"
-              :class="{ 'is-platform': block.isPlatform }"
-            >
-              <div class="role-block-head">
-                <div>
-                  <h3>{{ block.roleName }}</h3>
-                  <p>{{ block.capSummary }}</p>
-                </div>
-                <span class="scope-badge">{{ block.summaryBadge }}</span>
-              </div>
-
-              <div v-if="block.scopeGroups.length" class="scope-groups-grid">
-                <div v-for="grp in block.scopeGroups" :key="grp.key" class="scope-group-card">
-                  <div class="scope-group-head">
-                    <strong>{{ grp.title }}</strong>
-                    <span class="mono">{{ grp.devices.length }} 台</span>
-                  </div>
-                  <div v-if="grp.devices.length" class="scope-device-tags">
-                    <RouterLink
-                      v-for="dev in grp.devices"
-                      :key="dev.code"
-                      :to="`/device/${encodeURIComponent(dev.code)}`"
-                      class="device-tag"
-                    >
-                      {{ dev.name }}
-                    </RouterLink>
-                  </div>
-                  <p v-else class="empty-group-note">该分组当前暂无设备</p>
-                </div>
-              </div>
-            </article>
+          <div v-if="roles.length" class="roles-list">
+            <div v-for="role in roles" :key="role.id" class="role-row">
+              <strong>{{ role.name }}</strong>
+              <span>{{ role.scopes.join("、") }}</span>
+            </div>
           </div>
-
-          <p v-else class="empty-grants">当前账号暂未分配角色与设备权限。</p>
+          <p v-else class="empty-grants">当前账号尚未分配角色。</p>
         </div>
+
+        <details v-if="profile.devices.length" class="devices-section">
+          <summary>
+            <span>可访问设备 <strong>{{ profile.devices.length }} 台</strong></span>
+            <el-icon><ArrowRight /></el-icon>
+          </summary>
+          <div class="scope-groups-grid">
+            <div v-for="group in deviceGroups" :key="group.name" class="scope-group-card">
+              <div class="scope-group-head"><strong>{{ group.name }}</strong><span>{{ group.devices.length }} 台</span></div>
+              <div class="scope-device-tags">
+                <template v-for="device in group.devices" :key="device.code">
+                  <RouterLink
+                    v-if="deviceAllows(device, permission.devices)"
+                    :to="`/device/${encodeURIComponent(device.code)}`"
+                    class="device-tag"
+                  >{{ device.name }}</RouterLink>
+                  <span v-else class="device-tag">{{ device.name }}</span>
+                </template>
+              </div>
+            </div>
+          </div>
+        </details>
       </section>
 
-      <!-- Right Card (Secondary Focus): Clean Self-Service Password Update -->
-      <aside class="profile-card pwd-card" aria-labelledby="pwd-title">
-        <header class="pwd-head">
-          <h2 id="pwd-title">修改登录密码</h2>
-          <p>更新后其他已登录终端将自动下线</p>
-        </header>
+      <aside class="profile-settings">
+        <ProfileAlertEmail />
+        <details class="profile-card pwd-card" open>
+          <summary>
+            <span>
+              <strong>登录与密码</strong>
+              <span class="pwd-summary">最多同时登录 3 个会话</span>
+            </span>
+            <el-icon><ArrowRight /></el-icon>
+          </summary>
+          <p class="pwd-summary">修改密码后，其他已登录会话需要重新登录。</p>
 
         <form class="pwd-form" @submit.prevent="submitPassword">
           <el-alert v-if="pwdError" :title="pwdError" type="error" :closable="false" show-icon />
@@ -186,6 +169,7 @@
             {{ pwdSaving ? "正在更新…" : "更新密码" }}
           </button>
         </form>
+        </details>
       </aside>
     </div>
   </section>
@@ -196,32 +180,17 @@ import { ArrowRight, EditPen } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { computed, nextTick, onMounted, ref } from "vue";
 import {
+  deviceAllows,
   errorMessage,
   getProfile,
   permission,
   updatePersonalName,
   updatePersonalPassword,
   type Device,
-  type ProfileGrant,
   type UserProfile,
 } from "../../api/thesis";
-import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
+import ProfileAlertEmail from "./ProfileAlertEmail.vue";
 import ProfileAvatar from "./ProfileAvatar.vue";
-
-interface ScopeGroupItem {
-  key: string;
-  title: string;
-  devices: Device[];
-}
-
-interface RoleBlock {
-  roleId: string;
-  roleName: string;
-  isPlatform: boolean;
-  capSummary: string;
-  summaryBadge: string;
-  scopeGroups: ScopeGroupItem[];
-}
 
 const profile = ref<UserProfile>();
 const loading = ref(false);
@@ -290,104 +259,27 @@ const pwdStrength = computed(() => {
 });
 const strengthText = computed(() => ["", "基础", "良好", "较高"][pwdStrength.value]);
 
-function cleanCapLabel(name: string): string {
-  return name.replace("与工况", "").replace("运维手册检索", "手册检索");
-}
-
-const roleBlocks = computed<RoleBlock[]>(() => {
-  const data = profile.value;
-  if (!data) return [];
-
-  const permNameMap = new Map(data.permissionCatalog.map((p) => [p.id, cleanCapLabel(p.name)]));
-  const deviceByCode = new Map(data.devices.map((d) => [d.code, d]));
-  const grouped = new Map<string, ProfileGrant[]>();
-
-  for (const g of data.grants) {
-    const list = grouped.get(g.roleId);
-    if (list) list.push(g);
-    else grouped.set(g.roleId, [g]);
+const roles = computed(() => {
+  const grouped = new Map<string, { id: string; name: string; scopes: string[] }>();
+  for (const grant of profile.value?.grants ?? []) {
+    const entry = grouped.get(grant.roleId) ?? { id: grant.roleId, name: grant.roleName, scopes: [] };
+    const scope = grant.groupId ? (grant.groupName || "已授权分组")
+      : grant.deviceCode ? (grant.deviceName || "已授权单机") : "平台级";
+    if (!entry.scopes.includes(scope)) entry.scopes.push(scope);
+    grouped.set(grant.roleId, entry);
   }
+  return [...grouped.values()];
+});
 
-  const blocks: RoleBlock[] = [];
-
-  for (const [roleId, grants] of grouped.entries()) {
-    const first = grants[0];
-    if (roleId === "administrator") {
-      blocks.push({
-        roleId,
-        roleName: first.roleName,
-        isPlatform: true,
-        capSummary: "负责全平台账号、设备分组与角色权限配置",
-        summaryBadge: "全平台",
-        scopeGroups: [],
-      });
-      continue;
-    }
-
-    const capNames = first.permissions
-      .filter((id) => id !== permission.manage)
-      .map((id) => permNameMap.get(id) ?? id);
-    const capSummary = capNames.length ? `可用能力：${capNames.join(" · ")}` : "基础访问权限";
-
-    const scopeGroups: ScopeGroupItem[] = [];
-    const seenGroups = new Set<string>();
-    const directDevices: Device[] = [];
-    const coveredCodes = new Set<string>();
-
-    for (const g of grants) {
-      if (g.groupId && !seenGroups.has(g.groupId)) {
-        seenGroups.add(g.groupId);
-        const members = data.devices.filter((d) => d.group?.id === g.groupId);
-        members.forEach((d) => coveredCodes.add(d.code));
-        scopeGroups.push({
-          key: `g:${g.groupId}`,
-          title: g.groupName || g.groupId,
-          devices: members,
-        });
-      } else if (!g.groupId && g.deviceCode) {
-        const found = deviceByCode.get(g.deviceCode) ?? {
-          code: g.deviceCode,
-          name: g.deviceName || g.deviceCode,
-          area: "",
-          type: "",
-          status: "normal",
-          metrics: [],
-          latest: {},
-          updatedAt: "",
-        };
-        if (!directDevices.some((d) => d.code === found.code)) {
-          directDevices.push(found);
-          coveredCodes.add(found.code);
-        }
-      }
-    }
-
-    if (directDevices.length) {
-      scopeGroups.push({
-        key: "direct",
-        title: scopeGroups.length ? "单机补充授权" : "指定授权设备",
-        devices: directDevices,
-      });
-    }
-
-    const groupCount = seenGroups.size;
-    const summaryBadge =
-      groupCount > 0
-        ? `覆盖 ${groupCount} 组 · ${coveredCodes.size} 台`
-        : `${coveredCodes.size} 台设备`;
-
-    blocks.push({
-      roleId,
-      roleName: first.roleName,
-      isPlatform: false,
-      capSummary,
-      summaryBadge,
-      scopeGroups,
-    });
+const deviceGroups = computed(() => {
+  const grouped = new Map<string, Device[]>();
+  for (const device of profile.value?.devices ?? []) {
+    const name = device.group?.name || "未分组";
+    const devices = grouped.get(name) ?? [];
+    devices.push(device);
+    grouped.set(name, devices);
   }
-
-  blocks.sort((a, b) => Number(b.isPlatform) - Number(a.isPlatform));
-  return blocks;
+  return [...grouped].map(([name, devices]) => ({ name, devices }));
 });
 
 async function load() {
@@ -430,7 +322,7 @@ async function submitPassword() {
     currentPassword.value = "";
     newPassword.value = "";
     confirmPassword.value = "";
-    pwdSuccess.value = "密码已更新，当前窗口已自动续期";
+    pwdSuccess.value = "密码已更新，当前会话继续有效";
     ElMessage.success("密码修改成功");
   } catch (cause) {
     pwdError.value = errorMessage(cause);
@@ -451,7 +343,7 @@ onMounted(load);
 
 .profile-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(330px, 1fr);
   gap: 18px;
   align-items: start;
   width: 100%;
@@ -475,286 +367,64 @@ onMounted(load);
   font-size: 14px;
 }
 
-/* ==================== Left Card: Identity + Role Scope ==================== */
-.identity-head {
+.identity-head, .identity-title, .name-edit-form, .section-head, .role-row, .scope-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.identity-left { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.identity-head { padding-bottom: 18px; }
+.identity-title h1 { margin: 0; color: var(--ink); font-size: clamp(20px, 2vw, 26px); overflow-wrap: anywhere; }
+.edit-name-btn, .device-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  color: var(--muted);
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 13px;
+}
+.edit-name-btn { cursor: pointer; }
+.edit-name-btn:hover, a.device-tag:hover { color: var(--accent); }
+.name-edit-input { max-width: 180px; }
+.identity-account, .empty-grants { margin: 5px 0 0; color: var(--muted); font-size: 14px; }
+.roles-section, .devices-section { border-top: 1px solid var(--border); padding-top: 16px; }
+.section-head, .role-row, .scope-group-head { justify-content: space-between; }
+.section-head h2 { margin: 0; font-size: 17px; }
+.manage-link { color: var(--accent); font-size: 14px; display: inline-flex; align-items: center; gap: 3px; }
+.roles-list { display: grid; gap: 8px; margin-top: 12px; }
+.role-row { background: var(--inset); border-radius: var(--radius-control); padding: 10px 12px; font-size: 14px; }
+.role-row > span { color: var(--muted); }
+.devices-section { margin-top: 16px; }
+.devices-section summary, .pwd-card summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px 24px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.identity-left {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-}
-
-.identity-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.identity-title h1 {
-  margin: 0;
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-}
-
-.edit-name-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 560;
+  gap: 12px;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  list-style: none;
+  font-size: 15px;
 }
-.edit-name-btn:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.name-edit-form {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.name-edit-input {
-  width: min(210px, 55vw);
-}
-.prof-btn.compact {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-  border-radius: var(--radius-sm);
-}
-
-.cred-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--status-normal);
-}
-.cred-state i {
-  width: 7.5px;
-  height: 7.5px;
-  border-radius: 50%;
-  background: var(--status-normal);
-}
-
-.identity-account {
-  margin: 4px 0 0;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-
-.coverage-stat {
-  text-align: right;
-}
-.coverage-stat span {
-  display: block;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.coverage-stat strong {
-  display: block;
-  margin-top: 3px;
-  font-size: 25px;
-  font-weight: 720;
-  line-height: 1.1;
-  color: var(--ink);
-}
-.coverage-stat strong small {
-  margin-left: 3px;
-  font-size: 13.5px;
-  font-weight: 520;
-  color: var(--muted);
-}
-
-/* ==================== Role & Grouped Equipment Blocks ==================== */
-.roles-section {
-  margin-top: 20px;
-  display: grid;
-  gap: 14px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.section-head h2 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 680;
-}
-
-.manage-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--accent);
-}
-.manage-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.role-blocks {
-  display: grid;
-  gap: 14px;
-}
-
-.role-block {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-raised);
-  padding: 16px 18px;
-  display: grid;
-  gap: 14px;
-}
-
-.role-block.is-platform {
-  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
-}
-
-.role-block-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-}
-
-.role-block-head h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 680;
-  color: var(--ink);
-}
-.role-block.is-platform .role-block-head h3 {
-  color: var(--accent);
-}
-
-.role-block-head p {
-  margin: 4px 0 0;
-  font-size: 13.5px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.scope-badge {
-  flex: none;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--ink);
-}
-
-.scope-groups-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-  gap: 12px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.scope-group-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  padding: 12px 14px;
-  display: grid;
-  align-content: start;
-  gap: 10px;
-}
-
-.scope-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.scope-group-head strong {
-  font-size: 14.5px;
-  font-weight: 660;
-}
-.scope-group-head span {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.scope-device-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.device-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 9px;
-  border-radius: 6px;
-  background: var(--surface-raised);
-  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 540;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
-}
-.device-tag:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.empty-group-note,
-.empty-grants {
-  margin: 0;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-
-/* ==================== Right Card: Clean Password Form ==================== */
-.pwd-head {
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
-}
-.pwd-head h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 680;
-}
-.pwd-head p {
-  margin: 5px 0 0;
-  font-size: 13.5px;
-  color: var(--muted);
-}
+summary::-webkit-details-marker { display: none; }
+summary .el-icon { color: var(--muted); transition: transform 180ms ease; }
+details[open] > summary .el-icon { transform: rotate(90deg); }
+.devices-section summary strong { margin-left: 5px; color: var(--accent); }
+.scope-groups-grid { display: grid; gap: 10px; margin-top: 12px; }
+.scope-group-card { padding: 10px 12px; background: var(--inset); border-radius: var(--radius-control); }
+.scope-group-head { font-size: 14px; }
+.scope-group-head span { color: var(--muted); }
+.scope-device-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.device-tag { background: var(--surface); color: var(--ink); }
+.profile-settings { min-width: 0; display: grid; gap: 14px; }
+.pwd-card { padding: 17px 24px; }
+.pwd-card summary strong { display: block; font-size: 17px; }
+.pwd-summary { display: block; color: var(--muted); font-size: 14px; margin: 5px 0 0; }
+.pwd-card[open] > p { margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) { summary .el-icon { transition: none; } }
 
 .pwd-form {
   display: grid;

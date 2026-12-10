@@ -109,13 +109,13 @@
       </nav>
 
       <div v-if="hasPermission(permission.alarms)" class="stage-incident">
-        <h2>最近告警</h2>
+        <h2>未关闭告警</h2>
         <RouterLink v-if="latestAlert" :to="`/alerts/${encodeURIComponent(latestAlert.id)}`" class="stage-incident-link">
           <span class="signal" :class="latestAlert.severity">{{ latestAlert.title }}</span>
           <el-icon><ArrowRight /></el-icon>
         </RouterLink>
         <time v-if="latestAlert" class="mono" :datetime="latestAlert.occurredAt">{{ formatTick(Date.parse(latestAlert.occurredAt)) }} · {{ latestAlert.deviceName }}</time>
-        <p v-else>该采样时刻前暂无告警</p>
+        <p v-else>该采样时刻前暂无未关闭告警</p>
       </div>
     </section>
 

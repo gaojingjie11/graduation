@@ -54,6 +54,10 @@ export interface Overview {
   workshop: string;
   start: string;
   end: string;
+  replayEnd?: string;
+  liveStart?: string;
+  liveEnd?: string;
+  latestReadUnavailable?: boolean;
   sampleMinutes: number;
   sampleCount: number;
   deviceCount: number;
@@ -72,9 +76,9 @@ interface Response<T> {
 const sessionKey = "industrial-thesis-session";
 export const readToken = () => sessionStorage.getItem(sessionKey);
 export interface Session {
+  granularAccess?: boolean;
   username: string;
   name: string;
-  mustChangePassword: boolean;
   permissions: string[];
   accessRevision: number;
 }
@@ -96,11 +100,26 @@ export const permission = {
   assets: "assets.read",
   telemetry: "telemetry.read",
   alarms: "alarms.read",
+  alarmClose: "alarms.manage",
   analysis: "analysis.use",
   knowledge: "knowledge.read",
   knowledgeL2: "knowledge.l2",
   knowledgeL3: "knowledge.l3",
   workorders: "workorder.manage",
+  overview: "page.overview",
+  board: "page.board",
+  devices: "page.devices",
+  trends: "page.trends",
+  replay: "page.replay",
+  workorderRead: "workorder.read",
+  noticeRead: "notice.read",
+  noticePublish: "notice.publish",
+  accessRequest: "access.request",
+  operations: "operations.use",
+  security: "security.read",
+  sandbox: "security.sandbox",
+  audit: "audit.read",
+  auditExport: "audit.export",
   manage: "access.manage",
 } as const;
 
@@ -146,6 +165,14 @@ const request = createRequest("/api/thesis", () => {
   const token = readToken();
   return token ? `Bearer ${token}` : "";
 }, 10_000);
+
+export async function logoutSession() {
+  try {
+    if (readToken()) await request.delete("/session");
+  } finally {
+    clearToken();
+  }
+}
 
 request.interceptors.response.use(undefined, (error: unknown) => {
   if (isAxiosError(error) && error.response?.status === 401 && error.config?.url !== "/login") {
@@ -219,10 +246,25 @@ async function get<T>(path: string, params?: Record<string, string>, signal?: Ab
   return response.data.data;
 }
 
+export interface LiveSamplingStatus {
+  enabled: boolean;
+  lastAt?: string;
+  error?: string;
+}
+export const getLiveSampling = () => get<LiveSamplingStatus>("/live-sampling");
+export async function setLiveSampling(enabled: boolean) {
+  const response = await request.put<Response<LiveSamplingStatus>>("/live-sampling", { enabled });
+  const store = currentCache();
+  delete store.overview;
+  delete store.devices;
+  delete store.alerts;
+  return response.data.data;
+}
+
 export interface AccessPermission { id: string; name: string; description: string; scope: "device" | "platform" }
-export interface AccessRole { id: string; name: string; permissions: string[]; builtIn?: boolean }
+export interface AccessRole { scope?: "platform" | "device"; id: string; name: string; permissions: string[]; builtIn?: boolean }
 export interface RoleGrant { id?: string; roleId: string; groupId?: string; deviceCode?: string }
-export interface AccessUser { username: string; name: string; enabled: boolean; mustChangePassword?: boolean; grants: RoleGrant[] }
+export interface AccessUser { username: string; name: string; enabled: boolean; grants: RoleGrant[] }
 export interface AccessSettings {
   permissions: AccessPermission[];
   groups: { id: string; name: string }[];
@@ -233,6 +275,24 @@ export interface AccessSettings {
 }
 
 export const getAccessSettings = () => get<AccessSettings>("/access");
+export interface AccessDraftActor {
+  attributes: string[];
+  resources: string[];
+  locked: { title: string; missing: string[] }[];
+}
+export interface AccessDraftView {
+  permissions: string[];
+  actors: Record<string, AccessDraftActor>;
+}
+export interface AccessDraftPreview extends AccessDraftView {
+  revision: number;
+  before?: AccessDraftView;
+}
+export async function previewAccess(username: string, grants: RoleGrant[], signal?: AbortSignal) {
+  const response = await request.post<Response<AccessDraftPreview>>("/access/preview", { username, grants }, { signal });
+  return response.data.data;
+}
+
 export const saveAccessGroup = (id: string, name: string, create: boolean) => create
   ? request.post("/access/groups", { id, name })
   : request.put(`/access/groups/${encodeURIComponent(id)}`, { name });
@@ -243,12 +303,8 @@ export const saveAccessRole = (role: AccessRole, create: boolean) => create
   ? request.post("/access/roles", role)
   : request.put(`/access/roles/${encodeURIComponent(role.id)}`, role);
 export const deleteAccessRole = (id: string) => request.delete(`/access/roles/${encodeURIComponent(id)}`);
-export async function resetAccessPassword(username: string) {
-  const response = await request.post<Response<{ temporaryPassword: string }>>(
-    `/access/users/${encodeURIComponent(username)}/reset-password`,
-  );
-  return response.data.data.temporaryPassword;
-}
+export const resetAccessPassword = (username: string, password: string) =>
+  request.post(`/access/users/${encodeURIComponent(username)}/reset-password`, { password });
 export interface ProfileGrant {
   id: string;
   roleId: string;
@@ -273,6 +329,20 @@ export interface UserProfile {
 
 export const getProfile = () => get<UserProfile>("/profile");
 
+export interface AlertEmailSettings {
+  available: boolean;
+  email: string;
+  enabled: boolean;
+  pendingEmail: string;
+}
+
+export const getAlertEmailSettings = () => get<AlertEmailSettings>("/profile/alert-email");
+export const requestAlertEmailCode = (email: string) => request.post("/profile/alert-email/verification", { email });
+export const verifyAlertEmail = (code: string) => request.post("/profile/alert-email/confirm", { code });
+export const setAlertEmailEnabled = (enabled: boolean) => request.put("/profile/alert-email", { enabled });
+export const unbindAlertEmail = () => request.delete("/profile/alert-email");
+
+
 export async function updatePersonalName(name: string): Promise<string> {
   const response = await request.put<Response<{ name: string }>>("/profile/name", { name });
   const updated = response.data.data.name;
@@ -294,17 +364,36 @@ export async function updatePersonalPassword(currentPassword: string, newPasswor
   await getSession(true);
 }
 
-export const changeTemporaryPassword = (password: string) => request.put("/session/password", { password });
 export const saveAccessUser = (user: AccessUser, password?: string) => password === undefined
   ? request.put(`/access/users/${encodeURIComponent(user.username)}`, user)
   : request.post("/access/users", { ...user, password });
 
 export const pagePermissions: Record<string, string> = {
-  homePage: permission.assets, device: permission.assets, visualization: permission.assets,
-  replay: permission.telemetry, dataCenter: permission.telemetry, alerts: permission.alarms,
-  agent: permission.analysis, system: permission.manage, security: permission.manage, "audit-bench": permission.manage,
+  homePage: permission.overview,
+  device: permission.devices,
+  visualization: permission.board,
+  replay: permission.replay,
+  dataCenter: permission.trends,
+  alerts: permission.alarms,
+  agent: permission.analysis,
+  operations: permission.operations,
+  system: permission.manage,
+  security: permission.security,
+  "audit-bench": permission.audit,
 };
-export const pagePermission = (path: string) => pagePermissions[path.split("/")[1]];
+const legacyPagePermissions: Record<string, string> = {
+  ...pagePermissions,
+  homePage: permission.assets,
+  device: permission.assets,
+  visualization: permission.assets,
+  replay: permission.telemetry,
+  dataCenter: permission.telemetry,
+  operations: "",
+  security: permission.manage,
+  "audit-bench": permission.manage,
+};
+export const pagePermission = (path: string, granularAccess = activeSession.value?.granularAccess) =>
+  (granularAccess ? pagePermissions : legacyPagePermissions)[path.split("/")[1]];
 
 export const getSession = (force = false) => {
   const store = currentCache();
@@ -332,17 +421,11 @@ export const getSession = (force = false) => {
   return check;
 };
 
-export const getOverview = (force = false) => {
+export const getOverview = (force = false, surface = "overview") => {
+  if (surface !== "overview") return get<Overview>("/overview", { surface });
   const store = currentCache();
   if (force || !store.overview) {
     const pending: Promise<Overview> = get<Overview>("/overview")
-      .then((data) => {
-        if (store.overview === pending) {
-          store.devices = Promise.resolve(data.devices);
-          store.alerts = Promise.resolve(data.alerts);
-        }
-        return data;
-      })
       .catch((err) => {
         if (store.overview === pending) delete store.overview;
         throw err;
@@ -354,9 +437,6 @@ export const getOverview = (force = false) => {
 
 export const getDevices = (force = false) => {
   const store = currentCache();
-  if (!force && store.overview) {
-    return store.overview.then((data) => data.devices);
-  }
   if (force || !store.devices) {
     store.devices = get<Device[]>("/devices").catch((err) => {
       if (store.devices) delete store.devices;
@@ -368,9 +448,6 @@ export const getDevices = (force = false) => {
 
 export const getAlerts = (force = false) => {
   const store = currentCache();
-  if (!force && store.overview) {
-    return store.overview.then((data) => data.alerts);
-  }
   if (force || !store.alerts) {
     store.alerts = get<Alert[]>("/alerts").catch((err) => {
       if (store.alerts) delete store.alerts;
@@ -382,6 +459,9 @@ export const getAlerts = (force = false) => {
 
 export const getAlert = (id: string, signal?: AbortSignal) =>
   get<Alert>(`/alerts/${encodeURIComponent(id)}`, undefined, signal);
+export const getRecentTelemetry = (code: string, surface: "ledger" | "replay", signal: AbortSignal) =>
+  get<Point[]>(`/devices/${encodeURIComponent(code)}/recent`, { surface }, signal);
+
 export const getHistory = async (
   code: string,
   range: { from: string; to: string },

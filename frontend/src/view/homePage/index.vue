@@ -12,7 +12,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import LineAtlas from "./LineAtlas.vue";
 import { errorMessage, getOverview } from "../../api/thesis";
 import type { Overview } from "../../api/thesis";
@@ -20,6 +20,21 @@ import type { Overview } from "../../api/thesis";
 const overview = ref<Overview>();
 const busy = ref(false);
 const error = ref("");
+
+let poll: ReturnType<typeof setInterval> | undefined;
+let refreshing = false;
+async function refreshOverview() {
+  if (document.hidden || refreshing || busy.value) return;
+  refreshing = true;
+  try {
+    const next = await getOverview(true);
+    if (next.end !== overview.value?.end || next.alertCount !== overview.value?.alertCount) overview.value = next;
+  } catch {
+    // Keep the last confirmed snapshot until the next refresh.
+  } finally {
+    refreshing = false;
+  }
+}
 
 async function load(force = false) {
   busy.value = true;
@@ -33,7 +48,15 @@ async function load(force = false) {
   }
 }
 
-onMounted(() => load());
+onMounted(() => {
+  void load();
+  poll = setInterval(refreshOverview, 30_000);
+  window.addEventListener("thesis-sampling-updated", refreshOverview);
+});
+onUnmounted(() => {
+  clearInterval(poll);
+  window.removeEventListener("thesis-sampling-updated", refreshOverview);
+});
 </script>
 
 <style scoped>

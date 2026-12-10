@@ -1,14 +1,12 @@
 <template>
   <section class="admin-page" aria-label="系统管理" v-loading="loading">
-    <!-- Top Bar: Identical 36px Horizontal Center Axis on Left & Right -->
-    <header class="admin-topbar">
-      <div class="admin-switch" role="tablist" aria-label="系统管理视图">
+    <header class="workspace-toolbar">
+      <div class="workspace-tabs" role="group" aria-label="系统管理视图">
         <button
           v-for="item in navTabs"
           :key="item.key"
           type="button"
-          role="tab"
-          :aria-selected="tab === item.key"
+          :aria-pressed="tab === item.key"
           @click="tab = item.key"
         >
           <span>{{ item.label }}</span>
@@ -40,6 +38,8 @@
         </button>
       </div>
     </header>
+
+    <LiveSamplingControl class="sampling-admin" />
 
     <div v-if="error" class="surface-sheet admin-error" role="alert">
       <span>{{ error }}</span>
@@ -255,10 +255,7 @@
               <thead>
                 <tr>
                   <th scope="col" class="role-column">角色</th>
-                  <th v-for="cap in devicePermissions" :key="cap.id" scope="col" class="role-capability" :title="cap.description">
-                    {{ capabilityTitles[cap.id] ?? cap.name }}
-                  </th>
-                  <th scope="col" class="role-narrow">功能权限</th>
+                  <th scope="col">权限板块</th>
                   <th scope="col" class="role-count">关联账号</th>
                   <th scope="col" class="role-actions">操作</th>
                 </tr>
@@ -271,22 +268,9 @@
                     <em v-if="role.builtIn" class="builtin-tag">内置</em>
                   </div>
                 </td>
-                <td v-if="role.id === 'administrator'" :colspan="devicePermissions.length" class="role-capability platform-role">
-                  账号、分组及角色管理
-                </td>
-                <template v-else>
-                  <td v-for="cap in devicePermissions" :key="cap.id" class="role-capability">
-                    <span v-if="role.permissions.includes(cap.id)" class="capability-enabled" :aria-label="'已启用 '+cap.name">
-                      <el-icon><Check /></el-icon>
-                    </span>
-                    <span v-else class="capability-disabled" :aria-label="'未启用 '+cap.name">–</span>
-                  </td>
-                </template>
-                <td class="role-capabilities role-narrow">
-                  <span v-if="role.id === 'administrator'">全平台管理（账号、角色、加密与审计）</span>
-                  <template v-else>
-                    <span v-for="cap in enabledRoleCapabilities(role)" :key="cap.id">{{ permissionDisplay(cap).short }}</span>
-                  </template>
+                <td class="role-scope-summary">
+                  <span v-for="item in roleSummary(role)" :key="item.title">{{ item.title }} · {{ item.count }} 项</span>
+                  <span v-if="!role.permissions.length" class="muted-text">未选权限</span>
                 </td>
                 <td class="role-count mono">{{ roleUsers.get(role.id) ?? 0 }}</td>
                 <td class="role-actions">
@@ -301,7 +285,7 @@
                 </td>
               </tr>
                 <tr v-if="!filteredRoles.length">
-                  <td :colspan="devicePermissions.length + 4" class="empty-cell">没有匹配的角色记录</td>
+                  <td colspan="4" class="empty-cell">没有匹配的角色记录</td>
                 </tr>
               </tbody>
             </table>
@@ -383,12 +367,12 @@
             <div class="drawer-sec-head">
               <div>
                 <strong>角色与设备范围</strong>
-                <small>将角色绑定到设备组或单台设备</small>
+                <small>同一台设备上的多条授权会合并。单台授权只覆盖选中的设备。</small>
               </div>
               <button
                 type="button"
                 class="sys-btn compact-btn"
-                @click="modal.entries.push({ roleId: assignableRoles[0]?.id ?? '', scope: defaultScopeOption })"
+                @click="modal.entries.push({ roleId: '', scope: '' })"
               >
                 <el-icon><Plus /></el-icon>添加授权
               </button>
@@ -406,11 +390,12 @@
                 class="drawer-grant-item"
                 :class="{ 'is-dup': modalDuplicateSet.has(idx) }"
               >
-                <el-select v-model="entry.roleId" placeholder="选择角色">
+                <el-select v-model="entry.roleId" placeholder="选择角色" @change="fitGrantScope(entry)">
                   <el-option v-for="r in assignableRoles" :key="r.id" :label="r.name" :value="r.id" />
                 </el-select>
 
-                <el-select v-model="entry.scope" placeholder="选择生效范围">
+                <div v-if="entry.scope === 'platform'" class="scope-note">全平台</div>
+                <el-select v-else v-model="entry.scope" placeholder="选择生效范围" :disabled="!entry.roleId">
                   <el-option-group label="按设备组授权">
                     <el-option v-for="g in groups" :key="g.id" :label="`${g.name}（${groupMembers(g.id).length} 台）`" :value="'g:' + g.id" />
                   </el-option-group>
@@ -435,6 +420,59 @@
             <p v-if="modalDuplicateSet.size" class="dup-msg" role="status">
               存在重复的「角色 + 范围」组合，请移除重复项。
             </p>
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-sec-head">
+              <div>
+                <strong>生效范围预览</strong>
+                <small>随当前草稿更新，保存前可核对设备及授权来源。</small>
+              </div>
+            </div>
+            <p v-if="!modal.enabled" class="scope-note">账号停用后无法访问工作台和 AI。</p>
+            <p v-if="draftPreview && modal.enabled" class="role-entry-preview">
+              {{ draftPages.length ? draftPages.join(" · ") : "无工作台入口" }}
+            </p>
+            <p v-if="removedPages.length" class="scope-note">将隐藏 {{ removedPages.join("、") }}。</p>
+            <dl class="scope-summary">
+              <div><dt>可查看设备</dt><dd>{{ devicePreview.length }} 台</dd></div>
+              <div><dt>可用 AI 分析</dt><dd>{{ devicePreview.filter((device) => device.analysis).length }} 台</dd></div>
+              <div><dt>AI 可读历史采样</dt><dd>{{ devicePreview.filter((device) => device.analysis && device.telemetry).length }} 台</dd></div>
+            </dl>
+            <p v-if="!devicePreview.length" class="scope-note">尚无可查看的设备。</p>
+            <ul v-else class="scope-device-list" aria-label="逐台设备的授权预览">
+              <li v-for="device in devicePreview" :key="device.code">
+                <div>
+                  <strong>{{ device.name }}</strong>
+                  <span>{{ device.sources.join('、') }}</span>
+                  <span>{{ device.workorderAccess }}</span>
+                  <span v-if="device.workorderManagers.length">创建与流转来源 · {{ device.workorderManagers.join('、') }}</span>
+                  <span v-if="device.telemetry || device.alarms">
+                    {{ [device.telemetry && "历史采样", device.alarms && "告警记录"].filter(Boolean).join(" · ") }}
+                  </span>
+                </div>
+                <span :class="{ 'scope-enabled': device.analysis }">
+                  {{ device.analysis ? (device.telemetry ? "AI 可查历史" : "AI 可用 · 无历史读权") : "无 AI 权限" }}
+                </span>
+              </li>
+            </ul>
+            <p v-if="modal.enabled && uncoveredGroups.length" class="scope-note">
+              整组未授权：{{ uncoveredGroups.join('、') }}。
+            </p>
+            <details v-if="modal.enabled && draftPreview" class="scope-crypto">
+              <summary>密文能力预览 · 当前权限版本 {{ draftPreview.revision }}</summary>
+              <div class="scope-crypto-details" v-for="(actor, key) in draftPreview.actors" :key="key">
+                <strong>{{ actorLabels[key] ?? key }}</strong>
+                <p>{{ actor.resources.length ? actor.resources.map(productText).join("、") : "没有可读取的在线密文" }}</p>
+                <p v-if="removedResources(key).length">将失去 {{ removedResources(key).join("、") }} 的读取权。</p>
+                <p v-for="chapter in actor.locked" :key="chapter.title">{{ chapter.title }} · 缺少 {{ chapter.missing.join("、") }} 的访问条件</p>
+                <details>
+                  <summary>查看派生属性</summary>
+                  <ul><li v-for="attribute in actor.attributes" :key="attribute"><code>{{ attribute }}</code></li></ul>
+                </details>
+              </div>
+            </details>
+            <p v-if="previewError" class="scope-note" role="alert">{{ previewError }}</p>
           </div>
         </template>
 
@@ -462,47 +500,53 @@
             <el-input id="r-id" v-model.trim="modal.id" :disabled="!modal.create" placeholder="如：flue_reader" />
           </div>
 
+          <div class="field-item">
+            <label for="r-scope">角色生效范围</label>
+            <el-select id="r-scope" v-model="modal.scope" :disabled="!modal.create" @change="modal.permissions = []">
+              <el-option label="设备组 / 单台设备" value="device" />
+              <el-option label="平台治理" value="platform" />
+            </el-select>
+          </div>
           <div class="drawer-section">
             <div class="drawer-sec-head">
               <div>
-                <strong>功能权限</strong>
+                <strong>工作台入口</strong>
+                <small>这里设置当前角色的权限。账号在各设备上的合并结果可到「账号授权」查看。</small>
               </div>
             </div>
-            <div v-for="cap in devicePermissions" :key="cap.id" class="drawer-cap-row">
+            <p class="role-entry-preview">{{ roleEntryPreview.join(" · ") || "未开启工作台入口" }}</p>
+          </div>
+          <section v-for="section in rolePermissionSections" :key="section.title" class="role-permission-section">
+            <header class="role-permission-head">
+              <h3>{{ section.title }}</h3>
+              <el-checkbox
+                :model-value="section.selected > 0"
+                :indeterminate="section.selected > 0 && section.selected < section.items.length"
+                :aria-label="section.title"
+                @change="setPermissionGroup(section.items.map((cap) => cap.id), Boolean($event))"
+              >已开 {{ section.selected }}/{{ section.items.length }}</el-checkbox>
+            </header>
+            <div v-for="cap in section.items" :key="cap.id" class="drawer-cap-row">
               <div>
-                <div class="cap-title-line">
-                  <strong>{{ permissionDisplay(cap).name }}</strong>
-                  <span v-if="permissionDisplay(cap).encrypted" class="cap-crypto-tag">关联密文解密</span>
-                </div>
+                <strong>{{ permissionDisplay(cap).name }}</strong>
                 <small>{{ permissionDisplay(cap).description }}</small>
               </div>
               <el-switch
                 :model-value="modal.permissions.includes(cap.id)"
                 :aria-label="permissionDisplay(cap).name"
-                :disabled="
-                  cap.id === permission.assets ||
-                  permissionBlocked(modal.permissions,cap.id)
-                "
-                @change="(val: string | number | boolean) => togglePermList(modal!.kind === 'role' ? modal!.permissions : [], cap.id, Boolean(val))"
+                @change="setRolePermission(cap.id, Boolean($event))"
               />
             </div>
-          </div>
+          </section>
         </template>
 
-        <!-- Reset Temporary Password -->
         <template v-else-if="modal.kind === 'reset-password'">
-          <p v-if="!modal.temporaryPassword" class="drawer-notice">
-            确认重置账号 <strong>{{ modal.username }}</strong> 的登录密码？重置后所有旧终端立即下线，下次须使用临时密码登录并修改新密码。
+          <p class="drawer-notice">
+            为 <strong>{{ modal.username }}</strong> 设置新的登录密码。密码立即生效，旧会话会失效。
           </p>
-          <div v-else class="temp-pwd-box">
-            <span class="temp-pwd-label">一次性临时密码（关闭后不再显示）</span>
-            <div class="temp-pwd-row">
-              <code class="mono">{{ modal.temporaryPassword }}</code>
-              <button type="button" class="sys-btn primary" @click="copyTempPassword">
-                {{ copied ? "已复制" : "一键复制" }}
-              </button>
-            </div>
-            <p v-if="copyHint" class="temp-pwd-hint">{{ copyHint }}</p>
+          <div class="field-item">
+            <label for="reset-pwd">新密码</label>
+            <el-input id="reset-pwd" v-model="modal.password" type="password" show-password autocomplete="new-password" />
           </div>
         </template>
 
@@ -515,20 +559,15 @@
         </template>
 
         <footer class="drawer-footer">
-          <template v-if="modal.kind === 'reset-password' && modal.temporaryPassword">
-            <button type="button" class="sys-btn primary" @click="drawerOpen = false">已完成记录</button>
-          </template>
-          <template v-else>
-            <button type="button" class="sys-btn" :disabled="saving" @click="drawerOpen = false">取消</button>
-            <button
-              type="submit"
-              class="sys-btn"
-              :class="modal.kind.startsWith('delete-') ? 'danger-solid' : 'primary'"
-              :disabled="saving || modalDuplicateSet.size > 0"
-            >
-              {{ saving ? "处理中…" : modalSubmitLabel }}
-            </button>
-          </template>
+          <button type="button" class="sys-btn" :disabled="saving" @click="drawerOpen = false">取消</button>
+          <button
+            type="submit"
+            class="sys-btn"
+            :class="modal.kind.startsWith('delete-') ? 'danger-solid' : 'primary'"
+            :disabled="saving || modalDuplicateSet.size > 0"
+          >
+            {{ saving ? "处理中…" : modalSubmitLabel }}
+          </button>
         </footer>
       </form>
     </el-drawer>
@@ -536,10 +575,13 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowDown, Check, Plus, Refresh, Search } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { productText } from "../../utils/productText";
+import { ArrowDown, Plus, Refresh, Search } from "@element-plus/icons-vue";
+import { ElCheckbox, ElMessage } from "element-plus";
+import "element-plus/es/components/checkbox/style/css";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { deviceLabel, groupLabel, roleLabel } from "./displayLabels";
+import LiveSamplingControl from "./LiveSamplingControl.vue";
 import { getBusinessRecords, reviewAccessRequest, type BusinessRecord } from "../../api/thesis/actions";
 import {
   activeSession,
@@ -549,13 +591,15 @@ import {
   getAccessSettings,
   getSession,
   moveAccessDevice,
+  pagePermission,
   permission,
+  previewAccess,
   resetAccessPassword,
   saveAccessGroup,
   saveAccessRole,
   saveAccessUser,
 } from "../../api/thesis";
-import type { AccessRole, AccessSettings, AccessUser, RoleGrant } from "../../api/thesis";
+import type { AccessDraftPreview, AccessRole, AccessSettings, AccessUser, RoleGrant } from "../../api/thesis";
 
 type TabKey = "users" | "groups" | "roles";
 type GrantEntry = { roleId: string; scope: string };
@@ -568,10 +612,10 @@ interface MergedRoleGrant {
 }
 
 type ModalState =
-  | { kind: "user"; create: boolean; username: string; name: string; enabled: boolean; mustChangePassword: boolean; password: string; entries: GrantEntry[] }
+  | { kind: "user"; create: boolean; username: string; name: string; enabled: boolean; password: string; entries: GrantEntry[] }
   | { kind: "group"; create: boolean; id: string; name: string }
-  | { kind: "role"; create: boolean; id: string; name: string; permissions: string[]; builtIn?: boolean }
-  | { kind: "reset-password"; username: string; temporaryPassword: string }
+  | { kind: "role"; create: boolean; id: string; name: string; scope: "device" | "platform"; permissions: string[]; builtIn?: boolean }
+  | { kind: "reset-password"; username: string; password: string }
   | { kind: "delete-role"; id: string; name: string }
   | { kind: "delete-group"; id: string; name: string };
 
@@ -613,22 +657,19 @@ const error = ref("");
 const drawerOpen = ref(false);
 const modal = ref<ModalState>();
 const modalError = ref("");
-const copied = ref(false);
-const copyHint = ref("");
 
 const groups = computed(() => settings.value?.groups ?? []);
 const totalDeviceCount = computed(() => settings.value?.devices.length ?? 0);
-const permissionCopy: Record<string, { name: string; short: string; description: string; encrypted?: boolean }> = {
+const permissionCopy: Record<string, { name: string; short: string; description: string }> = {
   [permission.assets]: {
     name: "设备查看",
     short: "设备查看",
-    description: "查看产线总览、大屏监控与设备基础运行状态。",
+    description: "显示产线总览、设备台账和大屏；设备信息按授权范围展示。",
   },
   [permission.telemetry]: {
     name: "历史数据与回放",
     short: "历史数据",
-    description: "查看历史曲线、时空回放与趋势分析；开启后自动获得对应加密采样数据的解密权限。",
-    encrypted: true,
+    description: "显示数据趋势和时空回放，允许读取授权设备的历史采样。密文读取还要通过资源策略。",
   },
   [permission.alarms]: {
     name: "告警查看",
@@ -638,7 +679,7 @@ const permissionCopy: Record<string, { name: string; short: string; description:
   [permission.analysis]: {
     name: "AI 智能分析",
     short: "AI 分析",
-    description: "使用 AI 助手对话，在当前账号的数据权限范围内自动调用分析工具。",
+    description: "使用 AI 助手对话，仅分析该角色获授权的设备。读取历史数值还需同一设备的历史采样权限。",
   },
   [permission.knowledge]: {
     name: "基础操作手册",
@@ -648,31 +689,156 @@ const permissionCopy: Record<string, { name: string; short: string; description:
   [permission.knowledgeL2]: {
     name: "故障排查手册",
     short: "故障手册",
-    description: "允许 AI 查阅加密存储的故障排查与应急手册；开启后自动获得对应文档的解密权限。",
-    encrypted: true,
+    description: "允许 AI 查阅联锁与故障排查手册。加密数值章节还需同一设备的历史采样权限。",
   },
   [permission.knowledgeL3]: {
     name: "内部工艺资料",
     short: "工艺资料",
-    description: "允许查阅高敏感级别的工艺参数与事故复盘资料。",
+    description: "允许 AI 查阅授权设备的内部工艺与事故复盘资料。",
   },
-  [permission.workorders]: {
-    name: "工单与班次通报",
-    short: "工单通报",
-    description: "新建或流转检修工单，并在所属设备分组发布班次通报。",
-  },
+
 };
-const capabilityTitles: Record<string, string> = Object.fromEntries(
-  Object.entries(permissionCopy).map(([id, item]) => [id, item.short]),
-);
 function permissionDisplay(cap: { id: string; name: string; description: string }) {
   return permissionCopy[cap.id] ?? { name: cap.name, short: cap.name, description: cap.description };
 }
-const devicePermissions = computed(() => settings.value?.permissions.filter((p) => p.scope === "device") ?? []);
 const assignableRoles = computed(() => settings.value?.roles.filter((r) => r.id !== "administrator") ?? []);
-const defaultScopeOption = computed(() =>
-  groups.value[0] ? `g:${groups.value[0].id}` : settings.value?.devices[0] ? `d:${settings.value.devices[0].code}` : "",
-);
+const sections = [
+  { title: "生产监控", ids: [permission.overview, permission.board, permission.devices, permission.trends, permission.replay] },
+  { title: "现场运维", ids: [permission.alarms, permission.alarmClose, permission.workorderRead, permission.workorders, permission.noticeRead, permission.noticePublish, permission.accessRequest] },
+  { title: "AI 分析", ids: [permission.analysis] },
+  { title: "规程资料", ids: [permission.knowledge, permission.knowledgeL2, permission.knowledgeL3] },
+  { title: "安全与治理", ids: [permission.security, permission.sandbox, permission.audit, permission.auditExport, permission.manage] },
+];
+const explicitActions = new Set<string>([permission.alarmClose, permission.workorders, permission.noticePublish, permission.accessRequest,
+  permission.sandbox, permission.auditExport, permission.manage]);
+const operationsIds = new Set<string>([permission.workorderRead, permission.workorders, permission.noticeRead, permission.noticePublish, permission.accessRequest]);
+const rolePermissionSections = computed(() => {
+  const draft = modal.value;
+  if (draft?.kind !== "role") return [];
+  const visible = settings.value?.permissions.filter((item) => item.scope === draft.scope) ?? [];
+  return sections.map(({ title, ids }) => ({
+    title,
+    items: ids.flatMap((id) => visible.filter((cap) => cap.id === id)),
+    selected: ids.filter((id) => draft.permissions.includes(id)).length,
+  })).filter((section) => section.items.length);
+});
+function roleSummary(role: AccessRole) {
+  return sections.map(({ title, ids }) => ({
+    title,
+    count: ids.filter((id) => role.permissions.includes(id)).length,
+  })).filter((item) => item.count);
+}
+function fitGrantScope(entry: GrantEntry) {
+  const role = assignableRoles.value.find((item) => item.id === entry.roleId);
+  if (role?.scope === "platform") entry.scope = "platform";
+  else if (entry.scope === "platform") entry.scope = "";
+}
+function toGrant({ roleId, scope }: GrantEntry): RoleGrant {
+  if (scope.startsWith("g:")) return { roleId, groupId: scope.slice(2) };
+  if (scope.startsWith("d:")) return { roleId, deviceCode: scope.slice(2) };
+  return { roleId };
+}
+
+const roleWorkspaces = [
+  { path: "/homePage", label: "产线总览" },
+  { path: "/device", label: "设备台账" },
+  { path: "/visualization", label: "大屏" },
+  { path: "/dataCenter", label: "数据趋势" },
+  { path: "/replay", label: "时空回放" },
+  { path: "/alerts", label: "告警中心" },
+  { path: "/agent", label: "AI 分析" },
+  { path: "/operations", label: "运维协同" },
+  { path: "/security", label: "加密与凭证" },
+  { path: "/audit-bench", label: "审计与性能" },
+  { path: "/system", label: "系统管理" },
+];
+const roleEntryPreview = computed(() => {
+  const draft = modal.value;
+  if (draft?.kind !== "role") return [];
+  return roleWorkspaces
+    .filter(({ path }) => draft.permissions.includes(pagePermission(path, true)) ||
+      (path === "/operations" && draft.permissions.some((id) => operationsIds.has(id))))
+    .map(({ label }) => label);
+});
+
+const draftPreview = ref<AccessDraftPreview>();
+const previewError = ref("");
+const actorLabels: Record<string, string> = { human: "人工会话", data: "数据专家", maintenance: "运维专家" };
+const draftPages = computed(() => roleWorkspaces
+  .filter(({ path }) => draftPreview.value?.permissions.includes(pagePermission(path, true)))
+  .map(({ label }) => label));
+const removedPages = computed(() => roleWorkspaces
+  .filter(({ path }) => draftPreview.value?.before?.permissions.includes(pagePermission(path, true)) &&
+    !draftPreview.value?.permissions.includes(pagePermission(path, true)))
+  .map(({ label }) => label));
+function removedResources(actor: string) {
+  const before = draftPreview.value?.before?.actors[actor]?.resources ?? [];
+  const now = draftPreview.value?.actors[actor]?.resources ?? [];
+  return before.filter((name) => !now.includes(name)).map(productText);
+}
+const draftGrants = computed(() => {
+  const draft = modal.value;
+  if (draft?.kind !== "user" || !draft.enabled || !activeSession.value?.granularAccess) return undefined;
+  const grants = draft.entries.filter((item) => item.roleId && item.scope).map(toGrant);
+  if (draft.username === "admin") grants.push({ roleId: "administrator" });
+  return { username: draft.create ? "" : draft.username, grants };
+});
+watch(draftGrants, (draft, _, onCleanup) => {
+  previewError.value = "";
+  draftPreview.value = undefined;
+  if (!draft) return;
+  const request = new AbortController();
+  const timer = setTimeout(async () => {
+    try {
+      const result = await previewAccess(draft.username, draft.grants, request.signal);
+      if (!request.signal.aborted) draftPreview.value = result;
+    } catch (cause) {
+      if (!request.signal.aborted) previewError.value = errorMessage(cause);
+    }
+  }, 160);
+  onCleanup(() => { clearTimeout(timer); request.abort(); });
+});
+
+const devicePreview = computed(() => {
+  const draft = modal.value;
+  const current = settings.value;
+  if (draft?.kind !== "user" || !draft.enabled || !current) return [];
+
+  const roleById = new Map(assignableRoles.value.map((role) => [role.id, role]));
+  return current.devices.flatMap((device) => {
+    const permissions = new Set<string>();
+    const sources = new Set<string>();
+    const workorderManagers = new Set<string>();
+    for (const entry of draft.entries) {
+      const fromGroup = entry.scope === "g:" + device.groupId;
+      if (!fromGroup && entry.scope !== "d:" + device.code) continue;
+      const role = roleById.get(entry.roleId);
+      if (!role) continue;
+      for (const id of role.permissions) permissions.add(id);
+      const source = role.name + "（" + (fromGroup ? groupNameById(device.groupId) : "单台授权") + "）";
+      sources.add(source);
+      if (role.permissions.includes(permission.workorders)) workorderManagers.add(source);
+    }
+    if (!permissions.size) return [];
+    return [{
+      code: device.code,
+      name: deviceLabel(device.code, current.deviceNames[device.code]),
+      groupId: device.groupId,
+      sources: [...sources],
+      workorderManagers: [...workorderManagers],
+      workorderAccess: workorderManagers.size ? "工单可查看、创建与流转" :
+        permissions.has(permission.workorderRead) || (!activeSession.value?.granularAccess && permissions.has(permission.assets))
+          ? "工单仅可查看" : "无工单权限",
+      analysis: permissions.has(permission.analysis),
+      telemetry: [permission.telemetry, permission.trends, permission.replay].some((id) => permissions.has(id)),
+      alarms: permissions.has(permission.alarms),
+    }];
+  });
+});
+const uncoveredGroups = computed(() => {
+  const covered = new Set(devicePreview.value.map((device) => device.groupId));
+  return groups.value.filter((group) => !covered.has(group.id) && groupMembers(group.id).length).map((group) => group.name);
+});
 
 const navTabs = computed(() => [
   { key: "users" as const, label: "账号授权", badge: `${settings.value?.users.length ?? 0}` },
@@ -782,7 +948,7 @@ const drawerTitle = computed(() => {
     case "user": return m.create ? "新增平台账号" : `配置账号授权 · ${m.name}`;
     case "group": return m.create ? "新建设备分组" : "修改分组名称";
     case "role": return m.create ? "新增自定义角色" : `配置角色权限 · ${m.name}`;
-    case "reset-password": return "重置临时密码";
+    case "reset-password": return "重置密码";
     case "delete-role": return "删除角色";
     case "delete-group": return "删除空分组";
   }
@@ -791,15 +957,11 @@ const drawerTitle = computed(() => {
 const modalSubmitLabel = computed(() => {
   const m = modal.value;
   if (!m) return "保存";
-  if (m.kind === "reset-password") return "生成临时密码";
+  if (m.kind === "reset-password") return "确认重置";
   if (m.kind.startsWith("delete-")) return "确认删除";
   if ("create" in m && m.create) return "创建";
   return "保存";
 });
-
-function enabledRoleCapabilities(role: AccessRole) {
-  return devicePermissions.value.filter((cap) => role.permissions.includes(cap.id));
-}
 
 function roleNameById(roleId: string): string {
   return roleLabel(roleId, settings.value?.roles.find((r) => r.id === roleId)?.name);
@@ -825,7 +987,7 @@ function groupedUserGrants(user: AccessUser): MergedRoleGrant[] {
     } else {
       map.set(g.roleId, {
         roleName: roleNameById(g.roleId),
-        isPlatform: g.roleId === "administrator",
+        isPlatform: !g.groupId && !g.deviceCode,
         scopes: [label],
       });
     }
@@ -881,29 +1043,24 @@ function ungrantedGroupHint(user: AccessUser): string {
 
 function userDotClass(u: AccessUser): string {
   if (!u.enabled) return "muted";
-  if (u.mustChangePassword) return "warning";
   return "normal";
 }
 
 function userStateText(u: AccessUser): string {
   if (!u.enabled) return "已停用";
-  if (u.mustChangePassword) return "待改密";
   return "正常";
 }
 
-const knowledgeChain=[permission.analysis,permission.knowledge,permission.knowledgeL2,permission.knowledgeL3] as string[];
-function permissionBlocked(list:string[],id:string):boolean {
-  const index=knowledgeChain.indexOf(id);
-  return index>0 && !list.includes(knowledgeChain[index-1]);
+function setRolePermission(id: string, checked: boolean) {
+  const draft = modal.value;
+  if (draft?.kind !== "role") return;
+  if (checked && !draft.permissions.includes(id)) draft.permissions.push(id);
+  if (!checked) draft.permissions = draft.permissions.filter((permissionId) => permissionId !== id);
 }
-function togglePermList(list: string[], id: string, checked: boolean) {
-  if (checked) {
-    if (!list.includes(id) && !permissionBlocked(list,id)) list.push(id);
-  } else {
-    const index=knowledgeChain.indexOf(id);
-    const removeSet = new Set(index<0 ? [id] : knowledgeChain.slice(index));
-    const next = list.filter((item) => !removeSet.has(item));
-    list.splice(0, list.length, ...next);
+
+function setPermissionGroup(ids: string[], checked: boolean) {
+  for (const id of ids) {
+    if (!checked || !explicitActions.has(id)) setRolePermission(id, checked);
   }
 }
 
@@ -940,8 +1097,6 @@ async function refreshAll() {
 
 function openCreator() {
   modalError.value = "";
-  copied.value = false;
-  copyHint.value = "";
   if (tab.value === "users") {
     modal.value = {
       kind: "user",
@@ -949,16 +1104,13 @@ function openCreator() {
       username: "",
       name: "",
       enabled: true,
-      mustChangePassword: false,
       password: "",
-      entries: defaultScopeOption.value && assignableRoles.value[0]
-        ? [{ roleId: assignableRoles.value[0].id, scope: defaultScopeOption.value }]
-        : [],
+      entries: [],
     };
   } else if (tab.value === "groups") {
     modal.value = { kind: "group", create: true, id: "", name: "" };
   } else {
-    modal.value = { kind: "role", create: true, id: "", name: "", permissions: [permission.assets] };
+    modal.value = { kind: "role", create: true, id: "", name: "", scope: "device", permissions: [] };
   }
   drawerOpen.value = true;
 }
@@ -971,13 +1123,12 @@ function openEditUser(user: AccessUser) {
     username: user.username,
     name: user.name,
     enabled: user.enabled,
-    mustChangePassword: Boolean(user.mustChangePassword),
     password: "",
     entries: user.grants
-      .filter((g) => g.groupId || g.deviceCode)
+      .filter((g) => g.roleId !== "administrator")
       .map((g) => ({
         roleId: g.roleId,
-        scope: g.groupId ? `g:${g.groupId}` : `d:${g.deviceCode}`,
+        scope: g.groupId ? "g:" + g.groupId : g.deviceCode ? "d:" + g.deviceCode : "platform",
       })),
   };
   drawerOpen.value = true;
@@ -996,6 +1147,7 @@ function openEditRole(role: AccessRole) {
     create: false,
     id: role.id,
     name: role.name,
+    scope: role.scope ?? "device",
     permissions: [...role.permissions],
     builtIn: role.builtIn,
   };
@@ -1004,9 +1156,7 @@ function openEditRole(role: AccessRole) {
 
 function openPasswordReset(username: string) {
   modalError.value = "";
-  copied.value = false;
-  copyHint.value = "";
-  modal.value = { kind: "reset-password", username, temporaryPassword: "" };
+  modal.value = { kind: "reset-password", username, password: "" };
   drawerOpen.value = true;
 }
 
@@ -1026,18 +1176,6 @@ function clearModal() {
   if (!drawerOpen.value) modal.value = undefined;
 }
 
-async function copyTempPassword() {
-  const m = modal.value;
-  if (m?.kind !== "reset-password" || !m.temporaryPassword) return;
-  try {
-    await navigator.clipboard.writeText(m.temporaryPassword);
-    copied.value = true;
-    copyHint.value = "临时密码已复制到剪贴板";
-  } catch {
-    copyHint.value = "请手动选中密码复制";
-  }
-}
-
 async function submitModal() {
   const m = modal.value;
   if (!m || saving.value || modalDuplicateSet.value.size) return;
@@ -1045,8 +1183,14 @@ async function submitModal() {
   saving.value = true;
   try {
     if (m.kind === "reset-password") {
-      m.temporaryPassword = await resetAccessPassword(m.username);
-      await load();
+      const size = new TextEncoder().encode(m.password).length;
+      if (size < 8 || size > 72) {
+        modalError.value = "新密码长度须为 8–72 字节";
+        return;
+      }
+      await resetAccessPassword(m.username, m.password);
+      ElMessage.success("密码已重置");
+      drawerOpen.value = false;
       return;
     }
     if (m.kind === "user") {
@@ -1066,11 +1210,9 @@ async function submitModal() {
         modalError.value = "请完整选择每条授权的角色与生效范围";
         return;
       }
-      const grants = m.entries.map(({ roleId, scope }) =>
-        scope.startsWith("g:") ? { roleId, groupId: scope.slice(2) } : { roleId, deviceCode: scope.slice(2) },
-      );
+      const grants = m.entries.map(toGrant);
       await saveAccessUser(
-        { username: m.username, name: m.name, enabled: m.enabled, mustChangePassword: m.mustChangePassword, grants },
+        { username: m.username, name: m.name, enabled: m.enabled, grants },
         m.create ? m.password : undefined,
       );
       ElMessage.success(m.create ? "新账号已创建" : "账号授权已更新");
@@ -1086,7 +1228,7 @@ async function submitModal() {
         modalError.value = "请填写角色名称与合法编码（小写字母开头，2–40 位）";
         return;
       }
-      await saveAccessRole({ id: m.id, name: m.name, permissions: m.permissions, builtIn: m.builtIn }, m.create);
+      await saveAccessRole({ id: m.id, name: m.name, scope: m.scope, permissions: m.permissions, builtIn: m.builtIn }, m.create);
       ElMessage.success(m.create ? "自定义角色已创建" : "角色权限已更新");
     } else if (m.kind === "delete-group") {
       await deleteAccessGroup(m.id);
@@ -1113,6 +1255,24 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 </script>
 
 <style scoped>
+.role-permission-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+}
+.scope-crypto {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  font-size: 13px;
+}
+.role-scope-summary span { display: inline-block; margin-inline-end: 12px; font-size: 13px; }
+.scope-crypto summary { cursor: pointer; }
+.scope-crypto-details { padding: 8px 0; overflow-wrap: anywhere; }
+.scope-crypto-details p { margin: 4px 0; color: var(--muted); }
+
 .request-strip { margin: 4px 0 12px; padding: 9px 15px; border:1px solid var(--border); border-inline-start:3px solid var(--accent); background:var(--surface); border-radius:7px; font-size:14px; }
 .request-strip > button,.request-strip > p button { border:0; padding:3px 0; background:none; color:var(--accent); cursor:pointer; font:inherit; }
  .request-strip p { margin:4px 0; }
@@ -1134,64 +1294,6 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   min-height: 0;
   gap: 16px;
   color: var(--ink);
-}
-
-/* ==================== Perfectly Centered 36px Top Bar ==================== */
-.admin-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-  flex: none;
-}
-
-.admin-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 38px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--specular-card);
-}
-
-.admin-switch button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 560;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.admin-switch button:hover {
-  color: var(--ink);
-}
-
-.admin-switch button[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 660;
-}
-
-.admin-switch button em {
-  font-style: normal;
-  font-size: 13px;
-  opacity: 0.78;
 }
 
 .admin-toolbar {
@@ -1762,60 +1864,81 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   display: block;
   font-size: 13.5px;
 }
-.cap-title-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-.cap-crypto-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 600;
-}
 .drawer-cap-row small {
   display: block;
   margin-top: 2px;
   font-size: 13px;
   color: var(--muted);
 }
+.role-entry-preview,
+.scope-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.role-entry-preview {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  color: var(--ink);
+}
+.role-permission-section h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.drawer-cap-row .permission-constraint {
+  margin-top: 4px;
+  color: var(--accent);
+}
+.scope-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+}
+.scope-summary div { flex: 1 0 max-content; }
+.scope-summary dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.scope-summary dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.scope-device-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scope-device-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.scope-device-list strong { font-size: 14px; }
+.scope-device-list div span { display: block; }
+.scope-device-list span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.scope-device-list .scope-enabled { color: var(--accent); }
 .drawer-notice {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
-}
-.temp-pwd-box {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--surface-raised);
-}
-.temp-pwd-label {
-  font-size: 13px;
-  color: var(--muted);
-}
-.temp-pwd-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.temp-pwd-row code {
-  font-size: 15.5px;
-  font-weight: 660;
-  word-break: break-all;
-}
-.temp-pwd-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--status-normal);
 }
 .drawer-footer {
   display: flex;
@@ -1828,5 +1951,11 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 @media (max-width: 860px) {
   .admin-search { width: 160px; }
   .drawer-two-col { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .drawer-grant-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .drawer-grant-item :deep(.el-select) { grid-column: 1; }
+  .drawer-grant-item .link-btn { grid-column: 2; grid-row: 1 / span 2; }
 }
 </style>

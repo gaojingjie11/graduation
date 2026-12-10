@@ -1,0 +1,29 @@
+const toolLabels: Record<string, string> = {
+  consult_maintenance: '现场规程核查',
+  consult_data: '数据查询',
+  get_catalog: '授权设备目录',
+  get_overview: '设备总览',
+  query_platform_records: '业务记录查询',
+  query_device_history: '历史采样查询',
+  query_metric_history: '历史采样查询',
+  query_alarms: '告警查询',
+  scan_workshop_anomalies: '产线巡检',
+  compare_metrics: '指标对比',
+  lead_lag: '时序对比',
+  search_knowledge: '规程查询',
+  recall_memory: '历史对话查询',
+  propose_action: '生成操作草稿',
+  propose_navigation: '打开站内页面',
+};
+const toolName = Object.keys(toolLabels).join('|');
+const internalTool = new RegExp('(?:调用[ \\t]*|委派[ \\t]*)?`?\\b(' + toolName + ')\\b`?', 'g');
+
+export function answerText(text: string, streaming = false) {
+  // Keep the last identifier buffered until its end is known.
+  if (streaming) text = text.replace(/[A-Za-z_][A-Za-z_0-9]*$/u, '');
+  return text
+    .replace(/(?:调用|委派)\s*`?\bconsult_maintenance\b`?\s*(?:来)?(?:查阅|查询|查找|查)/g, '查阅现场规程，核对')
+    .replace(internalTool, (_match, name: string) => toolLabels[name])
+    .replace(/（(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)）/g, '')
+    .replace(/(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)/g, '本次查询未能完成');
+}

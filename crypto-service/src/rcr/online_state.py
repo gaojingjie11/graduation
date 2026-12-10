@@ -14,13 +14,16 @@ from .scheme import PublicKey, SubjectKey
 from .worker import PARAMS, PROFILE
 
 DEVICES = ("RHF-01", "RHF-02", "IDF-01", "IDF-02")
+SAMPLING_DEVICES = DEVICES + ("HPP-01", "RLT-01", "RM-01", "FM-01", "CLP-01", "HYD-01")
 UNIVERSE = frozenset(
-    {"actor:human", "actor:data", "actor:maintenance", "cap:telemetry.read@dev:RHF-01"}
+    {"actor:human", "actor:data", "actor:maintenance"}
     | {f"cap:{permission}@dev:{code}" for code in DEVICES
        for permission in ("knowledge.l2", "knowledge.l2.numeric")}
 )
 if os.environ.get("THESIS_EVAL_PROFILE") == "1":
-    UNIVERSE |= {"cap:telemetry.read@dev:IDF-01"}
+    UNIVERSE |= {"cap:telemetry.read@dev:RHF-01", "cap:telemetry.read@dev:IDF-01"}
+else:
+    UNIVERSE |= {f"cap:telemetry.read@dev:{code}" for code in SAMPLING_DEVICES}
 
 PUBLIC_NAMES = ("a", "b", "c", "g", "u")
 

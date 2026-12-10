@@ -79,12 +79,14 @@ type Device struct {
 
 // Point contains the measurements from one sample.
 type Point struct {
-	Time   time.Time          `json:"time"`
-	Values map[string]float64 `json:"values"`
+	Time          time.Time          `json:"time"`
+	Values        map[string]float64 `json:"values"`
+	SampleMinutes int                `json:"sampleMinutes,omitempty"`
 }
 
 // Alert records a threshold breach and the sample that triggered it.
 type Alert struct {
+	ReceivedAt        time.Time          `json:"-" bson:"received_at,omitempty"`
 	DispositionStatus string             `json:"dispositionStatus,omitempty"`
 	DispositionNote   string             `json:"dispositionNote,omitempty"`
 	WorkorderID       string             `json:"workorderId,omitempty"`

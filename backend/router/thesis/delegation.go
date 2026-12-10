@@ -58,6 +58,16 @@ func LoadDelegationKey() ([]byte, error) {
 	return loadSigningKey("THESIS_DELEGATION_KEY", "delegation.key")
 }
 
+// LoadEmailVerificationKey loads the independent, persistent key used to authenticate verification codes.
+func LoadEmailVerificationKey() ([]byte, error) {
+	return loadSigningKey("THESIS_EMAIL_VERIFICATION_KEY", "email-verification.key")
+}
+
+// LoadTelemetryCacheKey loads the independent key used to seal cached telemetry results.
+func LoadTelemetryCacheKey() ([]byte, error) {
+	return loadSigningKey("THESIS_TELEMETRY_CACHE_KEY", "telemetry-cache.key")
+}
+
 func loadSigningKey(envName, filename string) ([]byte, error) {
 	if value := os.Getenv(envName); value != "" {
 		return decodeSigningKey(value)
@@ -187,7 +197,7 @@ func (a *api) exchangeDelegation(c *gin.Context) {
 	claims := delegatedClaims{
 		sessionClaims: sessionClaims{
 			RegisteredClaims: jwt.RegisteredClaims{Issuer: issuer, Subject: user.Username,
-				Audience: jwt.ClaimStrings{delegatedAudience}, ExpiresAt: jwt.NewNumericDate(time.Unix(spec.Expires, 0))},
+				ID: c.MustGet("sessionClaims").(*sessionClaims).ID, Audience: jwt.ClaimStrings{delegatedAudience}, ExpiresAt: jwt.NewNumericDate(time.Unix(spec.Expires, 0))},
 			CredentialVersion: user.CredentialVersion,
 		},
 		TaskID: spec.TaskID, Role: spec.Role, AssertionHash: sha256Text(raw), Scope: access.AgentScope(),
@@ -216,7 +226,7 @@ func (a *api) requireDelegation(c *gin.Context) {
 		return
 	}
 	user, err := a.accounts.Find(c.Request.Context(), claims.Subject)
-	if errors.Is(err, thesis.ErrUserNotFound) || (err == nil && (user.CredentialVersion != claims.CredentialVersion || user.MustChangePassword)) {
+	if errors.Is(err, thesis.ErrUserNotFound) || (err == nil && user.CredentialVersion != claims.CredentialVersion) {
 		c.Abort()
 		fail(c, http.StatusUnauthorized, "委派会话已失效")
 		return
@@ -224,6 +234,9 @@ func (a *api) requireDelegation(c *gin.Context) {
 	if err != nil {
 		c.Abort()
 		fail(c, http.StatusServiceUnavailable, "账号数据库暂时不可用")
+		return
+	}
+	if !a.requireActiveLogin(c, &claims.sessionClaims) {
 		return
 	}
 	access, err := a.accounts.ResolveAccess(c.Request.Context(), user.Username)

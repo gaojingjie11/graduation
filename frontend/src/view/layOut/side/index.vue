@@ -10,7 +10,7 @@
     <nav ref="navigation" class="side-navigation" aria-label="核心工作区">
       <span ref="indicator" class="nav-indicator" aria-hidden="true" />
       <RouterLink
-        v-if="hasPermission(permission.assets)"
+        v-if="hasPermission(pagePermission('/homePage'))"
         to="/homePage"
         class="nav-item direct-item"
         :class="{ 'is-active': activePath === '/homePage' }"

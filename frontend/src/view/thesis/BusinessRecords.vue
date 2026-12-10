@@ -43,7 +43,7 @@ const revision=ref(0);
 const tabs:{kind:RecordKind;label:string}[]=[
   {kind:"workorders",label:"检修工单"},{kind:"notices",label:"班次通报"},{kind:"access-requests",label:"协查申请"},
 ];
-const values:Record<string,string>={open:"待处理",in_progress:"处理中",resolved:"已解决",closed:"已关闭",pending:"待审批",approved:"已通过",rejected:"已拒绝",info:"通知",warning:"提醒",important:"重要"};
+const values:Record<string,string>={open:"待处理",in_progress:"处理中",resolved:"已完成",closed:"已完成",pending:"待审批",approved:"已通过",rejected:"已拒绝",info:"通知",warning:"提醒",important:"重要"};
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone:"Asia/Shanghai", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" });
 function recordDate(value: string) {
   const time=Date.parse(value);

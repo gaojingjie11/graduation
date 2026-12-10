@@ -61,8 +61,7 @@ type ActionView struct {
 
 var actionFields = map[string][]string{
 	"create_workorder":       {"deviceCode", "alertId", "title", "summary", "priority", "checklist"},
-	"update_workorder":       {"deviceCode", "workorderId", "status"},
-	"acknowledge_alert":      {"deviceCode", "alertId", "status", "note", "workorderId"},
+	"update_workorder":       {"deviceCode", "workorderId", "status", "note"},
 	"publish_notice":         {"deviceCode", "groupId", "title", "content", "severity"},
 	"request_access":         {"deviceCode", "groupId", "roleId", "reason"},
 	"approve_access_request": {"requestId", "decision"},
@@ -107,9 +106,10 @@ func validAction(kind string, p ActionPayload) bool {
 		}
 		return true
 	case "update_workorder":
-		return p.DeviceCode != "" && bounded(p.WorkorderID, 64) && slices.Contains([]string{"open", "in_progress", "resolved", "closed"}, p.Status)
-	case "acknowledge_alert":
-		return p.DeviceCode != "" && bounded(p.AlertID, 80) && bounded(p.Note, 3000) && slices.Contains([]string{"investigating", "resolved"}, p.Status)
+		return p.DeviceCode != "" && bounded(p.WorkorderID, 64) &&
+			(p.Status == "in_progress" && p.Note == "" || p.Status == "closed" && bounded(p.Note, 3000))
+	case "close_alert":
+		return p.DeviceCode != "" && bounded(p.AlertID, 80) && bounded(p.Note, 3000)
 	case "publish_notice":
 		return bounded(p.Title, 360) && bounded(p.Content, 4500) && slices.Contains([]string{"info", "warning", "important"}, p.Severity)
 	case "request_access":
@@ -126,8 +126,6 @@ func actionTitle(kind string, p ActionPayload) (string, string) {
 		return "创建检修工单", p.Title
 	case "update_workorder":
 		return "流转检修工单", p.WorkorderID
-	case "acknowledge_alert":
-		return "更新告警研判", p.AlertID
 	case "publish_notice":
 		return "发布班次通报", p.Title
 	case "request_access":
@@ -149,15 +147,19 @@ func authorizeActionWithMode(access Access, kind string, p ActionPayload, requir
 	}
 	switch kind {
 	case "request_access":
-		return nil
+		if !access.Granular || access.Has(RequestAccess, "") || canManage(access) {
+			return nil
+		}
 	case "approve_access_request":
 		if canManage(access) {
 			return nil
 		}
-	case "acknowledge_alert":
-		if access.Allows(p.DeviceCode, ReadAlarms) && analysisOK(p.DeviceCode) {
+	case "close_alert":
+		if !requireAnalysis && access.Allows(p.DeviceCode, ReadAlarms) && access.Allows(p.DeviceCode, CloseAlarms) {
 			return nil
 		}
+	case "acknowledge_alert":
+		return ErrActionDenied
 	case "publish_notice":
 		if !requireAnalysis && canManage(access) {
 			return nil
@@ -170,7 +172,7 @@ func authorizeActionWithMode(access Access, kind string, p ActionPayload, requir
 		}
 		for code, d := range access.Devices {
 			if (p.DeviceCode == "" || code == p.DeviceCode) && (p.GroupID == "" || d.Group.ID == p.GroupID) &&
-				access.Allows(code, ManageWorkorders) && analysisOK(code) {
+				access.AllowsCapability(code, PublishNotices, ManageWorkorders) && analysisOK(code) {
 				return nil
 			}
 		}
@@ -188,7 +190,7 @@ func (a *Accounts) actionTransaction(ctx context.Context, user User, run func(pg
 	err := pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		var version int64
 		if err := tx.QueryRow(ctx, `SELECT credential_version FROM users
-			WHERE username=$1 AND enabled AND NOT must_change_password FOR SHARE`, user.Username).Scan(&version); err != nil {
+			WHERE username=$1 AND enabled FOR SHARE`, user.Username).Scan(&version); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrCredentialChanged
 			}
@@ -257,7 +259,7 @@ type RequestableGroupRole struct {
 }
 
 // A scoped request can target a device role, never a platform administration role.
-const requestableRolesSQL = `SELECT r.id, r.name FROM access_roles r WHERE r.id <> 'administrator'
+const requestableRolesSQL = `SELECT r.id, r.name FROM access_roles r WHERE r.role_scope='device' AND r.id <> 'administrator'
 	AND NOT EXISTS (SELECT 1 FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
 	WHERE rp.role_id=r.id AND p.scope='platform')`
 
@@ -279,10 +281,7 @@ func validateActionRecords(ctx context.Context, tx pgx.Tx, kind string, p Action
 			ELSE EXISTS(SELECT 1 FROM asset_groups WHERE id=$2) END)`, p.RoleID, p.GroupID, p.DeviceCode).Scan(&valid)
 	case "approve_access_request":
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM access_requests WHERE id=$1::bigint)`, p.RequestID).Scan(&valid)
-	case "update_workorder", "acknowledge_alert":
-		if p.WorkorderID == "" {
-			return nil
-		}
+	case "update_workorder":
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM maintenance_workorders WHERE id=$1 AND device_code=$2)`, p.WorkorderID, p.DeviceCode).Scan(&valid)
 	default:
 		return nil
@@ -309,7 +308,11 @@ func (a *Accounts) ReadProposal(ctx context.Context, user string, access Access,
 	if err != nil {
 		return result, err
 	}
-	if err := authorizeAction(access, item.Type, item.Payload); err != nil {
+	if item.Type == "acknowledge_alert" {
+		if !access.Allows(item.DeviceCode, ReadAlarms) || !access.Allows(item.DeviceCode, UseAnalysis) {
+			return result, ErrActionDenied
+		}
+	} else if err := authorizeAction(access, item.Type, item.Payload); err != nil {
 		return result, err
 	}
 	result.Action = item
@@ -411,18 +414,29 @@ func executeAction(ctx context.Context, tx pgx.Tx, actor string, access Access, 
 		if err != nil {
 			return nil, err
 		}
-		if old != p.Status && !(old == "open" && p.Status == "in_progress" || old == "in_progress" && p.Status == "resolved" ||
-			old == "resolved" && (p.Status == "closed" || p.Status == "in_progress")) {
+		result := map[string]any{"workorderId": p.WorkorderID, "status": p.Status}
+		if old == "resolved" {
+			old = "closed"
+		}
+		if old == p.Status {
+			return result, nil
+		}
+		if !(old == "open" && p.Status == "in_progress" || old == "in_progress" && p.Status == "closed") {
 			return nil, ErrActionConflict
 		}
-		_, err = tx.Exec(ctx, `UPDATE maintenance_workorders SET status=$2,updated_at=NOW() WHERE id=$1`, p.WorkorderID, p.Status)
-		return map[string]any{"workorderId": p.WorkorderID, "status": p.Status}, err
-	case "acknowledge_alert":
-		_, err := tx.Exec(ctx, `INSERT INTO alert_dispositions(alert_id,device_code,status,note,workorder_id,updated_by)
-			VALUES ($1,$2,$3,$4,NULLIF($5,''),$6) ON CONFLICT(alert_id) DO UPDATE SET
-			status=excluded.status,note=excluded.note,workorder_id=COALESCE(excluded.workorder_id,alert_dispositions.workorder_id),
-			updated_by=excluded.updated_by,updated_at=NOW()`, p.AlertID, p.DeviceCode, p.Status, p.Note, p.WorkorderID, actor)
-		return map[string]any{"alertId": p.AlertID, "status": p.Status}, err
+		_, err = tx.Exec(ctx, `UPDATE maintenance_workorders SET status=$2,completion_note=$3,updated_at=NOW() WHERE id=$1`,
+			p.WorkorderID, p.Status, strings.TrimSpace(p.Note))
+		return result, err
+	case "close_alert":
+		var note string
+		err := tx.QueryRow(ctx, `INSERT INTO alert_dispositions AS d(alert_id,device_code,status,note,updated_by)
+			VALUES ($1,$2,'resolved',$3,$4) ON CONFLICT(alert_id) DO UPDATE SET
+			status=excluded.status,
+			note=CASE WHEN d.status='resolved' THEN d.note ELSE excluded.note END,
+			updated_by=CASE WHEN d.status='resolved' THEN d.updated_by ELSE excluded.updated_by END,
+			updated_at=CASE WHEN d.status='resolved' THEN d.updated_at ELSE NOW() END
+			RETURNING note`, p.AlertID, p.DeviceCode, strings.TrimSpace(p.Note), actor).Scan(&note)
+		return map[string]any{"alertId": p.AlertID, "status": "resolved", "note": note}, err
 	case "publish_notice":
 		group := p.GroupID
 		if group == "" && p.DeviceCode != "" {
@@ -452,7 +466,7 @@ func executeAction(ctx context.Context, tx pgx.Tx, actor string, access Access, 
 // ExecuteHumanAction executes a direct user-initiated operation without requiring AI analysis permission.
 func (a *Accounts) ExecuteHumanAction(ctx context.Context, user User, kind string, p ActionPayload) (map[string]any, error) {
 	switch kind {
-	case "create_workorder", "update_workorder", "acknowledge_alert", "publish_notice", "request_access":
+	case "create_workorder", "update_workorder", "close_alert", "publish_notice", "request_access":
 	default:
 		return nil, ErrInvalidAccess
 	}

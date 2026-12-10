@@ -2,17 +2,27 @@
   <div class="incident-grid" :class="{ 'show-detail': detailOpen }" aria-label="告警">
     <section class="incident-list" aria-label="告警记录" v-loading="listBusy">
       <div class="incident-filters-bar">
+        <header class="incident-inbox-head">
+          <h1>告警通知</h1>
+          <RouterLink to="/profile#alert-email">通知设置</RouterLink>
+        </header>
         <div class="incident-filters" role="group" aria-label="告警等级">
           <button v-for="filter in filters" :key="filter.key" :ref="filter.key === '' ? captureFilter : undefined"
             type="button" :aria-pressed="severity === filter.key" @click="selectSeverity(filter.key)">
             {{ filter.label }} <span class="mono">{{ counts[filter.key] }}</span>
           </button>
         </div>
+        <el-select v-model="disposition" class="disposition-filter" aria-label="告警处理状态">
+          <el-option label="待处理" value="active" />
+          <el-option label="已关闭" value="resolved" />
+          <el-option label="全部状态" value="all" />
+        </el-select>
+        <LiveSamplingControl v-if="hasPermission(permission.manage)" compact />
       </div>
       <div v-if="listError" class="incident-message" role="alert">
         {{ listError }} <button type="button" @click="loadAlerts(true)">重试</button>
       </div>
-      <p v-else-if="!listBusy && !filtered.length" class="incident-message">该等级暂无告警。</p>
+      <p v-else-if="!listBusy && !filtered.length" class="incident-message">暂无符合条件的告警。</p>
       <ul v-else ref="listElement" class="alert-list">
         <li v-for="item in filtered" :key="item.id">
           <RouterLink :to="'/alerts/' + encodeURIComponent(item.id)" class="alert-row"
@@ -35,20 +45,27 @@
       <template v-if="detail">
         <header class="event-head">
           <div>
-            <p class="event-meta"><i class="incident-dot" :class="detail.severity" aria-hidden="true" />{{ detail.deviceName }} <time :datetime="detail.occurredAt">{{ formatDate(detail.occurredAt) }}</time></p>
+            <div class="event-status">
+              <span class="event-severity" :class="detail.severity"><i class="incident-dot" :class="detail.severity" aria-hidden="true" />{{ detail.severity === "critical" ? "严重" : "预警" }}</span>
+              <span>{{ alertState(detail) }}</span>
+            </div>
             <h2 ref="detailHeading" tabindex="-1">{{ detail.title }}</h2>
+            <p class="event-meta">{{ detail.deviceName }} <time :datetime="detail.occurredAt">{{ formatDate(detail.occurredAt) }}</time></p>
           </div>
           <div class="event-actions">
+            <button type="button" @click="copyAlertLink(detail.id)">复制告警链接</button>
             <RouterLink v-if="canReadHistory" :to="{ path: '/replay', query: { alert: detail.id } }">回放</RouterLink>
             <RouterLink v-if="canReadHistory" :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">详细趋势</RouterLink>
             <RouterLink
-              v-if="detail.workorderId"
+              v-if="detail.workorderId && canReadWorkorder"
               :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }"
             >查看工单</RouterLink>
             <RouterLink
-              v-else-if="canCreateWorkorder"
+              v-if="canCreateWorkorder"
               :to="{ path: '/operations', query: { tab: 'workorders', create: '1', device: detail.deviceCode, alert: detail.id, title: detail.title } }"
             >创建工单</RouterLink>
+            <button v-if="canCloseAlert && detail.dispositionStatus !== 'resolved'" type="button"
+              :disabled="closing" @click="confirmCloseAlert(detail)">关闭告警</button>
             <RouterLink v-if="agentTarget" class="analysis-action" :to="agentTarget">AI 分析</RouterLink>
           </div>
         </header>
@@ -73,13 +90,13 @@
         <section class="event-note" aria-label="现场核查">
           <h3>现场核查</h3><p>{{ detail.action }}</p>
           <p class="event-disposition">
-            {{ alertState(detail) }}<template v-if="detail.workorderId"> · 关联工单
+            {{ alertState(detail) }}<template v-if="detail.workorderId && canReadWorkorder"> · 关联工单
               <RouterLink class="disposition-link mono" :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }">
                 {{ detail.workorderId }}
               </RouterLink>
             </template>
           </p>
-          <p v-if="detail.dispositionNote">{{ detail.dispositionNote }}</p>
+          <p v-if="detail.dispositionStatus === 'resolved' && detail.dispositionNote">关闭原因　{{ detail.dispositionNote }}</p>
         </section>
       </template>
     </section>
@@ -88,17 +105,21 @@
 
 <script setup lang="ts">
 import { Back } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import "element-plus/es/components/message-box/style/css";
 import type { EChartsOption } from "echarts";
-import { computed, onMounted, ref, type ComponentPublicInstance, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, type ComponentPublicInstance, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { deviceAllows, errorMessage, getAlert, getAlerts, getDevices, getHistory, permission, type Alert, type Device, type Point } from "../../api/thesis";
+import { deviceAllows, errorMessage, getAlert, getAlerts, getDevices, getHistory, hasPermission, permission, type Alert, type Device, type Point } from "../../api/thesis";
+import { closeAlert } from "../../api/thesis/actions";
+import LiveSamplingControl from "./LiveSamplingControl.vue";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import { formatDate, formatTick, formatValue } from "./format";
 import { thresholdLabel } from "./metrics";
 
 function alertState(item:Alert) {
-  return item.dispositionStatus==="resolved" ? "已解决" : item.dispositionStatus==="investigating" ? "排查中" : "待研判";
+  return item.dispositionStatus === "resolved" ? "已关闭" : "待处理";
 }
 type Filter = "" | Alert["severity"];
 const filters: { key: Filter; label: string }[] = [{ key: "", label: "全部" }, { key: "critical", label: "严重" }, { key: "warning", label: "预警" }];
@@ -111,8 +132,14 @@ const devicesPending = ref(true);
 const eventDevice = computed(() => devices.value.find(device => device.code === detail.value?.deviceCode));
 const canReadHistory = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.telemetry));
 const canCreateWorkorder = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.workorders));
+const canReadWorkorder = computed(() => !!eventDevice.value &&
+  (canCreateWorkorder.value || deviceAllows(eventDevice.value, permission.workorderRead)));
+const canCloseAlert = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.alarmClose));
+const closing = ref(false);
 const points = ref<Point[]>([]);
 const severity = ref<Filter>("");
+const disposition = ref<"active" | "resolved" | "all">(route.params.id ? "all" : "active");
+let alertTimer: ReturnType<typeof setInterval> | undefined;
 const listBusy = ref(false);
 const detailBusy = ref(false);
 const chartBusy = ref(false);
@@ -147,12 +174,15 @@ function captureFilter(element: Element | ComponentPublicInstance | null) {
   firstFilter = element instanceof HTMLButtonElement ? element : undefined;
 }
 
+const byDisposition = computed(() => alerts.value.filter((item) =>
+  disposition.value === "all" || (item.dispositionStatus === "resolved") === (disposition.value === "resolved"),
+));
 const counts = computed(() => ({
-  "": alerts.value.length,
-  critical: alerts.value.filter((item) => item.severity === "critical").length,
-  warning: alerts.value.filter((item) => item.severity === "warning").length,
+  "": byDisposition.value.length,
+  critical: byDisposition.value.filter((item) => item.severity === "critical").length,
+  warning: byDisposition.value.filter((item) => item.severity === "warning").length,
 }));
-const filtered = computed(() => alerts.value.filter((item) => !severity.value || item.severity === severity.value));
+const filtered = computed(() => byDisposition.value.filter((item) => !severity.value || item.severity === severity.value));
 const effectiveID = computed(() => selectedID.value || filtered.value[0]?.id || "");
 function selectSeverity(value: Filter) {
   severity.value = value;
@@ -168,20 +198,57 @@ watch([detailOpen, detail], ([open], [wasOpen]) => {
   else if (wasOpen) (listElement.value?.querySelector<HTMLElement>("[aria-current]") ?? firstFilter)?.focus();
 }, { flush: "post" });
 
+async function copyAlertLink(id: string) {
+  const target = router.resolve("/alerts/" + encodeURIComponent(id));
+  try {
+    await navigator.clipboard.writeText(new URL(target.href, window.location.origin).href);
+    ElMessage.success("告警链接已复制");
+  } catch {
+    ElMessage.error("无法复制，打开告警后可从地址栏复制链接");
+  }
+}
+
 const agentTarget = computed(() => {
   const event = detail.value;
   if (!event || !eventDevice.value || !deviceAllows(eventDevice.value, permission.analysis)) return;
   return { path: "/agent", query: {
-    device: event.deviceCode, draft: "1",
+    device: event.deviceCode, draft: "1", alertId: event.id,
     ctxLabel: event.deviceCode + " · " + formatTick(Date.parse(event.occurredAt)),
     ctxSpec: [
       `告警「${event.title}」`, `${event.deviceName} ${event.deviceCode}`,
       `触发时刻 ${formatDate(event.occurredAt)}`, `阈值 ${event.threshold} ${event.unit}`,
       ...(typeof event.value === "number" && Number.isFinite(event.value) ? [`读数 ${event.value} ${event.unit}`] : []),
-    ].join("，"),
+    ].join("，") + `｜告警编号 ${event.id}`,
     prompt: canReadHistory.value ? "分析异常变化过程、关联设备影响及排查步骤" : "根据授权告警和末次工况，归纳需要核查的问题。",
   } };
 });
+
+async function confirmCloseAlert(event: Alert) {
+  if (closing.value) return;
+  closing.value = true;
+  try {
+    const { value } = await ElMessageBox.prompt("请填写现场核实后的关闭原因。", "关闭告警", {
+      confirmButtonText: "确认关闭",
+      cancelButtonText: "取消",
+      inputValidator: (value: string) => {
+        if (!value?.trim()) return "请填写关闭原因";
+        return new TextEncoder().encode(value).length <= 3000 || "关闭原因过长";
+      },
+    });
+    const result = await closeAlert(event.id, value.trim());
+    if (detail.value?.id === event.id) {
+      detail.value.dispositionStatus = result.status;
+      detail.value.dispositionNote = result.note;
+      if (disposition.value === "active") disposition.value = "all";
+    }
+    ElMessage.success("告警已关闭");
+    window.dispatchEvent(new Event("thesis-business-updated"));
+  } catch (cause) {
+    if (cause !== "cancel" && cause !== "close") ElMessage.error(errorMessage(cause));
+  } finally {
+    closing.value = false;
+  }
+}
 
 async function loadAlerts(force = false) {
   listBusy.value = true;
@@ -290,15 +357,38 @@ const chart = computed<EChartsOption | undefined>(() => {
     }],
   };
 });
+function refreshAlerts() {
+  if (!listBusy.value && !document.hidden) void loadAlerts(true);
+}
+watch(disposition, () => {
+  if (selectedID.value && !filtered.value.some((item) => item.id === selectedID.value)) void router.replace("/alerts");
+});
+watch(alerts, (list) => {
+  const refreshed = list.find((item) => item.id === detail.value?.id);
+  if (refreshed && detail.value) {
+    detail.value.dispositionStatus = refreshed.dispositionStatus;
+    detail.value.dispositionNote = refreshed.dispositionNote;
+    detail.value.workorderId = refreshed.workorderId;
+  }
+});
 onMounted(() => {
-  void loadAlerts();
+  void loadAlerts(true);
+  alertTimer = setInterval(refreshAlerts, 30_000);
+  window.addEventListener("thesis-business-updated", refreshAlerts);
+  window.addEventListener("thesis-sampling-updated", refreshAlerts);
   void getDevices().then(items => { devices.value = items; }).catch(() => { devices.value = []; }).finally(() => {
     devicesPending.value = false;
   });
 });
+onUnmounted(() => {
+  clearInterval(alertTimer);
+  window.removeEventListener("thesis-business-updated", refreshAlerts);
+  window.removeEventListener("thesis-sampling-updated", refreshAlerts);
+});
 </script>
 
 <style scoped>
+.disposition-filter { width: 116px; }
 .incident-grid {
   display: grid;
   grid-template-columns: minmax(295px, .66fr) minmax(380px, 1.34fr);
@@ -319,6 +409,10 @@ onMounted(() => {
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-raised) 68%, var(--surface));
 }
+.incident-inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.incident-inbox-head h1 { margin: 0; font-size: 17px; }
+.incident-inbox-head a { color: var(--accent); font-size: 14px; }
+.incident-inbox-head a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .incident-filters {
   display: inline-flex;
   align-items: center;
@@ -358,7 +452,7 @@ onMounted(() => {
 .alert-row:hover { background: var(--surface-raised); }
 .alert-row[aria-current] { background: var(--accent-soft); border-left-color: var(--accent); }
 .alert-row strong { display: block; color: var(--ink); font-size: 13px; line-height: 1.4; font-weight: 620; }
-.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .incident-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--status-warning); }
 .alert-row .incident-dot { margin-top: 6px; }
 .incident-dot.critical { background: var(--status-critical); }
@@ -368,22 +462,27 @@ onMounted(() => {
 .event-value.warning, .event-trigger strong.warning { color: var(--status-warning); }
 .incident-details { display: flex; flex-direction: column; padding: clamp(14px, 2.8vw, 35px); }
 .event-head { display: flex; align-items: start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
-.event-meta { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.event-status, .event-meta { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; color: var(--muted); font-size: 13.5px; }
+.event-status { margin-bottom: 7px; }
+.event-meta { margin: 6px 0 0; }
+.event-severity { display: inline-flex; align-items: center; gap: 6px; font-weight: 640; color: var(--status-warning); }
+.event-severity.critical { color: var(--status-critical); }
 .event-head h2 { font-size: clamp(19px, 2.6vw, 29px); font-weight: 670; line-height: 1.25; }
 .event-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.event-actions a, .incident-back {
+.event-actions a, .event-actions button, .incident-back {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control);
   background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 560; box-shadow: var(--specular-card), 0 1px 2px rgba(20, 32, 46, 0.04);
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-.event-actions a:hover, .incident-back:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.event-actions button { cursor: pointer; }
+.event-actions a:hover, .event-actions button:hover, .incident-back:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .event-actions .analysis-action { color: #ffffff; border-color: transparent; background: var(--active-grad); box-shadow: var(--active-shadow); }
 .event-actions .analysis-action:hover { color: #ffffff; opacity: 0.94; background: var(--active-grad); }
 .event-trigger { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 27px; margin: clamp(16px, 3vw, 29px) 0 12px; }
 .event-trigger strong { display: block; font-weight: 670; font-size: clamp(34px, 5vw, 57px); line-height: 1.08; letter-spacing: -.045em; }
 .event-trigger strong small { color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; }
 .trigger-reading-state { margin: 6px 0 1px; font-size: 14px; color: var(--muted); }
-.event-label, .event-trigger dt { color: var(--muted); font-size: 12px; }
+.event-label, .event-trigger dt { color: var(--muted); font-size: 13px; }
 .event-trigger dl { display: flex; gap: 18px; margin: 0; padding-bottom: 2px; }
 .event-trigger dd { margin: 3px 0 0; font-size: 13px; font-weight: 620; }
 .event-chart {
@@ -391,7 +490,7 @@ onMounted(() => {
 }
 .event-chart header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .event-chart h3, .event-note h3 { font-size: 13px; font-weight: 650; }
-.event-chart header span { color: var(--muted); font-size: 12px; }
+.event-chart header span { color: var(--muted); font-size: 13px; }
 .event-chart .incident-plot { flex: 1; height: auto; min-height: 155px; }
 .event-note { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding-top: 12px; border-top: 1px solid var(--border); }
 .event-note h3 { flex: none; }

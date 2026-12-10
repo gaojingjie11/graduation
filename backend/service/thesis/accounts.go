@@ -2,8 +2,6 @@ package thesis
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"time"
@@ -15,13 +13,12 @@ import (
 
 // User is a persisted platform account.
 type User struct {
-	Username           string
-	Name               string
-	PasswordHash       []byte
-	CredentialVersion  int64
-	MustChangePassword bool
-	LegacyAgentScope   string
-	CreatedAt          time.Time
+	Username          string
+	Name              string
+	PasswordHash      []byte
+	CredentialVersion int64
+	LegacyAgentScope  string
+	CreatedAt         time.Time
 }
 
 var (
@@ -79,9 +76,9 @@ func (a *Accounts) CreateInitial(ctx context.Context, username, password, role, 
 
 func (a *Accounts) Find(ctx context.Context, username string) (User, error) {
 	var user User
-	err := a.pool.QueryRow(ctx, `SELECT username,password_hash,name,credential_version,must_change_password,
+	err := a.pool.QueryRow(ctx, `SELECT username,password_hash,name,credential_version,
 		COALESCE(legacy_agent_scope,''),created_at FROM users WHERE username=$1 AND enabled`, username).
-		Scan(&user.Username, &user.PasswordHash, &user.Name, &user.CredentialVersion, &user.MustChangePassword, &user.LegacyAgentScope, &user.CreatedAt)
+		Scan(&user.Username, &user.PasswordHash, &user.Name, &user.CredentialVersion, &user.LegacyAgentScope, &user.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUserNotFound
 	}
@@ -90,57 +87,30 @@ func (a *Accounts) Find(ctx context.Context, username string) (User, error) {
 
 func validPassword(password string) bool { return len(password) >= 8 && len(password) <= 72 }
 
-// ResetPassword gives an existing non-administrator account a unique temporary password.
-// Incrementing the credential version revokes all previously issued sessions.
-func (a *Accounts) ResetPassword(ctx context.Context, username string) (string, error) {
-	if !identifier.MatchString(username) || username == "admin" {
-		return "", ErrInvalidAccess
-	}
-	secret := make([]byte, 18)
-	if _, err := rand.Read(secret); err != nil {
-		return "", err
-	}
-	password := base64.RawURLEncoding.EncodeToString(secret)
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
-	result, err := a.pool.Exec(ctx, `UPDATE users SET password_hash=$2, must_change_password=true,
-		credential_version=credential_version+1 WHERE username=$1`, username, hash)
-	if err != nil {
-		return "", err
-	}
-	if result.RowsAffected() == 0 {
-		return "", ErrUserNotFound
-	}
-	return password, nil
-}
-
-// ChangeTemporaryPassword replaces the temporary credential only for the current session version.
-func (a *Accounts) ChangeTemporaryPassword(ctx context.Context, user User, password string) error {
-	if !user.MustChangePassword || !validPassword(password) {
+// ResetPassword replaces the password of an existing non-administrator account.
+func (a *Accounts) ResetPassword(ctx context.Context, username, password string) error {
+	if !identifier.MatchString(username) || username == "admin" || !validPassword(password) {
 		return ErrInvalidAccess
-	}
-	if bcrypt.CompareHashAndPassword(user.PasswordHash, []byte(password)) == nil {
-		return ErrPasswordUnchanged
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	result, err := a.pool.Exec(ctx, `UPDATE users SET password_hash=$3, must_change_password=false,
-		credential_version=credential_version+1 WHERE username=$1 AND credential_version=$2
-		AND enabled AND must_change_password`, user.Username, user.CredentialVersion, hash)
-	if err == nil && result.RowsAffected() != 1 {
-		return ErrCredentialChanged
+	result, err := a.pool.Exec(ctx, `UPDATE users SET password_hash=$2,
+		credential_version=credential_version+1 WHERE username=$1`, username, hash)
+	if err != nil {
+		return err
 	}
-	return err
+	if result.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+	return nil
 }
 
 // UpdatePersonalPassword verifies the account's current password, replaces it with a new one,
 // and increments credential_version so any other active sessions are invalidated.
 func (a *Accounts) UpdatePersonalPassword(ctx context.Context, user User, currentPassword, newPassword string) (int64, error) {
-	if user.MustChangePassword || !validPassword(newPassword) {
+	if !validPassword(newPassword) {
 		return 0, ErrInvalidAccess
 	}
 	if bcrypt.CompareHashAndPassword(user.PasswordHash, []byte(currentPassword)) != nil {
@@ -154,7 +124,7 @@ func (a *Accounts) UpdatePersonalPassword(ctx context.Context, user User, curren
 		return 0, err
 	}
 	var nextVersion int64
-	err = a.pool.QueryRow(ctx, `UPDATE users SET password_hash=$3, must_change_password=false,
+	err = a.pool.QueryRow(ctx, `UPDATE users SET password_hash=$3,
 		credential_version=credential_version+1 WHERE username=$1 AND credential_version=$2 AND enabled
 		RETURNING credential_version`, user.Username, user.CredentialVersion, hash).Scan(&nextVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -166,7 +136,7 @@ func (a *Accounts) UpdatePersonalPassword(ctx context.Context, user User, curren
 // UpdatePersonalName updates the authenticated user's own display name without invalidating active sessions.
 func (a *Accounts) UpdatePersonalName(ctx context.Context, user User, name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
-	if user.MustChangePassword || !validName(trimmed) {
+	if !validName(trimmed) {
 		return "", ErrInvalidAccess
 	}
 	result, err := a.pool.Exec(ctx, `UPDATE users SET name=$2 WHERE username=$1 AND enabled`, user.Username, trimmed)

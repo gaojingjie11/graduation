@@ -8,6 +8,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,6 +30,15 @@ func main() {
 	flag.Parse()
 	if *port < 1024 || *port > 65535 || (*evaluation != "" && *port == 8092) {
 		log.Fatal("invalid loopback port")
+	}
+	dsn := os.Getenv("THESIS_PG_DSN")
+	if *handbook == "" && dsn == "" {
+		cfg := viper.New()
+		cfg.SetConfigFile("config/accounts.local.yaml")
+		if err := cfg.ReadInConfig(); err != nil {
+			log.Fatal("read local account database configuration failed")
+		}
+		dsn = cfg.GetString("postgres.dsn")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -55,22 +67,14 @@ func main() {
 		log.Print("Phase 1B seed complete")
 		return
 	}
-	cfg := viper.New()
-	cfg.SetConfigFile("config/accounts.local.yaml")
-	if err := cfg.ReadInConfig(); err != nil {
-		log.Fatalf("read local account database configuration: %v", err)
-	}
-	dsn := cfg.GetString("postgres.dsn")
-	if override := os.Getenv("THESIS_PG_DSN"); override != "" {
-		dsn = override
-	}
 	accounts, err := data.OpenAccounts(ctx, dsn)
 	if err != nil {
 		log.Fatal("connect local account database failed")
 	}
 	defer accounts.Close()
+	devices := data.NewDataset().Devices
 	if *evaluation == "" {
-		if err := accounts.InitializeAccess(ctx, data.NewDataset().Devices); err != nil {
+		if err := accounts.InitializeAccess(ctx, devices); err != nil {
 			log.Fatalf("initialize access control: %v", err)
 		}
 		for _, seed := range []struct{ username, env, role, name string }{
@@ -85,8 +89,45 @@ func main() {
 			}
 		}
 	}
+	runtime, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var live *data.LiveSampling
+	var telemetryCache *data.LiveReadCache
+	sessions, err := data.OpenLoginSessions(ctx)
+	if err != nil {
+		log.Fatal("connect Redis login sessions failed")
+	}
+	defer sessions.Close()
+	var mail *data.AlertEmail
+	if *evaluation == "" {
+		verificationKey, keyErr := thesis.LoadEmailVerificationKey()
+		if keyErr != nil {
+			log.Fatal("initialize email verification key failed")
+		}
+		mail = data.NewAlertEmail(accounts, verificationKey)
+		if cacheKey, keyErr := thesis.LoadTelemetryCacheKey(); keyErr == nil {
+			telemetryCache, keyErr = data.NewLiveReadCache(cacheKey)
+			if keyErr != nil {
+				log.Print("initialize telemetry cache failed")
+			}
+		} else {
+			log.Print("initialize telemetry cache key failed")
+		}
+		if telemetryCache != nil {
+			defer telemetryCache.Close()
+		}
+		live, err = data.NewLiveSampling(ctx, vault, devices, telemetryCache)
+		if err != nil {
+			log.Fatal("initialize simulated sampling storage: ", err)
+		}
+		restore, cancelRestore := context.WithTimeout(ctx, 2*time.Second)
+		if err := live.RestoreLatest(restore); err != nil {
+			log.Print("restore latest telemetry projection failed")
+		}
+		cancelRestore()
+	}
 	gin.SetMode(gin.ReleaseMode)
-	engine, err := thesis.NewEngine(accounts, vault)
+	engine, err := thesis.NewEngine(accounts, vault, thesis.EngineServices{Sampling: live, Sessions: sessions, Mail: mail, TelemetryCache: telemetryCache})
 	if err != nil {
 		log.Fatalf("initialize replay API: %v", err)
 	}
@@ -95,8 +136,34 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}
-	log.Printf("industrial replay API listening on http://%s", server.Addr)
+	var workers sync.WaitGroup
+	if live != nil {
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			live.Run(runtime)
+		}()
+		go func() {
+			defer workers.Done()
+			mail.Run(runtime, live)
+		}()
+	}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-runtime.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			log.Print("could not shut down industrial API: ", err)
+		}
+	}()
+	log.Printf("industrial API listening on http://%s", server.Addr)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+	if runtime.Err() != nil {
+		<-shutdownDone
+		workers.Wait()
 	}
 }

@@ -55,6 +55,9 @@
     <p v-else-if="!devices.length" class="board-empty">当前账号没有可查看的设备。</p>
 
     <template v-else-if="overview">
+      <p v-if="overview.latestReadUnavailable && (view === 'overview' || view === 'devices')" class="board-empty" role="status">
+        末次采样读数暂未全部加载，系统会自动重试。
+      </p>
       <BoardStage
         v-if="view === 'overview'"
         :overview="overview"
@@ -79,7 +82,7 @@
         <header class="data-heading">
           <div>
             <h2 id="board-alert-title">告警记录</h2>
-            <span><AnimatedNumber :value="filteredAlerts.length" :duration="300" /> 条越限记录</span>
+            <span><AnimatedNumber :value="filteredAlerts.length" :duration="300" /> 条未关闭告警</span>
           </div>
           <div class="table-filters" role="group" aria-label="告警等级">
             <button
@@ -95,8 +98,8 @@
           </div>
         </header>
 
-        <p v-if="!filteredAlerts.length" class="board-empty">该等级暂无告警。</p>
-        <div v-else :key="severity" class="board-table-scroll board-pane-enter" tabindex="0" aria-label="历史告警详表">
+        <p v-if="!filteredAlerts.length" class="board-empty">该等级暂无未关闭告警。</p>
+        <div v-else :key="severity" class="board-table-scroll board-pane-enter" tabindex="0" aria-label="未关闭告警详表">
           <table class="board-table alarm-wide-table">
             <thead>
               <tr>
@@ -208,14 +211,33 @@ const filteredAlerts = computed(() =>
   (overview.value?.alerts ?? []).filter((alert) => !severity.value || alert.severity === severity.value),
 );
 
+let poll: ReturnType<typeof setInterval> | undefined;
+let refreshing = false;
+function applyOverview(next: Overview) {
+  overview.value = next;
+  if (!next.devices.some((device) => device.code === code.value)) {
+    code.value = next.devices[0]?.code ?? "";
+  }
+  error.value = "";
+}
+
+async function refreshOverview() {
+  if (document.hidden || refreshing || loading.value) return;
+  refreshing = true;
+  try {
+    applyOverview(await getOverview(true, "board"));
+  } catch {
+    // Keep the last confirmed snapshot until the next refresh.
+  } finally {
+    refreshing = false;
+  }
+}
+
 async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    overview.value = await getOverview(force);
-    if (!devices.value.some((device) => device.code === code.value)) {
-      code.value = devices.value[0]?.code ?? "";
-    }
+    applyOverview(await getOverview(force, "board"));
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {
@@ -290,8 +312,14 @@ onMounted(() => {
   document.addEventListener("visibilitychange", stopTourWhenHidden);
   window.addEventListener("keydown", exitExpanded);
   void load();
+  poll = setInterval(refreshOverview, 30_000);
+  window.addEventListener("thesis-sampling-updated", refreshOverview);
+  window.addEventListener("thesis-business-updated", refreshOverview);
 });
 onUnmounted(() => {
+  clearInterval(poll);
+  window.removeEventListener("thesis-sampling-updated", refreshOverview);
+  window.removeEventListener("thesis-business-updated", refreshOverview);
   stopTour();
   document.removeEventListener("fullscreenchange", syncFullscreen);
   document.removeEventListener("visibilitychange", stopTourWhenHidden);

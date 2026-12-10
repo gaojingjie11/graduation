@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v4"
@@ -24,10 +23,6 @@ type account = thesis.User
 type sessionClaims struct {
 	jwt.RegisteredClaims
 	CredentialVersion int64 `json:"credentialVersion"`
-}
-
-type passwordChanger interface {
-	ChangeTemporaryPassword(context.Context, thesis.User, string) error
 }
 
 type personalPasswordUpdater interface {
@@ -49,16 +44,28 @@ type accountStore interface {
 }
 
 type api struct {
-	vault         vaultReader
-	evaluation    string
-	dataset       thesis.Dataset
-	accounts      accountStore
-	key           []byte
-	delegationKey []byte
+	live           *thesis.LiveSampling
+	mail           *thesis.AlertEmail
+	sessions       *thesis.LoginSessions
+	telemetryCache *thesis.LiveReadCache
+	vault          vaultReader
+	evaluation     string
+	dataset        thesis.Dataset
+	accounts       accountStore
+	key            []byte
+	delegationKey  []byte
+}
+
+// EngineServices are the optional runtime services used by the live platform.
+type EngineServices struct {
+	Sampling       *thesis.LiveSampling
+	Mail           *thesis.AlertEmail
+	Sessions       *thesis.LoginSessions
+	TelemetryCache *thesis.LiveReadCache
 }
 
 // NewEngine builds the replay API using persisted platform accounts.
-func NewEngine(accounts accountStore, vault vaultReader) (*gin.Engine, error) {
+func NewEngine(accounts accountStore, vault vaultReader, services ...EngineServices) (*gin.Engine, error) {
 	delegationKey, err := LoadDelegationKey()
 	if err != nil {
 		return nil, err
@@ -70,12 +77,16 @@ func NewEngine(accounts accountStore, vault vaultReader) (*gin.Engine, error) {
 	if bytes.Equal(key, delegationKey) {
 		return nil, errors.New("session and delegation signing keys must be distinct")
 	}
-	return newEngine(accounts, delegationKey, key, vault)
+	return newEngine(accounts, delegationKey, key, vault, services...)
 }
 
-func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultReader) (*gin.Engine, error) {
+func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultReader, services ...EngineServices) (*gin.Engine, error) {
 	dataset := thesis.NewDataset()
 	a := api{vault: vault, dataset: dataset, accounts: accounts, key: key, delegationKey: delegationKey}
+	if len(services) != 0 {
+		a.live, a.mail, a.sessions = services[0].Sampling, services[0].Mail, services[0].Sessions
+		a.telemetryCache = services[0].TelemetryCache
+	}
 	if lab, ok := vault.(interface{ EvaluationScheme() string }); ok {
 		a.evaluation = lab.EvaluationScheme()
 	}
@@ -101,25 +112,26 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	routes.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	routes.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
 	routes.POST("/login", a.login)
-	routes.POST("/agent/delegate", a.requireSession, requirePersonalPassword, requirePermission(thesis.UseAnalysis), a.exchangeDelegation)
-	authenticated := routes.Group("", rejectDelegation, a.requireSession)
-	authenticated.GET("/session", a.session)
-	authenticated.PUT("/session/password", a.changePassword)
-	secure := authenticated.Group("", requirePersonalPassword)
+	routes.POST("/agent/delegate", a.requireSession, requirePermission(thesis.UseAnalysis), a.exchangeDelegation)
+	secure := routes.Group("", rejectDelegation, a.requireSession)
+	secure.GET("/session", a.session)
+	secure.DELETE("/session", a.logout)
 	secure.GET("/profile", a.profile)
 	secure.PUT("/profile/name", a.updatePersonalName)
-	secure.GET("/audit-bench/results", requirePermission(thesis.ManageAccess), auditBenchResults)
-	secure.GET("/audit-bench/results/:kind/:format", requirePermission(thesis.ManageAccess), auditBenchDownload)
-	secure.GET("/audit-bench/audits", requirePermission(thesis.ManageAccess), a.auditLedger)
-	secure.GET("/audit-bench/audits/export", requirePermission(thesis.ManageAccess), a.exportAudit)
-	secure.GET("/security", requirePermission(thesis.ManageAccess), a.security)
-	secure.POST("/security/scenarios/:id", requirePermission(thesis.ManageAccess), a.securitySandbox)
+	a.registerAlertEmail(secure)
+	secure.GET("/audit-bench/results", requireCapability(thesis.ViewAudit, thesis.ManageAccess), auditBenchResults)
+	secure.GET("/audit-bench/results/:kind/:format", requireCapability(thesis.ExportAudit, thesis.ManageAccess), auditBenchDownload)
+	secure.GET("/audit-bench/audits", requireCapability(thesis.ViewAudit, thesis.ManageAccess), a.auditLedger)
+	secure.GET("/audit-bench/audits/export", requireCapability(thesis.ExportAudit, thesis.ManageAccess), a.exportAudit)
+	secure.GET("/security", requireCapability(thesis.ViewSecurity, thesis.ManageAccess), a.security)
+	secure.POST("/security/scenarios/:id", requireCapability(thesis.RunSandbox, thesis.ManageAccess), a.securitySandbox)
 	secure.GET("/profile/avatar", a.profileAvatar)
 	secure.PUT("/profile/avatar", a.updateProfileAvatar)
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
 	secure.GET("/overview", requirePermission(thesis.ReadAssets), a.overview)
 	secure.GET("/devices", requirePermission(thesis.ReadAssets), a.devices)
 	secure.GET("/devices/:code/history", a.history)
+	secure.GET("/devices/:code/recent", a.recentTelemetry)
 	secure.GET("/knowledge/search", func(c *gin.Context) { a.knowledgeSearch(c, "human") })
 	secure.GET("/alerts", requirePermission(thesis.ReadAlarms), a.alerts)
 	secure.GET("/alerts/:id", requirePermission(thesis.ReadAlarms), a.alert)
@@ -131,8 +143,13 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	agent.GET("/knowledge-access", agentRole("maintenance"), a.knowledgeAccess)
 	agent.GET("/knowledge/search", agentRole("maintenance"), func(c *gin.Context) { a.knowledgeSearch(c, "maintenance") })
 	if a.evaluation == "" {
+		if a.live != nil {
+			secure.GET("/live-sampling", requirePermission(thesis.ManageAccess), a.liveSamplingStatus)
+			secure.PUT("/live-sampling", requirePermission(thesis.ManageAccess), a.controlLiveSampling)
+		}
 		registerActions(secure, agent, &a)
 		registerAccessAdministration(secure, accounts, a.dataset.Devices)
+		secure.POST("/access/preview", requirePermission(thesis.ManageAccess), a.previewAccess)
 	}
 	return engine, nil
 }
@@ -156,22 +173,12 @@ func (a *api) login(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "账号或密码错误")
 		return
 	}
-	token, err := a.signToken(user.Username, user.CredentialVersion)
+	token, err := a.issueSession(c.Request.Context(), user.Username, user.CredentialVersion)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "无法创建登录会话")
+		fail(c, http.StatusServiceUnavailable, "暂时无法创建登录会话")
 		return
 	}
 	ok(c, gin.H{"token": token})
-}
-
-func (a *api) signToken(username string, credentialVersion int64) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer: issuer, Subject: username,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(8 * time.Hour)),
-		},
-		CredentialVersion: credentialVersion,
-	}).SignedString(a.key)
 }
 
 func (a *api) requireSession(c *gin.Context) {
@@ -189,11 +196,11 @@ func (a *api) requireSession(c *gin.Context) {
 					fail(c, http.StatusUnauthorized, "登录凭据已更新，请重新登录")
 					return
 				}
-				c.Set("account", user)
-				if user.MustChangePassword {
-					c.Set("access", thesis.Access{Permissions: []string{}})
+				if !a.requireActiveLogin(c, claims) {
 					return
 				}
+				c.Set("sessionClaims", claims)
+				c.Set("account", user)
 				access, err := a.accounts.ResolveAccess(c.Request.Context(), user.Username)
 				if err != nil {
 					c.Abort()
@@ -214,13 +221,6 @@ func (a *api) requireSession(c *gin.Context) {
 	fail(c, http.StatusUnauthorized, "请先登录或重新登录")
 }
 
-func requirePersonalPassword(c *gin.Context) {
-	if currentAccount(c).MustChangePassword {
-		c.Abort()
-		fail(c, http.StatusForbidden, "请先更换临时密码")
-	}
-}
-
 func (a *api) session(c *gin.Context) {
 	user := currentAccount(c)
 	access := currentAccess(c)
@@ -232,23 +232,9 @@ func (a *api) session(c *gin.Context) {
 	if scope != "" && access.CanReadLegacyAgent() {
 		legacy = access.LegacyAgentScope()
 	}
-	ok(c, gin.H{"username": user.Username, "name": user.Name, "mustChangePassword": user.MustChangePassword,
-		"permissions": access.Permissions, "accessRevision": access.Revision, "agentScope": scope,
+	ok(c, gin.H{"username": user.Username, "name": user.Name,
+		"permissions": access.Permissions, "accessRevision": access.Revision, "agentScope": scope, "granularAccess": access.Granular,
 		"legacyTaskScope": legacy, "legacyAgentScope": legacy != "" && legacy == user.LegacyAgentScope})
-}
-
-func (a *api) changePassword(c *gin.Context) {
-	store, exists := a.accounts.(passwordChanger)
-	if !exists {
-		fail(c, http.StatusServiceUnavailable, "账号数据库暂时不可用")
-		return
-	}
-	var input struct {
-		Password string `json:"password" binding:"required"`
-	}
-	if accessInput(c, &input) {
-		writeAccessResult(c, store.ChangeTemporaryPassword(c.Request.Context(), currentAccount(c), input.Password))
-	}
 }
 
 func (a *api) updatePersonalName(c *gin.Context) {
@@ -290,9 +276,9 @@ func (a *api) updatePersonalPassword(c *gin.Context) {
 		writeAccessResult(c, err)
 		return
 	}
-	token, err := a.signToken(user.Username, nextVersion)
+	token, err := a.issueSession(c.Request.Context(), user.Username, nextVersion)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "无法签发新会话凭据")
+		fail(c, http.StatusUnauthorized, "密码已更新，请用新密码重新登录")
 		return
 	}
 	ok(c, gin.H{"token": token})
@@ -334,18 +320,65 @@ func (a *api) profile(c *gin.Context) {
 }
 
 func (a *api) overview(c *gin.Context) {
-	a.writeOverview(c, false)
+	capability, legacy := thesis.ViewOverview, thesis.ReadAssets
+	switch c.Query("surface") {
+	case "", "overview":
+	case "board":
+		capability = thesis.ViewBoard
+	case "devices":
+		capability = thesis.ViewAssets
+	case "trends":
+		capability, legacy = thesis.ViewTrends, thesis.ReadTelemetry
+	case "replay":
+		capability, legacy = thesis.ViewReplay, thesis.ReadTelemetry
+	default:
+		fail(c, http.StatusBadRequest, "未知的设备视图")
+		return
+	}
+	access := currentAccess(c)
+	if !access.Has(capability, legacy) {
+		fail(c, http.StatusForbidden, "当前账号无权打开此视图")
+		return
+	}
+	a.writeOverview(c, access.WithCapability(capability, legacy), false)
 }
 
-func (a *api) writeOverview(c *gin.Context, agent bool) {
-	access := currentAccess(c)
+func (a *api) writeOverview(c *gin.Context, access thesis.Access, agent bool) {
+	board := !agent && c.Query("surface") == "board"
 	devices := a.visibleDevices(access, agent)
 	alerts := a.visibleAlerts(access, agent)
+	ids := make([]string, len(alerts))
+	for i, alert := range alerts {
+		ids[i] = alert.ID
+	}
+	states, valid := a.dispositions(c, ids)
+	if !valid {
+		return
+	}
+	for i := range alerts {
+		applyDisposition(&alerts[i], states[alerts[i].ID])
+	}
+	latestUnavailable := false
+	if board {
+		alerts = slices.DeleteFunc(alerts, func(alert thesis.Alert) bool {
+			return alert.DispositionStatus == "resolved"
+		})
+		var err error
+		latestUnavailable, err = a.restoreBoardReadings(c, access, devices)
+		if err != nil {
+			vaultError(c, err)
+			return
+		}
+	}
+	_, end, cadence := a.availableSampling()
 	normal := 0
-	sampleCount := 0
+	sampleCount, liveBatches := 0, 0
+	if a.live != nil {
+		liveBatches = a.live.Snapshot().Batches
+	}
 	for _, device := range devices {
 		if access.Allows(device.Code, thesis.ReadTelemetry) {
-			sampleCount += len(a.dataset.History[device.Code])
+			sampleCount += len(a.dataset.History[device.Code]) + liveBatches
 			if a.vault != nil && device.Code == thesis.ReheatFurnace1Code {
 				sampleCount += 288
 			}
@@ -354,12 +387,22 @@ func (a *api) writeOverview(c *gin.Context, agent bool) {
 			normal++
 		}
 	}
-	ok(c, gin.H{
-		"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
-		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "sampleCount": sampleCount,
+	body := gin.H{
+		"workshop": thesis.Workshop, "start": a.dataset.Start, "end": end,
+		"sampleMinutes": cadence, "sampleCount": sampleCount,
 		"deviceCount": len(devices), "normalCount": normal, "alertCount": len(alerts),
-		"devices": devices, "alerts": a.publicAlerts(alerts),
-	})
+		"devices": devices, "alerts": a.publicAlerts(alerts), "replayEnd": a.dataset.End,
+	}
+	if latestUnavailable {
+		body["latestReadUnavailable"] = true
+	}
+	if a.live != nil {
+		first, last := a.live.Bounds()
+		if !last.IsZero() {
+			body["liveStart"], body["liveEnd"] = first, last
+		}
+	}
+	ok(c, body)
 }
 
 func (a *api) devices(c *gin.Context) {
@@ -426,7 +469,7 @@ func applyDisposition(alert *thesis.Alert, state thesis.AlertDisposition) {
 }
 
 func (a *api) alert(c *gin.Context) {
-	for _, alert := range a.dataset.Alerts {
+	for _, alert := range a.allAlerts() {
 		if alert.ID != c.Param("id") {
 			continue
 		}
@@ -447,11 +490,28 @@ func (a *api) alert(c *gin.Context) {
 
 func (a *api) visibleDevices(access thesis.Access, agent bool) []thesis.Device {
 	devices := make([]thesis.Device, 0, len(a.dataset.Devices))
+	var latest []thesis.Device
+	if a.live != nil {
+		latest = a.live.Snapshot().Devices
+	}
 	for _, device := range a.dataset.Devices {
 		if access.Allows(device.Code, thesis.ReadAssets) && (!agent || access.Allows(device.Code, thesis.UseAnalysis)) {
 			scope := access.Devices[device.Code]
 			device.Group = &scope.Group
 			device.Permissions = scope.Permissions
+			if access.Granular && !access.Allows(device.Code, thesis.ViewOverview) && !access.Allows(device.Code, thesis.ViewBoard) &&
+				!access.Allows(device.Code, thesis.ViewAssets) && !access.Allows(device.Code, thesis.ReadTelemetry) {
+				device.Latest = map[string]float64{}
+			}
+			for _, update := range latest {
+				if update.Code == device.Code {
+					device.Status, device.UpdatedAt, device.Latest = update.Status, update.UpdatedAt, map[string]float64{}
+					if access.AllowsTelemetry(device.Code, agent) && update.Latest != nil {
+						device.Latest = update.Latest
+					}
+					break
+				}
+			}
 			devices = append(devices, device)
 		}
 	}
@@ -459,8 +519,9 @@ func (a *api) visibleDevices(access thesis.Access, agent bool) []thesis.Device {
 }
 
 func (a *api) visibleAlerts(access thesis.Access, agent bool) []thesis.Alert {
-	alerts := make([]thesis.Alert, 0, len(a.dataset.Alerts))
-	for _, alert := range a.dataset.Alerts {
+	all := a.allAlerts()
+	alerts := make([]thesis.Alert, 0, len(all))
+	for _, alert := range all {
 		if access.Allows(alert.DeviceCode, thesis.ReadAlarms) && (!agent || access.Allows(alert.DeviceCode, thesis.UseAnalysis)) {
 			alerts = append(alerts, alert)
 		}
@@ -470,6 +531,17 @@ func (a *api) visibleAlerts(access thesis.Access, agent bool) []thesis.Alert {
 
 func currentAccess(c *gin.Context) thesis.Access {
 	return c.MustGet("access").(thesis.Access)
+}
+
+func requireCapability(capability, legacy string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !currentAccess(c).Has(capability, legacy) {
+			fail(c, http.StatusForbidden, "当前账号无权访问")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
 }
 
 func requirePermission(permission string) gin.HandlerFunc {

@@ -3,7 +3,7 @@ import { readToken } from "./index";
 
 interface Response<T> { data: T }
 export type ActionStatus = "pending" | "approved" | "rejected";
-export type WorkorderStatus = "open" | "in_progress" | "resolved" | "closed";
+export type WorkorderStatus = "open" | "in_progress" | "closed";
 export type WorkorderPriority = "low" | "medium" | "high" | "urgent";
 export type NoticeSeverity = "info" | "warning" | "important";
 
@@ -14,7 +14,7 @@ export interface ActionProposal {
 }
 export interface BusinessRecord {
   id: string; title?: string; summary?: string; content?: string; reason?: string; deviceCode?: string;
-  alertId?: string; checklist?: string[]; author?: string; createdBy?: string;
+  alertId?: string; checklist?: string[]; completionNote?: string; author?: string; createdBy?: string;
   requester?: string; roleId?: string; groupId?: string; roleName?: string; groupName?: string;
   reviewedBy?: string; reviewedAt?: string;
   createdAt?: string; updatedAt?: string; priority?: string; severity?: string; status?: string;
@@ -41,8 +41,11 @@ export const createWorkorder = async (payload: {
   deviceCode: string; alertId?: string; title: string; summary: string; priority: WorkorderPriority; checklist?: string[];
 }) => (await request.post<Response<{ workorderId: string; status: WorkorderStatus }>>("/workorders", payload)).data.data;
 
-export const updateWorkorderStatus = async (id: string, deviceCode: string, status: WorkorderStatus) =>
-  (await request.patch<Response<{ workorderId: string; status: WorkorderStatus }>>(`/workorders/${encodeURIComponent(id)}`, { deviceCode, status })).data.data;
+export const updateWorkorderStatus = async (id: string, deviceCode: string, status: WorkorderStatus, note?: string) =>
+  (await request.patch<Response<{ workorderId: string; status: WorkorderStatus }>>(`/workorders/${encodeURIComponent(id)}`, { deviceCode, status, note })).data.data;
+
+export const closeAlert = async (id: string, note: string) =>
+  (await request.post<Response<{ status: "resolved"; note: string }>>(`/alerts/${encodeURIComponent(id)}/close`, { note })).data.data;
 
 export const publishNotice = async (payload: {
   groupId?: string; deviceCode?: string; title: string; content: string; severity: NoticeSeverity;

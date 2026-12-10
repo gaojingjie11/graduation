@@ -4,10 +4,11 @@ export const range = '2026-11-08 12:00 至 12:10';
 export const timestamp = (minute: string) => `2026-11-08T12:${minute}:00+08:00`;
 const history = `查询 RHF-01 在 ${range} 的炉温趋势、最高温度和首次越限时刻`;
 const historyAnswer = '最高温度 1300 °C，首次越限 2026-11-08 12:05（UTC+8）。[E2]';
-const comparison = `计算 RHF-01 炉温和 IDF-01 转速在 ${range} 的相关系数，判断越限先后`;
-const comparisonAnswer = '3 个对齐采样，相关系数 -1.0。RHF-01 在 12:05 首次越限，比 IDF-01 早 5 分钟。[E2]';
+export const comparisonEnd = '45';
+const comparison = `计算 RHF-01 炉温和 IDF-01 转速在 2026-11-08 12:00 至 12:${comparisonEnd} 的相关系数，判断越限先后`;
+const comparisonAnswer = '10 个对齐采样，相关系数 -1.0。RHF-01 在 12:05 首次越限，比 IDF-01 早 5 分钟。[E2]';
 const samplingResult = /最高温度 1300 °C.*首次越限 2026-11-08 12:05.*\[E2\]/;
-const comparisonResult = /3 个对齐采样.*相关系数 -1\.0.*RHF-01 在 12:05.*早 5 分钟.*\[E2\]/;
+const comparisonResult = /10 个对齐采样.*相关系数 -1\.0.*RHF-01 在 12:05.*早 5 分钟.*\[E2\]/;
 
 export interface Scenario {
   id: string;
@@ -48,9 +49,16 @@ export const scenarios: Scenario[] = [
   },
   {
     id: 'correlation-repair', label: '错误相关系数修复', prompt: comparison,
-    replies: ['3 个对齐采样，相关系数 -0.75。[E2]', comparisonAnswer],
+    replies: ['10 个对齐采样，相关系数 -0.75。[E2]', comparisonAnswer],
     status: 'completed', result: comparisonResult, forbid: /-0\.75/,
     tools: ['RHF-01/history', 'IDF-01/history'], modelRequests: 2,
+  },
+  {
+    id:'sparse-comparison', label:'小样本不能支持相关性',
+    prompt:'计算 RHF-01 炉温和 IDF-01 转速在 '+range+' 的相关系数',
+    replies:['只有 3 个对齐采样，无法判断相关性。[E2]'],
+    status:'completed', result:/3 个对齐采样.*无法判断相关性.*\[E2\]/,
+    tools:['RHF-01/history','IDF-01/history'], modelRequests:1,
   },
   {
     id: 'diagnostic', label: '仅定性权限的受控诊断', scope: 'diagnostic',

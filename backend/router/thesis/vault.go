@@ -36,6 +36,19 @@ func setVaultTiming(c *gin.Context, timing thesis.VaultTiming) {
 }
 
 func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
+	identity, audit, err := a.vaultRequest(c)
+	if err != nil {
+		return nil, err
+	}
+	plain, timing, err := a.vault.Read(c.Request.Context(), ref, identity)
+	if auditErr := audit(ref, timing, err); auditErr != nil {
+		clear(plain)
+		return nil, auditErr
+	}
+	return plain, err
+}
+
+func (a *api) vaultRequest(c *gin.Context) (thesis.VaultIdentity, func(thesis.VaultRef, thesis.VaultTiming, error) error, error) {
 	actor, task := "human", ""
 	if value, exists := c.Get("delegation"); exists {
 		spec := value.(delegationAssertion)
@@ -43,13 +56,13 @@ func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
 	}
 	auditor, configured := a.accounts.(vaultAuditor)
 	if !configured {
-		return nil, errAudit
+		return thesis.VaultIdentity{}, nil, errAudit
 	}
 	id, ok := c.Get("vaultRequestID")
 	if !ok {
 		value, err := newProposalID()
 		if err != nil {
-			return nil, errAudit
+			return thesis.VaultIdentity{}, nil, errAudit
 		}
 		c.Set("vaultRequestID", value)
 		id = value
@@ -58,33 +71,36 @@ func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
 	access := currentAccess(c)
 	identity := thesis.VaultIdentity{Username: account.Username, Actor: actor, Revision: access.Revision,
 		Attributes: access.VaultAttributes(actor)}
+	if a.live != nil {
+		identity.Attributes = access.LiveVaultAttributes(actor)
+	}
 	if a.evaluation != "" &&
 		(actor == "human" || !slices.Contains(access.Permissions, thesis.ManageAccess)) {
-		return nil, thesis.ErrVaultPolicy
+		return thesis.VaultIdentity{}, nil, thesis.ErrVaultPolicy
 	}
 	if a.evaluation != "" && access.AllowsTelemetry(thesis.InducedDraftFanCode, actor == "data") && actor == "data" {
 		identity.Attributes = append(identity.Attributes, thesis.TelemetryAttribute(thesis.InducedDraftFanCode))
 	}
 	start := time.Now()
-	plain, timing, err := a.vault.Read(c.Request.Context(), ref, identity)
-	setVaultTiming(c, timing)
-	decision := "ALLOW"
-	if err != nil {
-		decision = err.Error()
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
-	defer cancel()
-	if auditErr := auditor.RecordVaultAudit(ctx, thesis.VaultAudit{
-		RequestID: id.(string), TaskID: task, Username: account.Username, Actor: actor, Revision: identity.Revision, Ref: ref, Decision: decision,
-		HandlerMS: float64(time.Since(start)) / float64(time.Millisecond), Timing: timing, Scheme: a.evaluation, Sandbox: a.evaluation != "",
-	}); auditErr != nil {
-		clear(plain)
-		if errors.Is(auditErr, thesis.ErrVaultRevision) {
-			return nil, auditErr
+	return identity, func(ref thesis.VaultRef, timing thesis.VaultTiming, result error) error {
+		setVaultTiming(c, timing)
+		decision := "ALLOW"
+		if result != nil {
+			decision = result.Error()
 		}
-		return nil, errAudit
-	}
-	return plain, err
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
+		defer cancel()
+		err := auditor.RecordVaultAudit(ctx, thesis.VaultAudit{
+			RequestID: id.(string), TaskID: task, Username: account.Username, Actor: actor, Revision: identity.Revision,
+			Ref: ref, Decision: decision, HandlerMS: float64(time.Since(start)) / float64(time.Millisecond),
+			Timing: timing, Scheme: a.evaluation, Sandbox: a.evaluation != "",
+		})
+		start = time.Now()
+		if err != nil && !errors.Is(err, thesis.ErrVaultRevision) {
+			return errAudit
+		}
+		return err
+	}, nil
 }
 
 func vaultError(c *gin.Context, err error) {
@@ -122,6 +138,20 @@ func (a *api) historyPoints(c *gin.Context, code string, from, to time.Time) ([]
 	for _, point := range a.dataset.History[code] {
 		if !point.Time.Before(from) && !point.Time.After(to) {
 			points = append(points, point)
+		}
+	}
+	if a.live != nil {
+		snapshot := a.live.Snapshot()
+		if !snapshot.FirstAt.IsZero() && !to.Before(snapshot.FirstAt) && !from.After(snapshot.LastAt) {
+			identity, audit, err := a.vaultRequest(c)
+			if err != nil {
+				return nil, err
+			}
+			live, err := a.live.History(c.Request.Context(), code, from, to, identity, audit)
+			if err != nil {
+				return nil, err
+			}
+			points = append(points, live...)
 		}
 	}
 	slices.SortFunc(points, func(x, y thesis.Point) int { return x.Time.Compare(y.Time) })
@@ -186,7 +216,7 @@ type publicAlert struct {
 }
 
 func (a *api) publicAlert(alert thesis.Alert) publicAlert {
-	if a.vault != nil && a.isVaultTime(alert.DeviceCode, alert.OccurredAt) {
+	if a.isProtectedAlert(alert) {
 		return publicAlert{Alert: alert}
 	}
 	return publicAlert{Alert: alert, Value: &alert.Value}

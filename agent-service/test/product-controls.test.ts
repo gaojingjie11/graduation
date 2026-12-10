@@ -108,6 +108,15 @@ test('model catalog deduplicates presets, resolves allowed choices, rejects unkn
   assert.equal(resolveModelOption(cfg, 'qwen-flash')?.id, 'qwen-flash');
   assert.equal(resolveModelOption(cfg, 'gpt-nonexistent'), undefined);
   assert.equal(resolveModelOption(cfg, '__proto__'), undefined);
+
+  const versioned = { ...base, model: 'deepseek-v4.1-flash-1017' };
+  const versionedConfig = { ...cfg, mainModel: versioned, workerModel: versioned,
+    availableModels: buildAvailableModels(versioned, versioned) };
+  assert.equal(resolveModelOption(versionedConfig)?.id, versioned.model);
+  assert.equal(resolveModelOption(versionedConfig, base.model)?.mainModel.model, versioned.model);
+  assert.equal(resolveModelOption(versionedConfig, base.model)?.workerModel.model, versioned.model);
+  assert.equal(thinkingMode(versioned), 'effort');
+  assert.ok(!versionedConfig.availableModels.some(item => item.id === base.model));
   assert.equal(safeError(new Error('leak sk-custom-secret and sk-primary-secret'), cfg), 'leak [redacted] and [redacted]');
 });
 

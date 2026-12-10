@@ -20,6 +20,7 @@ export interface Task {
   context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TimingBreakdown;
   benchmarkScheme?: BenchmarkScheme;
+  alertId?: string; alertReview?: boolean;
   proposals?: string[]; navigation?: NavigationCard[];
   model: string; requestedModel?: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;

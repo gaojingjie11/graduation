@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -301,6 +302,91 @@ func TestAgentHistoryRequiresBothPermissionsOnTheSameDevice(t *testing.T) {
 		if w.Code != tc.status {
 			t.Errorf("%s: got %d, want %d", tc.path, w.Code, tc.status)
 		}
+	}
+}
+
+func TestMixedGroupAndSingleDeviceScope(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-mixed-scope-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := []string{data.ReadAssets, data.ReadTelemetry, data.ReadAlarms, data.UseAnalysis}
+	accounts := scopedTestAccounts{
+		testAccounts: testAccounts{"mixed": {Username: "mixed", PasswordHash: hash}},
+		access: data.Access{
+			Permissions: permissions,
+			Devices: map[string]data.DeviceAccess{
+				"IDF-01": {Group: data.AssetGroup{ID: "hsm1-flue"}, Permissions: permissions},
+				"IDF-02": {Group: data.AssetGroup{ID: "hsm1-flue"}, Permissions: permissions},
+				"RHF-02": {Group: data.AssetGroup{ID: "hsm1-production"}, Permissions: permissions},
+			},
+		},
+	}
+	engine, err := testEngine(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRequest(http.MethodPost, "/api/thesis/login",
+		strings.NewReader(`{"username":"mixed","password":"test-mixed-scope-password"}`))
+	login.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, login)
+	var session struct{ Data struct{ Token string } }
+	if err := json.Unmarshal(response.Body.Bytes(), &session); err != nil || response.Code != http.StatusOK || session.Data.Token == "" {
+		t.Fatalf("login failed with %d: %v", response.Code, err)
+	}
+	humanToken := session.Data.Token
+	dataToken, assertion := testDelegation(t, engine, humanToken, "mixed", "data")
+
+	want := []string{"IDF-01", "IDF-02", "RHF-02"}
+	for _, tc := range []struct {
+		path, token, assertion string
+	}{
+		{"/overview", humanToken, ""},
+		{"/agent/catalog", dataToken, assertion},
+	} {
+		res := scopedRequest(engine, http.MethodGet, tc.path, tc.token, tc.assertion)
+		var body struct {
+			Data struct{ Devices []struct{ Code string } }
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("%s failed with %d: %v", tc.path, res.Code, err)
+		}
+		var codes []string
+		for _, device := range body.Data.Devices {
+			codes = append(codes, device.Code)
+		}
+		slices.Sort(codes)
+		if !slices.Equal(codes, want) {
+			t.Errorf("%s devices = %v, want %v", tc.path, codes, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		path, token, assertion string
+		status                 int
+	}{
+		{"/agent/devices/IDF-01/history", dataToken, assertion, http.StatusOK},
+		{"/agent/devices/IDF-02/history", dataToken, assertion, http.StatusOK},
+		{"/agent/devices/RHF-02/history", dataToken, assertion, http.StatusOK},
+		{"/agent/devices/RHF-01/history", dataToken, assertion, http.StatusForbidden},
+		{"/agent/devices/CLP-01/history", dataToken, assertion, http.StatusForbidden},
+		{"/agent/diagnose/HPP-01", dataToken, assertion, http.StatusForbidden},
+		{"/devices/HYD-01/history", humanToken, "", http.StatusForbidden},
+		{"/security", humanToken, "", http.StatusForbidden},
+		{"/audit-bench/audits", humanToken, "", http.StatusForbidden},
+	} {
+		res := scopedRequest(engine, http.MethodGet, tc.path, tc.token, tc.assertion)
+		if res.Code != tc.status {
+			t.Errorf("%s status = %d, want %d", tc.path, res.Code, tc.status)
+		}
+	}
+
+	attributes := accounts.access.TelemetryAttributes("data")
+	if !slices.Contains(attributes, data.TelemetryAttribute("RHF-02")) ||
+		slices.Contains(attributes, data.TelemetryAttribute("RHF-01")) ||
+		slices.Contains(attributes, data.TelemetryAttribute("HPP-01")) {
+		t.Errorf("unexpected telemetry attributes for mixed device scope: %v", attributes)
 	}
 }
 

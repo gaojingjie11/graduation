@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,7 +22,7 @@ type actionStore interface {
 	ReadProposal(context.Context, string, thesis.Access, string) (thesis.ActionView, error)
 	ExecuteHumanAction(context.Context, thesis.User, string, thesis.ActionPayload) (map[string]any, error)
 	ReviewAccessRequest(context.Context, thesis.User, string, string) (map[string]any, error)
-	ActionRecords(context.Context, string, thesis.Access, string, bool) ([]json.RawMessage, error)
+	ActionRecords(context.Context, string, thesis.Access, string, string, bool) ([]json.RawMessage, error)
 	Dispositions(context.Context, []string) (map[string]thesis.AlertDisposition, error)
 }
 
@@ -81,7 +84,7 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 		name string
 	}{{"workorders", "workorders"}, {"notices", "notices"}, {"access-requests", "access_requests"}} {
 		human.GET("/"+kind.path, func(c *gin.Context) {
-			items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), kind.name, false)
+			items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), kind.name, "", false)
 			writeAction(c, items, err)
 		})
 	}
@@ -105,14 +108,16 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 		var input struct {
 			DeviceCode string `json:"deviceCode"`
 			Status     string `json:"status"`
+			Note       string `json:"note"`
 		}
 		if !accessInput(c, &input) {
 			return
 		}
-		p := thesis.ActionPayload{WorkorderID: c.Param("id"), DeviceCode: input.DeviceCode, Status: input.Status}
+		p := thesis.ActionPayload{WorkorderID: c.Param("id"), DeviceCode: input.DeviceCode, Status: input.Status, Note: input.Note}
 		result, err := store.ExecuteHumanAction(c.Request.Context(), currentAccount(c), "update_workorder", p)
 		writeAction(c, result, err)
 	})
+	human.POST("/alerts/:id/close", a.closeAlert(store))
 	human.POST("/notices", func(c *gin.Context) {
 		raw, ok := readRawJSON(c)
 		if !ok {
@@ -160,9 +165,87 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 		writeAction(c, result, err)
 	})
 	delegated.GET("/records/:kind", agentRole("coordinator"), func(c *gin.Context) {
-		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), c.Param("kind"), true)
+		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), c.Param("kind"), c.Query("deviceCode"), true)
 		writeAction(c, items, err)
 	})
+}
+
+func (a *api) closeAlert(store actionStore) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		alerts := a.allAlerts()
+		index := slices.IndexFunc(alerts, func(alert thesis.Alert) bool { return alert.ID == id })
+		if index < 0 {
+			writeAction(c, nil, thesis.ErrAccessNotFound)
+			return
+		}
+		alert := alerts[index]
+		access := currentAccess(c)
+		if !access.Allows(alert.DeviceCode, thesis.ReadAlarms) || !access.Allows(alert.DeviceCode, thesis.CloseAlarms) {
+			writeAction(c, nil, thesis.ErrActionDenied)
+			return
+		}
+
+		var input struct {
+			Note string `json:"note"`
+		}
+		if !accessInput(c, &input) {
+			return
+		}
+		if strings.TrimSpace(input.Note) == "" {
+			fail(c, http.StatusBadRequest, "请填写关闭原因")
+			return
+		}
+
+		ctx := c.Request.Context()
+		states, err := store.Dispositions(ctx, []string{id})
+		if err != nil {
+			writeAction(c, nil, err)
+			return
+		}
+		if states[id].Status != "resolved" {
+			if reason := a.alertClosureBlock(alert); reason != "" {
+				fail(c, http.StatusConflict, reason)
+				return
+			}
+		}
+		p := thesis.ActionPayload{AlertID: id, DeviceCode: alert.DeviceCode, Note: input.Note}
+		result, err := store.ExecuteHumanAction(ctx, currentAccount(c), "close_alert", p)
+		writeAction(c, result, err)
+	}
+}
+
+func (a *api) alertClosureBlock(alert thesis.Alert) string {
+	devices, staleAfter := a.dataset.Devices, time.Time{}
+	if a.live != nil {
+		snapshot := a.live.Snapshot()
+		if !snapshot.LastAt.IsZero() {
+			devices = snapshot.Devices
+		}
+		if a.live.Status().Enabled {
+			staleAfter = time.Now().Add(-2 * thesis.LiveSampleInterval)
+		}
+	}
+	for _, device := range devices {
+		if device.Code != alert.DeviceCode {
+			continue
+		}
+		if device.UpdatedAt.Before(alert.OccurredAt) {
+			break
+		}
+		if device.UpdatedAt.Before(staleAfter) {
+			return "设备采样已超时，暂不能确认恢复"
+		}
+		switch device.Status {
+		case "warning", "critical":
+			return "设备末次采样仍越限，告警继续待处理"
+		case "normal":
+			if device.UpdatedAt.After(alert.OccurredAt) {
+				return ""
+			}
+		}
+	}
+	return "缺少告警发生后的有效采样，暂不能确认恢复"
 }
 
 func readRawJSON(c *gin.Context) (json.RawMessage, bool) {
@@ -185,7 +268,7 @@ func newProposalID() (string, error) {
 }
 
 func (a *api) matchesAlert(id, code string) bool {
-	for _, alert := range a.dataset.Alerts {
+	for _, alert := range a.allAlerts() {
 		if alert.ID == id && alert.DeviceCode == code {
 			return true
 		}

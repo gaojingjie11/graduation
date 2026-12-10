@@ -6,6 +6,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func migrateOperationsLifecycle(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		ALTER TABLE maintenance_workorders ADD COLUMN IF NOT EXISTS completion_note TEXT NOT NULL DEFAULT '';
+		INSERT INTO access_permissions(id,name,description,scope,display_order) VALUES
+			('alarms.manage','关闭告警','在设备恢复后，填写原因并关闭授权设备的告警。','device',29)
+			ON CONFLICT (id) DO NOTHING;
+		INSERT INTO access_role_permissions(role_id,permission_id)
+			SELECT role_id,'alarms.manage' FROM access_role_permissions
+			WHERE permission_id='alarms.read' AND role_id='chief_engineer'
+			ON CONFLICT DO NOTHING;
+		UPDATE access_state SET schema_version=13 WHERE singleton`)
+	return err
+}
+
 const actionSchema = `
 CREATE SEQUENCE IF NOT EXISTS maintenance_workorder_number;
 CREATE TABLE IF NOT EXISTS maintenance_workorders (

@@ -32,7 +32,7 @@ test('role tools expose only catalog, analysis, procedures or pending creation',
   const ids:string[]=[];
   const coordinator=coordinatorTools(api,async()=>[],id=>ids.push(id),()=>{});
   assert.deepEqual(coordinator.map(tool=>tool.name),['get_catalog','query_platform_records','propose_action','propose_navigation']);
-  assert.deepEqual(industrialTools(api).map(tool=>tool.name),['query_alarms','query_metric_history','compare_metrics','scan_workshop_anomalies']);
+  assert.deepEqual(industrialTools(api).map(tool=>tool.name),['query_alarms','query_alert_samples','query_metric_history','query_device_history','compare_metrics','scan_workshop_anomalies']);
   assert.deepEqual(maintenanceTools(api).map(tool=>tool.name),['search_knowledge']);
   const proposal=coordinator.find(tool=>tool.name==='propose_action')!;
   const result=await proposal.execute('check',{ actionType:'approve_access_request',payload:{requestId:'1',decision:'approved'} } as never);

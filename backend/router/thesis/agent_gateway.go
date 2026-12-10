@@ -47,8 +47,9 @@ func (a *api) catalog(access thesis.Access, thresholds bool) []agentDevice {
 
 func (a *api) agentCatalog(c *gin.Context) {
 	devices := a.catalog(currentAccess(c), false)
-	catalog := gin.H{"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
-		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "deviceCount": len(devices), "devices": devices}
+	start, end, cadence := a.availableSampling()
+	catalog := gin.H{"workshop": thesis.Workshop, "start": start, "end": end,
+		"sampleMinutes": cadence, "deviceCount": len(devices), "devices": devices}
 	if c.MustGet("delegation").(delegationAssertion).Role == "coordinator" {
 		options, err := a.accounts.RequestableGroups(c.Request.Context())
 		if err != nil {
@@ -67,7 +68,7 @@ func (a *api) agentOverview(c *gin.Context) {
 	for _, alert := range a.visibleAlerts(access, true) {
 		item := gin.H{"id": alert.ID, "deviceCode": alert.DeviceCode, "deviceName": alert.DeviceName, "title": alert.Title,
 			"severity": alert.Severity, "occurredAt": alert.OccurredAt, "metric": alert.Metric, "direction": alert.Direction}
-		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) && (a.vault == nil || !a.isVaultTime(alert.DeviceCode, alert.OccurredAt)) {
+		if access.Allows(alert.DeviceCode, thesis.ReadTelemetry) && !a.isProtectedAlert(alert) {
 			item["value"], item["threshold"], item["unit"] = alert.Value, alert.Threshold, alert.Unit
 		}
 		alerts = append(alerts, item)
@@ -75,8 +76,9 @@ func (a *api) agentOverview(c *gin.Context) {
 	if !a.includeDispositions(c, alerts) {
 		return
 	}
-	ok(c, gin.H{"workshop": thesis.Workshop, "start": a.dataset.Start, "end": a.dataset.End,
-		"sampleMinutes": int(thesis.SampleInterval.Minutes()), "deviceCount": len(devices), "devices": devices, "alerts": alerts})
+	start, end, cadence := a.availableSampling()
+	ok(c, gin.H{"workshop": thesis.Workshop, "start": start, "end": end,
+		"sampleMinutes": cadence, "deviceCount": len(devices), "devices": devices, "alerts": alerts})
 }
 
 func (a *api) diagnosticMetric(c *gin.Context, code, key string) (thesis.Metric, bool) {
@@ -152,6 +154,7 @@ func (a *api) knowledgeAccess(c *gin.Context) {
 	access := currentAccess(c)
 	type authorization struct {
 		Level     int    `json:"level"`
+		Levels    []int  `json:"levels"`
 		GroupID   string `json:"groupId"`
 		Telemetry bool   `json:"telemetry"`
 	}
@@ -163,6 +166,7 @@ func (a *api) knowledgeAccess(c *gin.Context) {
 		}
 		levels[code] = authorization{
 			Level:     thesis.Clearance(access, code),
+			Levels:    thesis.KnowledgeLevels(access, code),
 			GroupID:   access.Devices[code].Group.ID,
 			Telemetry: access.Allows(code, thesis.ReadTelemetry),
 		}
@@ -171,7 +175,7 @@ func (a *api) knowledgeAccess(c *gin.Context) {
 }
 
 func (a *api) historyBounds(c *gin.Context) (time.Time, time.Time, bool) {
-	start, end := a.dataset.Start, a.dataset.End
+	start, end, _ := a.availableSampling()
 	for _, param := range []struct {
 		name   string
 		target *time.Time

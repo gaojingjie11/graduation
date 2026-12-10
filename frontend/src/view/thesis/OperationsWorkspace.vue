@@ -37,8 +37,7 @@
           <el-option value="all" label="全部状态" />
           <el-option value="open" label="待处理" />
           <el-option value="in_progress" label="处理中" />
-          <el-option value="resolved" label="已解决" />
-          <el-option value="closed" label="已关闭" />
+          <el-option value="closed" label="已完成" />
         </el-select>
 
         <el-select
@@ -105,6 +104,7 @@
               </div>
 
               <p class="ops-card-summary">{{ item.summary }}</p>
+              <p v-if="item.completionNote" class="ops-card-summary"><strong>处理结果</strong>　{{ item.completionNote }}</p>
 
               <ul v-if="item.checklist?.length" class="checklist-row" aria-label="核查清单">
                 <li v-for="(step, idx) in item.checklist" :key="idx">
@@ -421,12 +421,14 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
+import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/message/style/css";
 import { Plus, Refresh, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
+  activeSession,
   deviceAllows,
   errorMessage,
   getAlerts,
@@ -508,7 +510,7 @@ const requestForm = reactive({
 });
 
 const priorityLabels: Record<string, string> = { urgent: "紧急", high: "高", medium: "中", low: "低" };
-const statusLabels: Record<string, string> = { open: "待处理", in_progress: "处理中", resolved: "已解决", closed: "已关闭" };
+const statusLabels: Record<string, string> = { open: "待处理", in_progress: "处理中", resolved: "已完成", closed: "已完成" };
 const severityLabels: Record<string, string> = { important: "重要", warning: "提醒", info: "通知" };
 const requestStateLabels: Record<string, string> = { pending: "待审批", approved: "已通过", rejected: "已拒绝" };
 
@@ -526,13 +528,17 @@ function formatTime(value?: string): string {
   return Number.isFinite(ms) ? timeFmt.format(ms) : "";
 }
 
+const granular = computed(() => activeSession.value?.granularAccess === true);
+const canReadWorkorders = computed(() => !granular.value || hasPermission(permission.workorderRead) || hasPermission(permission.workorders));
+const canReadNotices = computed(() => !granular.value || hasPermission(permission.noticeRead) || hasPermission(permission.noticePublish) || isAdmin.value);
+const canRequest = computed(() => !granular.value || hasPermission(permission.accessRequest) || isAdmin.value);
 const isAdmin = computed(() => hasPermission(permission.manage));
 const manageableDevices = computed(() =>
   devices.value.filter((d) => deviceAllows(d, permission.workorders)),
 );
 const manageableGroups = computed(() => {
   const seen = new Map<string, string>();
-  for (const dev of manageableDevices.value) {
+  for (const dev of devices.value.filter((device) => deviceAllows(device, granular.value ? permission.noticePublish : permission.workorders))) {
     if (dev.group?.id && !seen.has(dev.group.id)) {
       seen.set(dev.group.id, dev.group.name);
     }
@@ -567,14 +573,19 @@ const deviceAlerts = computed(() =>
 
 const pendingRequestCount = computed(() => requests.value.filter((r) => r.status === "pending").length);
 const navTabs = computed(() => [
-  { key: "workorders" as const, label: "检修工单", badge: workorders.value.length },
-  { key: "notices" as const, label: "班次通报", badge: notices.value.length },
+  { key: "workorders" as const, label: "检修工单", badge: workorders.value.length, available: canReadWorkorders.value },
+  { key: "notices" as const, label: "班次通报", badge: notices.value.length, available: canReadNotices.value },
   {
     key: "requests" as const,
     label: "协查申请",
+    available: canRequest.value,
     badge: pendingRequestCount.value > 0 ? `${pendingRequestCount.value} 待办` : requests.value.length,
   },
-]);
+].filter((item) => item.available));
+
+watch([tab, navTabs], () => {
+  if (!navTabs.value.some((item) => item.key === tab.value) && navTabs.value[0]) switchTab(navTabs.value[0].key);
+}, { immediate: true });
 
 const canCreateCurrent = computed(() => {
   if (tab.value === "workorders") return manageableDevices.value.length > 0;
@@ -648,13 +659,7 @@ function canManageDeviceWorkorder(code: string): boolean {
 
 function nextWorkorderTransitions(status: string): Array<{ status: WorkorderStatus; label: string; primary?: boolean }> {
   if (status === "open") return [{ status: "in_progress", label: "开始处理", primary: true }];
-  if (status === "in_progress") return [{ status: "resolved", label: "标记已解决", primary: true }];
-  if (status === "resolved") {
-    return [
-      { status: "in_progress", label: "退回处理" },
-      { status: "closed", label: "归档关闭", primary: true },
-    ];
-  }
+  if (status === "in_progress") return [{ status: "closed", label: "完成工单", primary: true }];
   return [];
 }
 
@@ -712,10 +717,10 @@ async function loadAll() {
   error.value = "";
   try {
     const [woList, noticeList, reqList, opts, devList, alertList] = await Promise.all([
-      getBusinessRecords("workorders"),
-      getBusinessRecords("notices"),
-      getBusinessRecords("access-requests"),
-      getAccessRequestOptions(),
+      canReadWorkorders.value ? getBusinessRecords("workorders") : [],
+      canReadNotices.value ? getBusinessRecords("notices") : [],
+      canRequest.value ? getBusinessRecords("access-requests") : [],
+      canRequest.value || isAdmin.value ? getAccessRequestOptions() : undefined,
       hasPermission(permission.assets) ? getDevices(true).catch(() => [] as Device[]) : Promise.resolve([] as Device[]),
       hasPermission(permission.alarms) ? getAlerts(true).catch(() => [] as Alert[]) : Promise.resolve([] as Alert[]),
     ]);
@@ -828,12 +833,24 @@ async function transitionWorkorder(item: BusinessRecord, nextStatus: WorkorderSt
   if (!item.deviceCode || actingId.value) return;
   actingId.value = item.id;
   try {
-    await updateWorkorderStatus(item.id, item.deviceCode, nextStatus);
+    let note: string | undefined;
+    if (nextStatus === "closed") {
+      const { value } = await ElMessageBox.prompt("请简要填写处理结果。", "完成工单", {
+        confirmButtonText: "确认完成",
+        cancelButtonText: "取消",
+        inputValidator: (value: string) => {
+          if (!value?.trim()) return "请填写处理结果";
+          return new TextEncoder().encode(value).length <= 3000 || "处理结果过长";
+        },
+      });
+      note = value.trim();
+    }
+    await updateWorkorderStatus(item.id, item.deviceCode, nextStatus, note);
     ElMessage.success(`工单已更新为「${statusLabels[nextStatus]}」`);
     window.dispatchEvent(new Event("thesis-business-updated"));
     await loadAll();
   } catch (cause) {
-    ElMessage.error(errorMessage(cause));
+    if (cause !== "cancel" && cause !== "close") ElMessage.error(errorMessage(cause));
   } finally {
     actingId.value = "";
   }

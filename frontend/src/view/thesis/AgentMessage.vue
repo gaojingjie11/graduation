@@ -57,7 +57,7 @@
           <p v-else-if="chainOpen && chainError" class="step-detail" role="alert">{{ chainError }}</p>
         </div>
 
-        <div v-if="task.result || task.draft" class="chat-markdown" :class="{ streaming: active && !!task.draft }"
+        <div v-if="task.result || task.draft" class="chat-markdown" :class="{ streaming: active && !!task.draft && !task.alertReview }"
           v-html="rendered" @click="referenceClick" />
         <div v-else-if="active" class="reply-skeleton" aria-label="正在生成分析结果">
           <span style="width: 78%" />
@@ -191,7 +191,7 @@ const labels: Record<TaskStatus, string> = {
 const active = computed(() => ['running', 'cancelling'].includes(props.task.status));
 const parsedPrompt = computed(() => {
   const raw = props.task.prompt ?? '';
-  const match = raw.match(/^(.*?)\n\n【工况：([^｜\]]+)｜([\s\S]+)】$/);
+  const match = raw.match(/^([\s\S]*?)\n\n【工况：([^｜\]]+)｜([\s\S]+)】$/);
   if (!match) return { question: raw, contextLabel: '' };
   return { question: match[1].trim(), contextLabel: match[2].trim() };
 });

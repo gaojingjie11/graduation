@@ -8,15 +8,28 @@
 
 ## 本地启动
 
-本机 PostgreSQL 由 Apple container 管理，使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。启动数据库和后端。
+本机 PostgreSQL 由 Apple container 管理，使用现有的 `superbiz-postgres` 容器，工业平台的独立数据库为 `industrial_thesis`。登录会话使用独立的 Redis 容器，端口只绑定本机回环地址。
 
 ```sh
-container system start
-container start superbiz-postgres
-container exec superbiz-postgres pg_isready -d industrial_thesis
+/Users/gao/.local/bin/container system start
+/Users/gao/.local/bin/container start superbiz-postgres
+/Users/gao/.local/bin/container exec superbiz-postgres pg_isready -d industrial_thesis
+/Users/gao/.local/bin/container start industrial-thesis-redis
+/Users/gao/.local/bin/container start industrial-thesis-cache
 cd backend
 go run .
 ```
+
+首次创建 Redis 容器时执行以下命令。后续直接启动已有容器即可。
+
+```sh
+/Users/gao/.local/bin/container volume create industrial-thesis-redis-data
+/Users/gao/.local/bin/container run -d --name industrial-thesis-redis --cpus 1 --memory 256M \
+  -p 127.0.0.1:6382:6379 -v industrial-thesis-redis-data:/data redis:7.4-alpine \
+  redis-server --appendonly yes
+```
+
+后端默认使用 `127.0.0.1:6382`，可通过 `THESIS_REDIS_ADDR` 和 `THESIS_REDIS_PASSWORD` 指定连接。Redis 只保存会话 ID，每账号保留最近三次登录。JWT 有效期为 8 小时，第四次登录会撤销最早的会话，退出登录会单独撤销本次会话。首次升级到此版本后，已有浏览器会话需要重新登录。
 
 后端读取 `backend/config/accounts.local.yaml` 中的 PostgreSQL 连接。该本机文件权限为 0600，已加入 Git 忽略。更换本机数据库时可参考 `backend/config/accounts.example.yaml`。
 
@@ -28,9 +41,26 @@ npm ci --legacy-peer-deps
 npm run dev
 ```
 
-浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 10 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号跨进程重启保留，登录会话有效期为 8 小时，后端重启后重新登录即可。
+浏览器访问 [本地工作台](http://127.0.0.1:5175/)。指定的 `admin` 账号已写入 PG 的 `users` 表，密码使用 bcrypt 哈希存储。管理员和运维员可查看 10 台设备，巡检员 `viewer` 只可查看 2 号步进梁加热炉。账号和未到期的登录会话跨后端重启保留。
 
 `THESIS_ADMIN_PASSWORD`、`THESIS_OPERATOR_PASSWORD` 和 `THESIS_VIEWER_PASSWORD` 只用于首次插入缺失账号。已有账号的密码由数据库保存，正常启动无需设置这些变量，初始化操作采用 `ON CONFLICT DO NOTHING`。
+
+### 最新采样和近期回放
+
+设备台账和近期回放使用独立的 Redis 读缓存。首次创建时执行：
+
+```sh
+/Users/gao/.local/bin/container run -d --name industrial-thesis-cache --cpus 1 --memory 256M \
+  -p 127.0.0.1:6383:6379 redis:7.4-alpine redis-server --save '' --appendonly no --maxmemory 48mb --maxmemory-policy allkeys-lru
+```
+
+新采样写入 MongoDB 后，更新 `live_telemetry_latest` 的加密快照和 Redis。首次读取近期采样仍通过原有权限、格 CP-ABE 解封与审计。Redis 里的近期结果由服务端再次封存，与账号、权限版本、设备和时段绑定。读缓存不可用时，台账只取最新密文快照，回放按最近 24 小时从原密文读取。趋势页仅在选中设备后请求历史。
+
+### 告警邮件
+
+在后端运行环境中配置 `THESIS_SMTP_ADDR`（主机和端口）、`THESIS_SMTP_FROM`（发件地址），以及邮箱服务所需的 `THESIS_SMTP_USERNAME` 与 `THESIS_SMTP_PASSWORD`。也可将同样的配置放在仓库外的 `~/.local/state/industrial-thesis/smtp.json`，文件权限设为 `0600`，JSON 字段为 `addr`、`from`、`username` 和 `password`。可以用 `THESIS_SMTP_CONFIG_FILE` 指定其他路径。端口 465 使用隐式 TLS，其他端口要求 STARTTLS。邮件默认链接到本机工作台 `http://127.0.0.1:5175`。远程部署时使用 `THESIS_MAIL_LINK_BASE` 设置收件人可访问的平台地址。告警邮件会打开对应告警详情。
+
+个人中心用六位数字验证码验证邮箱后开启通知，可随时暂停或解绑。验证码有效期 10 分钟，连续 5 次验证失败后，须等本次验证码过期再重发。后台对新入库的模拟告警按设备检查告警权限，向已开启接收的账号异步发送，并在发送前复核权限和邮箱。SMTP 未配置时，个人中心会显示服务未启用。
 
 ### 当前后台运行方式
 
@@ -70,8 +100,7 @@ npm start
 | --- | --- | --- |
 | GET | `/healthz` | 本机服务状态 |
 | POST | `/login` | JSON `username` 和 `password`，返回 `token` |
-| GET | `/session` | 账号信息、有效权限、授权版本和是否必须更换临时密码 |
-| PUT | `/session/password` | 使用临时密码登录后设置个人密码。JSON `password`，成功后重新登录 |
+| GET | `/session` | 账号信息、有效权限和授权版本 |
 | GET | `/overview` | 授权设备、告警、采样范围和总览计数 |
 | GET | `/devices` | 授权设备及末次采样 |
 | GET | `/devices/:code/history` | 可选 `from`、`to` 采用 RFC3339，端点均包含 |
@@ -103,7 +132,7 @@ npm start
 | POST / PUT | `/access/roles` / `/access/roles/:id` | 角色名称、编码及选中的权限 |
 | DELETE | `/access/roles/:id` | 删除未被账号引用的自定义角色，仍有关联或为内置角色时返回 409 |
 | POST / PUT | `/access/users` / `/access/users/:username` | 创建账号或保存其状态和角色范围 |
-| POST | `/access/users/:username/reset-password` | 为普通账号生成临时密码，仅在重置响应中显示。旧登录凭据失效，用户登录后需先更换密码 |
+| POST | `/access/users/:username/reset-password` | 管理员提交 `password` 为普通账号设置新密码，返回 `saved`。新密码立即生效，旧登录会话失效 |
 
 PostgreSQL 使用 `users` 保存身份和凭据，`access_roles` 与 `access_permissions` 保存角色和权限目录，`access_role_permissions` 保存两者的多对多关系，`access_grants` 保存带范围的账号角色关系，授权行有稳定主键，调整账号资料时保留现有授权编号。`asset_groups` 和 `asset_group_members` 保存分组与设备归属，`access_state` 保存迁移版本与前端授权缓存版本。Agent 的会话与任务分别存入 `agent_conversations` 和 `agent_tasks`。任务的状态、归属与时间以关系列为准，JSONB 保存结果、事件和证据。
 

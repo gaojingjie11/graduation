@@ -105,7 +105,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/login", component: () => import("./view/login.vue") },
-    { path: "/change-password", component: () => import("./view/thesis/ChangePassword.vue"), meta: { title: "更换密码" } },
+    { path: "/change-password", redirect: "/profile" },
     { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
     {
       path: "/",
@@ -138,9 +138,7 @@ const legacyDeviceCodes: ReadonlyMap<string, string> = new Map([
 ]);
 
 function evaluateRouteGuard(to: { path: string; fullPath: string; query: Record<string, unknown> }, session: Session) {
-  if (session.mustChangePassword) return to.path === "/change-password" ? true : "/change-password";
-  if (to.path === "/change-password") return "/homePage";
-  const required = pagePermission(to.path);
+  const required = pagePermission(to.path, session.granularAccess);
   if (required && !session.permissions.includes(required)) {
     if (to.path === "/homePage" && session.permissions.includes(permission.manage)) return "/system";
     return { path: "/no-access", query: { next: to.fullPath } };
@@ -203,7 +201,6 @@ const shellTransition = ref<"shell-push" | "shell-pop" | "shell-fade">("shell-fa
 function shellKey(path: string): string {
   if (path === "/visualization") return "visualization";
   if (path === "/login") return "login";
-  if (path === "/change-password") return "change-password";
   return "workspace";
 }
 
