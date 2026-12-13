@@ -250,7 +250,7 @@ async function confirmCloseAlert(event: Alert) {
   }
 }
 
-async function loadAlerts(force = false) {
+async function loadAlerts(force: boolean | "poll" = false) {
   listBusy.value = true;
   listError.value = "";
   try {
@@ -373,7 +373,9 @@ watch(alerts, (list) => {
 });
 onMounted(() => {
   void loadAlerts(true);
-  alertTimer = setInterval(refreshAlerts, 30_000);
+  alertTimer = setInterval(() => {
+    if (!listBusy.value && !document.hidden) void loadAlerts("poll");
+  }, 30_000);
   window.addEventListener("thesis-business-updated", refreshAlerts);
   window.addEventListener("thesis-sampling-updated", refreshAlerts);
   void getDevices().then(items => { devices.value = items; }).catch(() => { devices.value = []; }).finally(() => {

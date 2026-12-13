@@ -122,7 +122,7 @@
           </el-select>
           <el-select v-if="benchType === 'micro'" v-model="metric" aria-label="测量指标">
             <el-option label="初始化" value="setupMs" /><el-option label="密钥签发" value="extractMs" />
-            <el-option label="封装" value="encapsMs" /><el-option label="解封" value="decapsMs" />
+            <el-option label="加密" value="encapsMs" /><el-option label="解密" value="decapsMs" />
             <el-option label="公参体积" value="publicKeyBytes" /><el-option label="主体密钥体积" value="subjectKeyBytes" />
             <el-option label="密文体积" value="ciphertextBytes" />
           </el-select>
@@ -132,7 +132,7 @@
           </el-select>
           <el-select v-if="benchType === 'online'" v-model="onlineMetric" aria-label="端到端测量指标">
             <el-option label="端到端总耗时" value="totalMs" /><el-option label="首次签发耗时" value="keyIssueMs" />
-            <el-option label="ABE 解封耗时" value="abeDecMs" /><el-option label="业务解密耗时" value="aesDecMs" />
+            <el-option label="ABE 解密及通信耗时" value="abeDecMs" /><el-option label="业务解密耗时" value="aesDecMs" />
             <el-option label="密码开销占比" value="cryptoShare" /><el-option label="工具调用次数" value="toolCalls" />
           </el-select>
           <template v-if="benchType === 'access'">
@@ -142,7 +142,7 @@
             <el-select v-model="accessMetric" aria-label="固定访问测量指标">
               <el-option label="总耗时" value="totalMs" /><el-option label="读取耗时" value="storageMs" />
               <el-option label="签发耗时" value="keyIssueMs" :disabled="accessMode === 'reuse'" />
-              <el-option label="ABE 解封" value="abeDecMs" /><el-option label="AES 解密" value="aesDecMs" />
+              <el-option label="ABE 解密及通信" value="abeDecMs" /><el-option label="AES 解密" value="aesDecMs" />
               <el-option label="数据处理" value="processMs" /><el-option label="读取体积" value="storedBytes" />
             </el-select>
             <el-select v-model="accessStatistic" aria-label="图表统计量">
@@ -281,12 +281,15 @@ const chartOption = computed<EChartsOption>(() => {
 function resourceLabel(row: VaultAuditEntry) {
   if (row.isSandbox && row.resourceType === "sandbox") return "沙箱场景 " + (row.resourceId.split("_")[1] ?? "");
   const [kind, code] = row.resourceId.split(":");
-  if ((kind === "telemetry" || kind === "live") && code) return deviceLabel(code);
-  return row.resourceType === "knowledge_l2" ? "联锁手册 · " + row.resourceId.split("#").pop() : row.resourceId;
+  if ((kind === "telemetry" || kind === "live" || kind === "cache") && code) return deviceLabel(code);
+  const level = /^knowledge_l([123])$/.exec(row.resourceType)?.[1];
+  return level ? ["", "基础操作手册", "故障排查手册", "内部工艺资料"][Number(level)] : row.resourceId;
 }
 function resourceDetail(row: VaultAuditEntry) {
   if (row.isSandbox) return "沙箱";
   const [kind, , day] = row.resourceId.split(":");
+  if (kind === "knowledge") return row.resourceId.slice("knowledge:".length).split("@")[0];
+  if (kind === "cache") return "近期采样 · 缓存";
   return kind === "live" ? (day ? day + " · 在线采样" : "在线采样") : kind === "telemetry" ? (day || "历史采样") : "";
 }
 

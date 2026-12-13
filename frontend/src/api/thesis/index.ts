@@ -1,4 +1,5 @@
-import { isAxiosError } from "axios";
+import { CanceledError, isAxiosError } from "axios";
+import { SharedRead, subscribeToRead, type PendingRead, type RefreshMode } from "./sharedRead";
 import { shallowRef } from "vue";
 import { createRequest } from "../../utils/httpClient";
 import { productText } from "../../utils/productText";
@@ -137,19 +138,26 @@ interface SessionCache {
   session?: Promise<Session>;
   checkingSession?: Promise<Session>;
   revision?: number;
-  overview?: Promise<Overview>;
-  devices?: Promise<Device[]>;
-  alerts?: Promise<Alert[]>;
+  overview: SharedRead<Overview>;
+  devices: SharedRead<Device[]>;
+  alerts: SharedRead<Alert[]>;
   history: Map<string, Point[]>;
+  pendingHistory: Map<string, PendingRead<Point[]>>;
   deviceSeries: Map<string, CachedHistoryEntry[]>;
 }
 
-let cache: SessionCache = { token: "", history: new Map(), deviceSeries: new Map() };
+function createSessionCache(token: string): SessionCache {
+  return {
+    token, overview: new SharedRead(), devices: new SharedRead(), alerts: new SharedRead(),
+    history: new Map(), pendingHistory: new Map(), deviceSeries: new Map(),
+  };
+}
+let cache = createSessionCache("");
 
 function currentCache(): SessionCache {
   const token = readToken() ?? "";
   if (cache.token !== token) {
-    cache = { token, history: new Map(), deviceSeries: new Map() };
+    cache = createSessionCache(token);
   }
   return cache;
 }
@@ -157,7 +165,7 @@ function currentCache(): SessionCache {
 export const clearToken = () => {
   activeSession.value = undefined;
   clearAvatar();
-  cache = { token: "", history: new Map(), deviceSeries: new Map() };
+  cache = createSessionCache("");
   sessionStorage.removeItem(sessionKey);
 };
 
@@ -194,7 +202,7 @@ export function errorMessage(error: unknown): string {
 
 export async function login(username: string, password: string) {
   const response = await request.post<Response<{ token: string }>>("/login", { username, password });
-  cache = { token: response.data.data.token, history: new Map(), deviceSeries: new Map() };
+  cache = createSessionCache(response.data.data.token);
   activeSession.value = undefined;
   clearAvatar();
   sessionStorage.setItem(sessionKey, response.data.data.token);
@@ -255,9 +263,9 @@ export const getLiveSampling = () => get<LiveSamplingStatus>("/live-sampling");
 export async function setLiveSampling(enabled: boolean) {
   const response = await request.put<Response<LiveSamplingStatus>>("/live-sampling", { enabled });
   const store = currentCache();
-  delete store.overview;
-  delete store.devices;
-  delete store.alerts;
+  store.overview.clear();
+  store.devices.clear();
+  store.alerts.clear();
   return response.data.data;
 }
 
@@ -359,7 +367,7 @@ export async function updatePersonalPassword(currentPassword: string, newPasswor
     newPassword,
   });
   const nextToken = response.data.data.token;
-  cache = { token: nextToken, history: new Map(), deviceSeries: new Map() };
+  cache = createSessionCache(nextToken);
   sessionStorage.setItem(sessionKey, nextToken);
   await getSession(true);
 }
@@ -402,10 +410,12 @@ export const getSession = (force = false) => {
   const check = get<Session>("/session").then((data) => {
     if (currentCache() === store) {
       if (store.revision !== data.accessRevision) {
-        delete store.overview;
-        delete store.devices;
-        delete store.alerts;
+        store.overview.clear();
+        store.devices.clear();
+        store.alerts.clear();
         store.history.clear();
+        for (const entry of store.pendingHistory.values()) entry.controller.abort();
+        store.pendingHistory.clear();
         store.deviceSeries.clear();
       }
       store.revision = data.accessRevision;
@@ -421,41 +431,40 @@ export const getSession = (force = false) => {
   return check;
 };
 
+// A request that finishes after an account or permission change belongs to the earlier session.
+function ensureCurrent(store: SessionCache, revision: number | undefined) {
+  if (currentCache() !== store || store.revision !== revision) throw new CanceledError();
+}
+
+function sessionRead<T>(store: SessionCache, read: SharedRead<T>, load: () => Promise<T>, mode: RefreshMode) {
+  const revision = store.revision;
+  return read.get(async () => {
+    ensureCurrent(store, revision);
+    const value = await load();
+    ensureCurrent(store, revision);
+    return value;
+  }, mode);
+}
+
 export const getOverview = (force = false, surface = "overview") => {
   if (surface !== "overview") return get<Overview>("/overview", { surface });
   const store = currentCache();
-  if (force || !store.overview) {
-    const pending: Promise<Overview> = get<Overview>("/overview")
-      .catch((err) => {
-        if (store.overview === pending) delete store.overview;
-        throw err;
-      });
-    store.overview = pending;
-  }
-  return store.overview;
+  return sessionRead(store, store.overview, () => get<Overview>("/overview"), force);
 };
 
-export const getDevices = (force = false) => {
+export const getDevices = (mode: RefreshMode = false) => {
   const store = currentCache();
-  if (force || !store.devices) {
-    store.devices = get<Device[]>("/devices").catch((err) => {
-      if (store.devices) delete store.devices;
-      throw err;
-    });
-  }
-  return store.devices;
+  return sessionRead(store, store.devices, () => get<Device[]>("/devices"), mode);
 };
 
-export const getAlerts = (force = false) => {
+export const getAlerts = (mode: RefreshMode = false) => {
   const store = currentCache();
-  if (force || !store.alerts) {
-    store.alerts = get<Alert[]>("/alerts").catch((err) => {
-      if (store.alerts) delete store.alerts;
-      throw err;
-    });
-  }
-  return store.alerts;
+  return sessionRead(store, store.alerts, () => get<Alert[]>("/alerts"), mode);
 };
+
+window.addEventListener("thesis-business-updated", () => {
+  currentCache().alerts.clear();
+}, true);
 
 export const getAlert = (id: string, signal?: AbortSignal) =>
   get<Alert>(`/alerts/${encodeURIComponent(id)}`, undefined, signal);
@@ -473,6 +482,7 @@ export const getHistory = async (
   const key = `${code}|${range.from}|${range.to}`;
   const reqFrom = Date.parse(range.from);
   const reqTo = Date.parse(range.to);
+  signal.throwIfAborted();
   if (!force) {
     const cached = store.history.get(key);
     if (cached) return cached;
@@ -489,17 +499,32 @@ export const getHistory = async (
       }
     }
   }
-  const points = await get<Point[]>(`/devices/${encodeURIComponent(code)}/history`, range, signal);
-  if (store.revision !== revision || currentCache() !== store) return points;
-  store.history.set(key, points);
-  if (Number.isFinite(reqFrom) && Number.isFinite(reqTo)) {
-    const list = (store.deviceSeries.get(code) ?? []).filter(
-      (entry) => !(entry.fromMs >= reqFrom && entry.toMs <= reqTo),
-    );
-    list.push({ fromMs: reqFrom, toMs: reqTo, points });
-    store.deviceSeries.set(code, list);
+  let entry = store.pendingHistory.get(key);
+  if (!entry || entry.controller.signal.aborted) {
+    const controller = new AbortController();
+    const pending: PendingRead<Point[]> = {
+      controller,
+      subscribers: 0,
+      promise: get<Point[]>(`/devices/${encodeURIComponent(code)}/history`, range, controller.signal).then((points) => {
+        ensureCurrent(store, revision);
+        controller.signal.throwIfAborted();
+        store.history.set(key, points);
+        if (Number.isFinite(reqFrom) && Number.isFinite(reqTo)) {
+          const list = (store.deviceSeries.get(code) ?? []).filter(
+            (item) => !(item.fromMs >= reqFrom && item.toMs <= reqTo),
+          );
+          list.push({ fromMs: reqFrom, toMs: reqTo, points });
+          store.deviceSeries.set(code, list);
+        }
+        return points;
+      }).finally(() => {
+        if (store.pendingHistory.get(key) === pending) store.pendingHistory.delete(key);
+      }),
+    };
+    store.pendingHistory.set(key, pending);
+    entry = pending;
   }
-  return points;
+  return subscribeToRead(entry, signal);
 };
 
 export interface VaultSecurityView {

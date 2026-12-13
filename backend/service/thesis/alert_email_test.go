@@ -108,7 +108,12 @@ func TestAlertEmailUsesVerifiedScopedRecipients(t *testing.T) {
 	if err := service.SetEnabled(ctx, "paused", false); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	// enabled_since comes from PostgreSQL. Use the same clock for this
+	// post-subscription event, even when the test database runs in a VM.
+	var now time.Time
+	if err := accounts.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
 	event := Alert{ReceivedAt: now, ID: "SIM-test", DeviceCode: "RHF-01", DeviceName: "1 号加热炉",
 		Title: "均热段温度超限", Severity: "critical", OccurredAt: now.Add(-2 * time.Minute)}
 	if err := service.enqueue(ctx, event); err != nil {

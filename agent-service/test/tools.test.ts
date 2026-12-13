@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { IndustrialClient, metricSummary } from '../src/industrial.js';
+import { HttpError, IndustrialClient, metricSummary } from '../src/industrial.js';
 import { industrialTools, maintenanceTools } from '../src/tools.js';
 import { searchMaintenanceKnowledge, searchScopedKnowledge } from '../src/knowledge.js';
 
@@ -80,7 +80,9 @@ test('BM25 returns authorized sections and does not disclose higher clearance co
 test('MCP manual search checks current scoped clearance every time', async () => {
   class AccountClient extends IndustrialClient {
     level = 0;
-    override async searchVaultKnowledge() { return {chunks:[],lockedHighClearanceCount:0}; }
+    override async searchVaultKnowledge() {
+      return {chunks:[{id:'general#1',title:'通用巡检与交接记录',source:'点检',content:'核对均热段',level:1,devices:[],telemetry:false,aliases:[]}],lockedHighClearanceCount:0};
+    }
     override async knowledgeAccess(_devices:string[]) { return {devices:{'RHF-01':{level:this.level,groupId:'hsm1-production'}}}; }
   }
   const api = new AccountClient('http://127.0.0.1', 'Bearer test-operator');
@@ -92,6 +94,60 @@ test('MCP manual search checks current scoped clearance every time', async () =>
   assert.match(result,/通用巡检与交接记录/);
   api.level=0;
   assert.ok(!JSON.stringify((await tool.execute('test',input)).details).includes('核对均热段'));
+});
+
+test('manual search ranks common alerts from the original wording within the authorized device scope', async () => {
+  const cases = [
+    ['IDF-01','一号引风机掉速了，手册怎么说？','一号烟气引风机转速低于下限'],
+    ['IDF-01','一号引风机的指令没变反馈掉了，规程怎么查？','一号引风机指令与反馈不一致'],
+    ['IDF-02','二号风机转不快，该查什么？','二号烟气引风机转速偏低'],
+    ['RHF-01','一号炉炉温蹿高，手册怎么说？','一号加热炉均热段超温'],
+    ['RHF-02','二号炉温度冲上去了，先查啥？','二号加热炉均热段超温'],
+    ['FM-01','精轧带钢跑慢了，查一下手册。','精轧带钢速度低于下限'],
+    ['RM-01','粗轧电流飙了，手册咋说？','粗轧主电机电流偏高'],
+    ['CLP-01','层流冷却供水泵水量下去了，点检规程查啥？','层流冷却供水流量偏低'],
+    ['HPP-01','除鳞泵出水没劲，怎么查？','高压除鳞泵出口压力偏低'],
+    ['RLT-01','RLT-01 辊道跑慢了，规程上怎么查？','出炉辊道输送速度偏低'],
+    ['HYD-01','液压站油压打不上去，手册怎么查？','粗轧液压站系统油压偏低'],
+  ];
+  for (const [device,question,title] of cases) {
+    const result = await searchMaintenanceKnowledge('现场SOP',[device],{[device]:{level:1,groupId:'scope'}},question);
+    assert.equal(result.chunks[0]?.title,title,question);
+    assert.equal(result.chunks[0]?.id.startsWith('common-alert-checks#'),true);
+    assert.doesNotMatch(result.chunks[0].content,/<!-- aliases/);
+  }
+});
+
+test('ranking uses decrypted candidates only after device and chapter authorization', async () => {
+  class HandbookClient extends IndustrialClient {
+    allow = true;
+    level = 2;
+    vaultReads = 0;
+    override async knowledgeAccess(codes:string[]) {
+      assert.deepEqual(codes,['IDF-01']);
+      if (!this.allow) throw new HttpError(403,'没有该设备授权');
+      return {devices:{'IDF-01':{level:this.level,levels:[this.level,1],groupId:'scope'}}};
+    }
+    override async searchVaultKnowledge(_focus:string,codes:string[]) {
+      assert.deepEqual(codes,['IDF-01']);
+      this.vaultReads++;
+      return {lockedHighClearanceCount:this.level===1 ? 1:0,chunks:this.level===2
+        ? [{id:'furnace-flue-interlock#3',devices:['IDF-01'],level:2,telemetry:false,aliases:[],title:'引风机变频器状态反馈事件',source:'授权联锁规程',content:'核对变频器状态反馈事件的原始记录。'}] : []};
+    }
+  }
+  const api = new HandbookClient('http://127.0.0.1', 'Bearer fixture');
+  const tool=maintenanceTools(api)[0];
+  const input={deviceCodes:['IDF-01'],focus:'联锁核查' as const,query:'查引风机变频器状态反馈事件，顺便看二号炉温度冲上去怎么排查'};
+  const allowed = JSON.stringify((await tool.execute('test',input)).details);
+  assert.match(allowed,/变频器状态反馈事件/);
+  assert.doesNotMatch(allowed,/二号加热炉/);
+  api.level=1;
+  const limited = JSON.stringify((await tool.execute('test',input)).details);
+  assert.doesNotMatch(limited,/变频器状态反馈事件|加热炉与烟气系统联锁排查|二号加热炉/);
+  assert.match(limited,/"lockedHighClearanceCount":[1-9]/);
+  api.allow=false;
+  await assert.rejects(tool.execute('test',input),/没有该设备授权/);
+  assert.equal(api.vaultReads,2);
 });
 
 test('quantitative handbook sections require telemetry permission on every named device', async () => {

@@ -1,6 +1,7 @@
 const toolLabels: Record<string, string> = {
   consult_maintenance: '现场规程核查',
   consult_data: '数据查询',
+  investigate_data: '数据排查',
   get_catalog: '授权设备目录',
   get_overview: '设备总览',
   query_platform_records: '业务记录查询',

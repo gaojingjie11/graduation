@@ -13,7 +13,7 @@ import (
 
 type humanActionAccounts struct {
 	testAccounts
-	recordDevice string
+	recordFilter data.ActionRecordFilter
 	dispositions map[string]data.AlertDisposition
 	executed     []struct {
 		kind    string
@@ -40,9 +40,9 @@ func (a *humanActionAccounts) ExecuteHumanAction(_ context.Context, _ data.User,
 func (a *humanActionAccounts) ReviewAccessRequest(context.Context, data.User, string, string) (map[string]any, error) {
 	return map[string]any{"status": "approved"}, nil
 }
-func (a *humanActionAccounts) ActionRecords(_ context.Context, _ string, _ data.Access, _ string, deviceCode string, _ bool) ([]json.RawMessage, error) {
-	a.recordDevice = deviceCode
-	if deviceCode == "CLP-01" {
+func (a *humanActionAccounts) ActionRecords(_ context.Context, _ string, _ data.Access, _ string, filter data.ActionRecordFilter, _ bool) ([]json.RawMessage, error) {
+	a.recordFilter = filter
+	if filter.DeviceCode == "CLP-01" {
 		return nil, data.ErrActionDenied
 	}
 	return []json.RawMessage{}, nil
@@ -136,8 +136,12 @@ func TestHumanOperationsEndpointsRejectDelegationAndValidatePayloads(t *testing.
 		return rec
 	}
 
-	if res := send(http.MethodGet, "/agent/records/workorders?deviceCode=RHF-02", nil, delegatedToken, assertion); res.Code != http.StatusOK || store.recordDevice != "RHF-02" {
-		t.Fatalf("scoped workorders must preserve the target device: %d, %q", res.Code, store.recordDevice)
+	if res := send(http.MethodGet, "/agent/records/workorders?deviceCode=RHF-02", nil, delegatedToken, assertion); res.Code != http.StatusOK || store.recordFilter.DeviceCode != "RHF-02" {
+		t.Fatalf("scoped workorders must preserve the target device: %d, %q", res.Code, store.recordFilter.DeviceCode)
+	}
+	if res := send(http.MethodGet, "/agent/alerts/ALM-001/workorders?deviceCode=IDF-01", nil, delegatedToken, assertion); res.Code != http.StatusOK ||
+		store.recordFilter != (data.ActionRecordFilter{DeviceCode: "IDF-01", AlertID: "ALM-001"}) {
+		t.Fatalf("alert lookup did not preserve the scope: %d, %#v", res.Code, store.recordFilter)
 	}
 	if res := send(http.MethodGet, "/agent/records/workorders?deviceCode=CLP-01", nil, delegatedToken, assertion); res.Code != http.StatusForbidden {
 		t.Fatalf("scoped workorders must report access denial, got %d", res.Code)

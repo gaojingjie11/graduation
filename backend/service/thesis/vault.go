@@ -98,6 +98,7 @@ type vaultRecord struct {
 }
 
 type Vault struct {
+	catalogPath string
 	client      *mongo.Client
 	db          *mongo.Database
 	objects     *minio.Client
@@ -180,7 +181,7 @@ func OpenVault(ctx context.Context) (*Vault, error) {
 	if err != nil {
 		return nil, errors.New("invalid vault database configuration")
 	}
-	return &Vault{client: client, db: client.Database("industrial_vault"), objects: minioClient,
+	return &Vault{catalogPath: filepath.Join(root, "manual-catalog.json"), client: client, db: client.Database("industrial_vault"), objects: minioClient,
 		cryptoURL: config.CryptoURL, signerURL: "http://127.0.0.1:8095", token: privateToken, signerToken: privateSigner, http: &http.Client{
 			Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}}, nil
@@ -298,7 +299,7 @@ func (v *Vault) load(ctx context.Context, ref VaultRef) (vaultRecord, error) {
 	if v.evalScheme != "" && !hmac.Equal(env.WrappedAuth, v.authenticateWrap(env)) {
 		return env, ErrVaultAuth
 	}
-	if ref.Kind == "knowledge_l2" {
+	if strings.HasPrefix(ref.Kind, "knowledge_l") {
 		if len(env.Sealed) != 0 || !strings.HasPrefix(env.Object, env.ID+"/") || len(env.Object) != len(env.ID)+1+64+4 {
 			return env, ErrVaultAuth
 		}
@@ -335,14 +336,15 @@ func (v *Vault) Read(ctx context.Context, ref VaultRef, identity VaultIdentity) 
 	if err != nil {
 		return nil, timing, err
 	}
-	start = time.Now()
 	gcm, err := vaultAEAD(reply.DEK)
 	clear(reply.DEK)
 	if err != nil {
 		return nil, timing, err
 	}
 	nonce := env.Sealed[:gcm.NonceSize()]
-	plain, err := gcm.Open(nil, nonce, env.Sealed[gcm.NonceSize():], env.aad())
+	aad := env.aad()
+	start = time.Now()
+	plain, err := gcm.Open(nil, nonce, env.Sealed[gcm.NonceSize():], aad)
 	timing.AES = millis(start)
 	if err != nil {
 		return nil, timing, ErrVaultAuth
@@ -456,7 +458,7 @@ func (v *Vault) seedOne(ctx context.Context, ref VaultRef, params string, plain 
 		return err
 	}
 	encrypted := aead.Seal(slices.Clone(nonce), nonce, plain, env.aad())
-	if ref.Kind == "knowledge_l2" {
+	if strings.HasPrefix(ref.Kind, "knowledge_l") {
 		env.Object = fmt.Sprintf("%s/%x.enc", env.ID, sha256.Sum256(encrypted))
 		if _, err := v.objects.PutObject(ctx, vaultBucket, env.Object, bytes.NewReader(encrypted), int64(len(encrypted)),
 			minio.PutObjectOptions{ContentType: "application/octet-stream"}); err != nil {

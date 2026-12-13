@@ -156,6 +156,7 @@ type livePoint struct {
 // LiveHistory reads ciphertexts by timestamp and opens each touched segment once.
 func (v *Vault) LiveHistory(ctx context.Context, code string, from, to time.Time, identity VaultIdentity,
 	record func(VaultRef, VaultTiming, error) error) ([]Point, error) {
+	start := time.Now()
 	cursor, err := v.liveBatches().Find(ctx, bson.M{"_id": bson.M{"$gte": from, "$lte": to}},
 		options.Find().SetProjection(bson.M{"_id": 1, "readings": bson.M{"$elemMatch": bson.M{"code": code}}}).
 			SetSort(bson.D{{Key: "_id", Value: 1}}))
@@ -180,10 +181,14 @@ func (v *Vault) LiveHistory(ctx context.Context, code string, from, to time.Time
 		return nil, ErrVaultStorage
 	}
 
+	// Charge the shared range read once. Each segment already measures its own header lookup.
+	rangeRead := millis(start)
 	var points []Point
 	for _, id := range segments {
 		ref := liveRef(code, id)
 		decoded, timing, err := v.readLiveSegment(ctx, ref, code, bySegment[id], identity)
+		timing.Storage += rangeRead
+		rangeRead = 0
 		if auditErr := record(ref, timing, err); auditErr != nil {
 			return nil, auditErr
 		}
@@ -213,7 +218,6 @@ func (v *Vault) readLiveSegment(ctx context.Context, ref VaultRef, code string, 
 	if err != nil {
 		return nil, timing, err
 	}
-	start = time.Now()
 	gcm, err := vaultAEAD(reply.DEK)
 	clear(reply.DEK)
 	if err != nil {
@@ -225,7 +229,10 @@ func (v *Vault) readLiveSegment(ctx context.Context, ref VaultRef, code string, 
 			len(row.sealed) > vaultMaxPayload {
 			return nil, timing, ErrVaultAuth
 		}
-		raw, err := gcm.Open(nil, row.sealed[:gcm.NonceSize()], row.sealed[gcm.NonceSize():], liveAAD(header, code, row.at))
+		aad := liveAAD(header, code, row.at)
+		start = time.Now()
+		raw, err := gcm.Open(nil, row.sealed[:gcm.NonceSize()], row.sealed[gcm.NonceSize():], aad)
+		timing.AES += millis(start)
 		if err != nil {
 			return nil, timing, ErrVaultAuth
 		}
@@ -237,6 +244,5 @@ func (v *Vault) readLiveSegment(ctx context.Context, ref VaultRef, code string, 
 		}
 		points = append(points, Point{Time: row.at, Values: values, SampleMinutes: int(LiveSampleInterval.Minutes())})
 	}
-	timing.AES = millis(start)
 	return points, timing, nil
 }

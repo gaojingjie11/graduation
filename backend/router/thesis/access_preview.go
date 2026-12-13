@@ -35,6 +35,16 @@ func (a *api) previewAccess(c *gin.Context) {
 		writeAccessResult(c, err)
 		return
 	}
+	catalog, okCatalog := a.vault.(manualCatalog)
+	if !okCatalog {
+		vaultError(c, thesis.ErrVaultStorage)
+		return
+	}
+	entries, err := catalog.ManualCatalog(a.dataset)
+	if err != nil {
+		vaultError(c, err)
+		return
+	}
 	hasLive := a.live != nil && !a.live.Snapshot().LastAt.IsZero()
 	var before *accessDraftView
 	for _, user := range settings.Users {
@@ -44,13 +54,13 @@ func (a *api) previewAccess(c *gin.Context) {
 				writeAccessResult(c, err)
 				return
 			}
-			view := a.accessDraftView(committed, hasLive)
+			view := a.accessDraftView(committed, hasLive, entries)
 			before = &view
 			break
 		}
 	}
 	ok(c, gin.H{"revision": access.Revision, "permissions": access.Permissions,
-		"actors": a.accessDraftView(access, hasLive).Actors, "before": before})
+		"actors": a.accessDraftView(access, hasLive, entries).Actors, "before": before})
 }
 
 type unavailableChapter struct {
@@ -69,16 +79,20 @@ type accessDraftView struct {
 	Actors      map[string]accessDraftActor "json:\"actors\""
 }
 
-func (a *api) accessDraftView(access thesis.Access, hasLive bool) accessDraftView {
+func (a *api) accessDraftView(access thesis.Access, hasLive bool, entries []thesis.ManualEntry) accessDraftView {
 	view := accessDraftView{Permissions: access.Permissions, Actors: make(map[string]accessDraftActor)}
 	names := make(map[string]string, len(a.dataset.Devices))
 	for _, device := range a.dataset.Devices {
 		names[device.Code] = device.Name
 	}
 	for _, actor := range []string{"human", "data", "maintenance"} {
-		claims := access.VaultAttributes(actor)
-		if a.live != nil {
-			claims = access.LiveVaultAttributes(actor)
+		claims := []string{"actor:" + actor}
+		for _, purpose := range []string{"telemetry", "l1", "l2", "l3"} {
+			for _, claim := range access.PurposeAttributes(actor, purpose) {
+				if claim != "actor:"+actor {
+					claims = append(claims, claim)
+				}
+			}
 		}
 		item := accessDraftActor{Attributes: claims, Resources: []string{}, Locked: []unavailableChapter{}}
 		for _, device := range a.dataset.Devices {
@@ -89,25 +103,25 @@ func (a *api) accessDraftView(access thesis.Access, hasLive bool) accessDraftVie
 				item.Resources = append(item.Resources, device.Name+" · 2026-11-08 采样")
 			}
 			if hasLive {
-				item.Resources = append(item.Resources, device.Name+" · 模拟采样")
+				item.Resources = append(item.Resources, device.Name+" · 在线采样")
 			}
 		}
 		if actor != "data" {
-			for _, chapter := range thesis.VaultChapters {
-				attributes := access.KnowledgeAttributes(actor, chapter)
-				if len(attributes) == len(chapter.Devices)+1 {
-					item.Resources = append(item.Resources, chapter.Title)
+			for _, chapter := range entries {
+				if len(chapter.Devices) == 0 && !slices.Contains(claims, "cap:knowledge.l1.general") {
 					continue
 				}
-				if len(attributes) < 2 {
+				missing := chapter.MissingDevices(access)
+				if len(missing) == 0 {
+					item.Resources = append(item.Resources, chapter.DisplayLabel())
 					continue
 				}
-				lock := unavailableChapter{Title: chapter.Title}
-				for _, code := range chapter.Devices {
-					needed := thesis.VaultChapter{Devices: []string{code}, Numeric: chapter.Numeric}
-					if len(access.KnowledgeAttributes(actor, needed)) == 1 {
-						lock.Missing = append(lock.Missing, names[code])
-					}
+				if len(missing) == len(chapter.Devices) {
+					continue
+				}
+				lock := unavailableChapter{Title: chapter.DisplayLabel()}
+				for _, code := range missing {
+					lock.Missing = append(lock.Missing, names[code])
 				}
 				item.Locked = append(item.Locked, lock)
 			}

@@ -7,6 +7,18 @@ export const metricKey = Type.String({ pattern: '^[a-z][a-zA-Z0-9_]{0,31}$' });
 export const instant = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$', maxLength: 40 });
 export const windowFields = { from: Type.Optional(instant), to: Type.Optional(instant) };
 export const limitDevices = Type.Array(workstationCode, { minItems: 1, maxItems: 10, uniqueItems: true });
+// The adaptive worker can choose these reads. MCP enforces the same argument schemas.
+export const dataReadSchemas = {
+  query_metric_history: Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields}, strict),
+  query_device_history: Type.Object({
+    deviceCode:workstationCode,metrics:Type.Array(metricKey,{minItems:1,maxItems:8,uniqueItems:true}),...windowFields,
+  }, strict),
+  compare_metrics: Type.Object({
+    leftCode:workstationCode,leftMetric:metricKey,rightCode:workstationCode,rightMetric:metricKey,
+    extraLeftMetric:Type.Optional(metricKey),...windowFields,
+  }, strict),
+  scan_workshop_anomalies: Type.Object({deviceCodes:Type.Optional(limitDevices),...windowFields}, strict),
+};
 export const focus = Type.Union([Type.Literal('异常机理'), Type.Literal('联锁核查'), Type.Literal('现场SOP'), Type.Literal('应急处置')]);
 const channel = Type.Object({deviceCode:workstationCode,metric:metricKey},strict);
 const legacyDataTask = Type.Object({

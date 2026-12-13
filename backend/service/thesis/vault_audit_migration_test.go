@@ -23,6 +23,11 @@ func TestVaultAuditResourceIDMigration(t *testing.T) {
 	if err := accounts.InitializeAccess(ctx, devices); err != nil {
 		t.Fatal(err)
 	}
+	// The v12 audit migration also runs all later migrations on startup.
+	var currentVersion int
+	if err := accounts.pool.QueryRow(ctx, `SELECT schema_version FROM access_state WHERE singleton`).Scan(&currentVersion); err != nil || currentVersion < 12 {
+		t.Fatalf("unexpected initial schema: version %d, error %v", currentVersion, err)
+	}
 	audit := VaultAudit{
 		RequestID: "audit-request", Username: "test-auditor", Actor: "human",
 		Ref: VaultRef{ID: "test-resource", Kind: "telemetry_day", Policy: "actor:human"}, Decision: "ALLOW",
@@ -62,7 +67,7 @@ func TestVaultAuditResourceIDMigration(t *testing.T) {
 	if err := accounts.pool.QueryRow(ctx, `SELECT schema_version, EXISTS (
 		SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
 		AND table_name='access_audit_logs' AND column_name='envelope_id'
-	) FROM access_state WHERE singleton`).Scan(&version, &legacyColumnExists); err != nil || version != 12 || legacyColumnExists {
+	) FROM access_state WHERE singleton`).Scan(&version, &legacyColumnExists); err != nil || version != currentVersion || legacyColumnExists {
 		t.Fatalf("unexpected post-migration schema: version %d, old column %t, error %v", version, legacyColumnExists, err)
 	}
 	record()

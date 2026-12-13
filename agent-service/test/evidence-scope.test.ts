@@ -242,7 +242,7 @@ test('maintenance receives authorized time-series statistics without raw samples
   assert.equal(permitted[0].threshold,1240);
   assert.deepEqual(permitted[0].changePoint,{time,delta:15});
   assert.deepEqual(permitted[0].firstBreach,{time,value:1253.9});
-  assert.deepEqual(permitted[0].breachWindows,data.breachWindows);
+  assert.deepEqual(permitted[0].breachWindows,[{...data.breachWindows[0],durationMinutes:35}]);
   assert.ok(!/opaque|series/.test(JSON.stringify(permitted)));
   const [pair]=maintenanceEvidence([comparison],devices);
   assert.equal(pair.lagMinutes,30);
@@ -266,6 +266,30 @@ test('a business lookup requires evidence for the requested kind', () => {
   t.evidence.push(record('E4','query_platform_records',{recordType:'access_requests',records:[]}));
   assert.equal(requiredEvidenceTool(t,history),undefined);
   assert.deepEqual(completionIssues(t,'交接重点 [E3]，无待审批申请 [E4]。'),[]);
+});
+
+test('named workorder lookups need evidence for each device and enforce access-denial wording', () => {
+  const wrong = record('E2','query_platform_records',{recordType:'workorders',deviceCode:'IDF-01',records:[]});
+  const broad = record('E3','query_platform_records',{recordType:'workorders',records:[]});
+  const t = task('查看 RHF-02 和 RHF-01 的工单状态。',wrong,broad);
+  assert.equal(requiredEvidenceTool(t,history),'query_platform_records');
+  assert.ok(completionIssues(t,'无工单 [E2][E3]。').length);
+  t.evidence.push(record('E4','query_platform_records',{recordType:'workorders',deviceCode:'RHF-01',records:[]}));
+  assert.equal(requiredEvidenceTool(t,history),'query_platform_records');
+  t.evidence.push(record('E5','query_platform_records',{recordType:'workorders',deviceCode:'RHF-02',availability:'denied'}));
+  assert.equal(requiredEvidenceTool(t,history),undefined);
+  assert.ok(completionIssues(t,'RHF-01 暂无工单 [E4]。RHF-02 暂无工单 [E5]。').length);
+  assert.deepEqual(completionIssues(t,'RHF-01 暂无工单 [E4]。RHF-02 无权查看工单 [E5]。'),[]);
+});
+
+test('a summary of the previous workorder status can use that turn without another lookup', () => {
+  const evidence = [record('H2E1','query_platform_records',{recordType:'workorders',deviceCode:'IDF-01',records:[]})];
+  const context = {text:'上一轮没有查到 IDF-01 工单',evidence};
+  const t = {...task('只总结上一轮 IDF-01 工单进度，引用上一轮的证据。'),evidence:[]};
+  assert.equal(requiredEvidenceTool(t,context),undefined);
+  assert.deepEqual(completionIssues(t,'上一轮 IDF-01 暂无工单 [H2E1]。',context),[]);
+  t.prompt = '总结上一轮并查询 IDF-01 工单的最新状态。';
+  assert.equal(requiredEvidenceTool(t,context),'query_platform_records');
 });
 
 test('project reference chapters distinguish furnace, fan, cooling pump, and unrelated manuals', async () => {
@@ -310,6 +334,9 @@ test('implicit process neighbors use the correct branch and explicit cross-devic
 });
 test('maintenance handoff uses actual interval durations for ten-minute data', () => {
   const result=record('E2','query_metric_history',{...series('RHF-02'),minimum:1230,maximum:1260,
-    threshold:1240,thresholdDirection:'above',breachCount:3,breachWindows:[{durationMinutes:30}]});
-  assert.equal(maintenanceEvidence([result],devices)[0].durationBand,'sustained');
+    threshold:1240,thresholdDirection:'above',breachCount:3,lastValue:1230,
+    breachWindows:[{start:day('08','15:00'),end:day('08','15:20'),durationMinutes:30,peakValue:1260,recovered:false}]});
+  const [evidence] = maintenanceEvidence([result],devices);
+  assert.equal(evidence.durationBand,'brief');
+  assert.equal(evidence.recovery,'unknown');
 });

@@ -107,25 +107,35 @@ func (v *Vault) SecurityView(ctx context.Context) (VaultSecurityView, error) {
 	}
 	sample := TelemetryVaultRef()
 	policies := []VaultPolicyView{{ResourceID: sample.ID, Title: "1 号加热炉 · 单日历史采样", Expression: sample.Policy}}
-	for _, chapter := range VaultChapters {
-		ref := chapter.Ref()
-		policies = append(policies, VaultPolicyView{ResourceID: ref.ID, Title: chapter.Title, Expression: ref.Policy})
+	if v.evalScheme != "" {
+		for _, chapter := range VaultChapters {
+			ref := chapter.Ref()
+			policies = append(policies, VaultPolicyView{ResourceID: ref.ID, Title: chapter.Title, Expression: ref.Policy})
+		}
+	} else {
+		entries, err := v.ManualCatalog(NewDataset())
+		if err != nil {
+			return VaultSecurityView{}, err
+		}
+		for _, entry := range entries {
+			ref := entry.Ref()
+			policies = append(policies, VaultPolicyView{ResourceID: ref.ID, Title: entry.DisplayLabel(), Expression: ref.Policy})
+		}
 	}
-	expressions := make([]string, 0, len(policies))
-	for _, policy := range policies {
-		expressions = append(expressions, policy.Expression)
-	}
-	matrices, err := v.crypto(ctx, "/crypto/security/policies", map[string]any{
-		"paramsId": profile.ParamsID, "policies": expressions,
-	}, 0)
-	if err != nil {
-		return VaultSecurityView{}, err
-	}
-	if len(matrices.Matrices) != len(policies) {
-		return VaultSecurityView{}, ErrVaultCrypto
-	}
-	for index, matrix := range matrices.Matrices {
-		policies[index].Matrix = matrix
+	// The crypto endpoint accepts up to 24 policies per request.
+	for start := 0; start < len(policies); start += 24 {
+		batch := policies[start:min(start+24, len(policies))]
+		expressions := make([]string, len(batch))
+		for i, p := range batch {
+			expressions[i] = p.Expression
+		}
+		matrices, err := v.crypto(ctx, "/crypto/security/policies", map[string]any{"paramsId": profile.ParamsID, "policies": expressions}, 0)
+		if err != nil || len(matrices.Matrices) != len(batch) {
+			return VaultSecurityView{}, ErrVaultCrypto
+		}
+		for i, matrix := range matrices.Matrices {
+			batch[i].Matrix = matrix
+		}
 	}
 	return VaultSecurityView{ParamsID: profile.ParamsID, Scheme: LatticeVaultScheme, Parameters: *profile.Parameters, Policies: policies}, nil
 }

@@ -1,3 +1,4 @@
+import { fanManuals } from './handbook-fixture.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
@@ -171,7 +172,7 @@ test('semantic routes reuse existing scoped query tools without a planner round 
       case '/api/agent/knowledge/search':
         assert.equal(request.headers.authorization,'Bearer maintenance');
         queries.push('knowledge:'+url.searchParams.get('devices'));
-        return json({chunks:[{id:'manual#1',title:'风机点检',source:'授权规程',content:'核查反馈记录。'}],lockedHighClearanceCount:0,lockedTelemetryCount:0});
+        return json({chunks:fanManuals,lockedHighClearanceCount:0,lockedTelemetryCount:0});
       case '/v1/chat/completions': {
         let body = '';
         for await (const chunk of request) body += chunk;
@@ -251,7 +252,7 @@ test('semantic routes reuse existing scoped query tools without a planner round 
   assert.deepEqual(queries,[]);
 
   assert.match((await run('一号引风机转速掉下来按手册咋查',
-    makeRoute('knowledge',['一号引风机'],[],{focus:'异常机理'}))).result,/风机点检/);
+    makeRoute('knowledge',['一号引风机'],[],{focus:'异常机理'}))).result,/一号烟气引风机转速低于下限/);
   assert.deepEqual(queries,['knowledge:IDF-01']);
 
   const nav = await run('带我去一号引风机的档案',makeRoute('navigation',['一号引风机'],[],{target:'device'}));

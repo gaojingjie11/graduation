@@ -55,9 +55,27 @@ func (a *Accounts) Dispositions(ctx context.Context, ids []string) (map[string]A
 	return result, nil
 }
 
-// ActionRecords returns authorized, current business records, optionally for one workorder device.
-func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access, kind, deviceCode string, agent bool) ([]json.RawMessage, error) {
-	if deviceCode != "" && kind != "workorders" {
+// ActionRecordFilter scopes workorder reads to a device or to an alert on that device.
+type ActionRecordFilter struct {
+	DeviceCode string
+	AlertID    string
+}
+
+func (a Access) allowsWorkorderRead(code string) bool {
+	return a.AllowsCapability(code, ReadWorkorders, ReadAssets) || a.Allows(code, ManageWorkorders)
+}
+
+// AllowsAgentAlertWorkorders requires both alert and workorder access on the analysis device.
+func (a Access) AllowsAgentAlertWorkorders(code string) bool {
+	return a.Allows(code, UseAnalysis) && a.Allows(code, ReadAlarms) && a.allowsWorkorderRead(code)
+}
+
+// ActionRecords returns authorized, current business records.
+func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access, kind string, filter ActionRecordFilter, agent bool) ([]json.RawMessage, error) {
+	if kind != "workorders" && filter != (ActionRecordFilter{}) {
+		return nil, ErrInvalidAccess
+	}
+	if filter.AlertID != "" && (filter.DeviceCode == "" || !bounded(filter.AlertID, 80)) {
 		return nil, ErrInvalidAccess
 	}
 	devices := make([]string, 0)
@@ -66,7 +84,7 @@ func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access
 		if agent && !access.Allows(code, UseAnalysis) {
 			continue
 		}
-		if access.AllowsCapability(code, ReadWorkorders, ReadAssets) || access.Allows(code, ManageWorkorders) {
+		if access.allowsWorkorderRead(code) {
 			devices = append(devices, code)
 		}
 		if (access.AllowsCapability(code, ReadNotices, ReadAssets) || access.Allows(code, PublishNotices)) &&
@@ -78,17 +96,28 @@ func (a *Accounts) ActionRecords(ctx context.Context, user string, access Access
 	var err error
 	switch kind {
 	case "workorders":
-		if deviceCode != "" {
-			if !slices.Contains(devices, deviceCode) {
+		if filter.DeviceCode != "" {
+			if !slices.Contains(devices, filter.DeviceCode) {
 				return nil, ErrActionDenied
 			}
-			devices = []string{deviceCode}
+			devices = []string{filter.DeviceCode}
+		}
+		where, args := "w.device_code=ANY($1::text[])", []any{devices}
+		if filter.AlertID != "" {
+			if !access.AllowsAgentAlertWorkorders(filter.DeviceCode) {
+				return nil, ErrActionDenied
+			}
+			// Older alert dispositions can refer to a workorder whose alert_id is empty.
+			where += ` AND (w.alert_id=$2 OR w.id=(
+				SELECT d.workorder_id FROM alert_dispositions d WHERE d.alert_id=$2 AND d.device_code=$3
+			))`
+			args = append(args, filter.AlertID, filter.DeviceCode)
 		}
 		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',w.id,'deviceCode',w.device_code,'status',CASE WHEN w.status='resolved' THEN 'closed' ELSE w.status END,'priority',w.priority,
 			'alertId',w.alert_id,'groupId',w.assignee_group,'groupName',g.name,'createdBy',w.created_by,'createdAt',w.created_at,'updatedAt',w.updated_at,
 			'title',w.title,'summary',w.summary,'checklist',w.checklist,'completionNote',NULLIF(w.completion_note,''))
 			FROM maintenance_workorders w LEFT JOIN asset_groups g ON g.id=w.assignee_group
-			WHERE w.device_code=ANY($1::text[]) ORDER BY w.updated_at DESC,w.id DESC LIMIT 60`, devices)
+			WHERE `+where+` ORDER BY w.updated_at DESC,w.id DESC LIMIT 60`, args...)
 	case "notices":
 		rows, err = a.pool.Query(ctx, `SELECT jsonb_build_object('id',n.id::text,'groupId',n.group_id,'groupName',g.name,
 			'severity',n.severity,'createdAt',n.created_at,'title',n.title,'content',n.content,'author',n.author)

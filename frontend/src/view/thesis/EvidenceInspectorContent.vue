@@ -137,7 +137,7 @@ const timingSegments = computed(() => {
     { key: "mcp", label: "MCP 传输", ms: t.mcpTransportMs, tone: "seg-mcp" },
     { key: "storage", label: "密文存储", ms: t.storageMs, tone: "seg-storage" },
     { key: "issue", label: "密钥签发", ms: t.keyIssueMs ?? 0, tone: "seg-crypto" },
-    { key: "abe", label: "格 ABE 解封", ms: t.abeDecMs, tone: "seg-crypto" },
+    { key: "abe", label: "格 ABE 解密及通信", ms: t.abeDecMs, tone: "seg-crypto" },
     { key: "aes", label: "AES-GCM", ms: t.aesDecMs, tone: "seg-aes" },
     { key: "other", label: "编排核验", ms: t.otherMs, tone: "seg-other" },
   ];

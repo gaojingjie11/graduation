@@ -25,6 +25,17 @@ if os.environ.get("THESIS_EVAL_PROFILE") == "1":
 else:
     UNIVERSE |= {f"cap:telemetry.read@dev:{code}" for code in SAMPLING_DEVICES}
 
+# v1 readers and the fixed comparison profile retain the original scope.
+LEGACY_UNIVERSE = UNIVERSE
+PURPOSES = ("telemetry", "l1", "l2", "l3")
+GENERAL = "cap:knowledge.l1.general"
+if os.environ.get("THESIS_EVAL_PROFILE") != "1":
+    UNIVERSE |= {GENERAL} | {
+        f"cap:knowledge.{level}{suffix}@dev:{code}"
+        for code in SAMPLING_DEVICES
+        for level in PURPOSES[1:] for suffix in ("", ".numeric")
+    }
+
 PUBLIC_NAMES = ("a", "b", "c", "g", "u")
 
 
@@ -74,7 +85,23 @@ def profile_id(pk: PublicKey) -> str:
     return PROFILE + "-" + digest.hexdigest()[:24]
 
 
-def key_id(params_id: str, subject: str, revision: int) -> str:
+def read_online_revision(home: Path) -> int:
+    path = home / "online-revision"
+    try:
+        check_private(path)
+        revision = int(path.read_text())
+    except FileNotFoundError:
+        return 0
+    if revision < 1:
+        raise ValueError("invalid persisted access revision")
+    return revision
+
+
+def key_id(params_id: str, subject: str, revision: int, purpose: str | None = None) -> str:
+    if purpose is not None:
+        if purpose not in PURPOSES:
+            raise ValueError("invalid purpose")
+        return sha256(f"industrial-key-v2\n{params_id}\n{subject}\n{revision}\n{purpose}".encode()).hexdigest()
     return sha256(f"industrial-key-v1\n{params_id}\n{subject}\n{revision}".encode()).hexdigest()
 
 
@@ -84,9 +111,24 @@ def key_path(home: Path, identifier: str) -> Path:
     return home / "subject-keys" / (identifier + ".npz")
 
 
+def compact_component(vector: np.ndarray) -> np.ndarray:
+    """Narrow only exact signed integers. Never truncate, clip or resample."""
+    if vector.dtype == np.int16:
+        return vector
+    if vector.dtype != np.int64:
+        raise ValueError("unexpected subject key coefficient type")
+    bounds = np.iinfo(np.int16)
+    if vector.min() >= bounds.min and vector.max() <= bounds.max:
+        return vector.astype(np.int16)
+    return vector
+
+
 def load_key(path: Path) -> tuple[dict, SubjectKey]:
     check_private(path)
     with np.load(path, allow_pickle=False) as data:
         metadata = json.loads(data["metadata"].tobytes())
-        components = {attr: data[f"d{i}"] for i, attr in enumerate(metadata["attributes"])}
-        return metadata, SubjectKey(metadata["subjectId"], data["o"], components)
+        identifier = key_id(metadata["paramsId"], metadata["subjectId"], metadata["revision"], metadata.get("purpose"))
+        if metadata["keyId"] != identifier or path.stem != identifier:
+            raise ValueError("invalid subject key identity")
+        components = {attr: compact_component(data[f"d{i}"]) for i, attr in enumerate(metadata["attributes"])}
+        return metadata, SubjectKey(metadata["subjectId"], compact_component(data["o"]), components)

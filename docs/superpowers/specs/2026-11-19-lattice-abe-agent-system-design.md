@@ -18,7 +18,7 @@
 | **格 CP-ABE** | 按论文 §2、§5、§6 实现环运算、陷门采样、策略矩阵和四项算法。按算法 1 使用 $q=2^k$，首轮使用 $n=256,\ q=2^{24},\ m=26$。这是一组实验起点，按 §3.2 的固定顺序筛选可用配置。 |
 | **主体绑定向量** | 先按 §6.3 的随机向量形式实现均匀参考组。参考组用完规定的参数档位仍达不到正确性门槛时，切换到独立标识的三元短向量实验分支，分别保存两组结果。 |
 | **智能体运行时** | 工程实现继续使用当前 Pi Agent Core + MCP。开题资料和论文登记为相对于任务书 Eino 的技术选型调整。 |
-| **密文与业务链路** | Go 网关负责 AES-256-GCM，Python FastAPI 负责属性密钥签发和数据密钥封装。先加密 2026-11-08（UTC+8）的 RHF-01 采样和一份 L2 文档，用 operator 和 viewer 验证同一密文的授权差异。 |
+| **密文与业务链路** | Go 网关负责 AES-256-GCM，Python FastAPI 负责属性密钥签发和数据密钥加密。先加密 2026-11-08（UTC+8）的 RHF-01 采样和一份 L2 文档，用 operator 和 viewer 验证同一密文的授权差异。 |
 | **双线性对照组** | 使用 BSW07，固定 Charm-Crypto v0.63 的 CPabe_BSW07、PBC 1.0.0 和 SS512。以此作为可复跑的历史性能参考，论文分别列出两组参数，比较指定实现的耗时和体积。 |
 
 ---
@@ -48,7 +48,7 @@
 
 ### 2.1 四服务协同拓扑
 
-系统采用**四服务 + 三存储**架构，全部绑定 `127.0.0.1`，容器中间件统一由 Apple `container` CLI 管理。**AES-256-GCM 数据加解密统一由 Go 网关执行，Python 密码服务仅负责纯 ABE 密钥封装/解封装（KEM）、策略矩阵计算与密码基准评测，不接触业务明文。**
+系统采用**四服务 + 三存储**架构，全部绑定 `127.0.0.1`，容器中间件统一由 Apple `container` CLI 管理。**AES-256-GCM 数据加解密统一由 Go 网关执行，Python 密码服务仅负责使用 ABE 加密和解密数据密钥、策略矩阵计算与密码基准评测，不接触业务明文。**
 
 ```mermaid
 flowchart TB
@@ -102,7 +102,7 @@ flowchart TB
 | **前端工作台** | Vue 3 + TypeScript + Element Plus + ECharts + Three.js | 与任务书一致；复用现有三维产线、单机孪生与 AI 对话工作台，新增 `/security` 与 `/audit-bench` |
 | **工业数据与安全网关** | Go 1.24 + Gin + JWT + `crypto/aes`（AES-256-GCM）+ `pgx` + MongoDB Driver + MinIO Go SDK | 与任务书一致；统一执行身份与委派校验、AES-256-GCM 加解密、信封读写、审计写入与互斥分段打点 |
 | **智能体运行时** | Node.js 22 + `Pi Agent Core 0.87.1` + MCP SDK（stdio） | **任务书选型调整**：当前已跑通连续会话、思考控制、证据防幻觉核验与 三角色委派，保留复用可把主要精力集中在格 CP-ABE 核心与评测实验上 |
-| **密码计算服务** | Python 3.11 + FastAPI + NumPy + Charm-Crypto v0.63（对照实验） | 与任务书一致；执行 RCR-CP-ABE 与双线性对照组的 DEK 封装、解封装和密码基准，不接收业务明文 |
+| **密码计算服务** | Python 3.11 + FastAPI + NumPy + Charm-Crypto v0.63（对照实验） | 与任务书一致；执行 RCR-CP-ABE 与双线性对照组的 DEK 加密、解密和密码基准，不接收业务明文 |
 | **存储引擎** | PostgreSQL + MongoDB + MinIO（Apple `container`） | 与任务书一致；PG 管强一致关系与审计表，MongoDB 存结构化密文信封，MinIO 存加密文档对象；不额外引入 Redis / MQTT / Milvus |
 
 ### 2.3 数据存储分工
@@ -111,7 +111,7 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | **PostgreSQL** (`industrial_thesis`) | `users`、`agent_conversations`、`agent_tasks`、`abe_system_params`、`abe_subject_keys`、`abe_policies`、`access_audit_logs`、`benchmark_runs` | 关系表 + JSONB | 不存原始时序全量点与未授权密文；`agent_tasks` 定位为**按账号隔离的已授权会话结果区**（详见 §3.1） |
 | **MongoDB** (`industrial_vault`) | `telemetry_envelopes`、`alarm_envelopes`、`knowledge_envelopes` + 独立隔离集合 `sandbox_envelopes` | 密文信封文档 | 仅保留定位索引（`deviceCode`、`day`、`policyId`、`envelopeId`），载荷全为 AES-256-GCM 密文 |
-| **MinIO** (`industrial-docs`) | 分级运维手册 `.enc` 对象 + 独立前缀 `sandbox/` | 加密二进制对象 | 仅存 AES-256-GCM 密文体，DEK 由 ABE 封装于对应信封头 |
+| **MinIO** (`industrial-docs`) | 分级运维手册 `.enc` 对象 + 独立前缀 `sandbox/` | 加密二进制对象 | 仅存 AES-256-GCM 密文体，DEK 经 ABE 加密后存入对应信封头 |
 
 ---
 
@@ -120,7 +120,7 @@ flowchart TB
 ### 3.1 信任域模型、智能体身份绑定与明文出口收口
 
 #### 五个逻辑安全边界
-1. **Data Owner（入库加密端）**：入库时，Go 为每个资源块生成 32 字节随机 DEK，用 AES-256-GCM 加密业务载荷，调用 Python 密码服务封装 DEK，再写入密文信封。AAD 绑定资源类型、设备或文档标识、日期或章节、策略和参数档位。读取时根据请求目标与可信资源配置重新构造 AAD。明文与 DEK 的使用限制在当前请求，日志、审计与缓存均省略这些字段。
+1. **Data Owner（入库加密端）**：入库时，Go 为每个资源块生成 32 字节随机 DEK，用 AES-256-GCM 加密业务载荷，调用 Python 密码服务加密 DEK，再写入密文信封。AAD 绑定资源类型、设备或文档标识、日期或章节、策略和参数档位。读取时根据请求目标与可信资源配置重新构造 AAD。明文与 DEK 的使用限制在当前请求，日志、审计与缓存均省略这些字段。
 2. **Attribute Authority（属性权威，位于 `crypto-service` 受保护状态）**：唯一持有主私钥 $msk = T$，仅用于 `Extract` 签发属性私钥 $sk_i$；正常查询链路严禁使用 $msk$。
 3. **Ciphertext Store（MongoDB + MinIO）**：只存密文信封与定位索引；即使存储层泄露，无匹配 $sk_i$ 无法恢复业务明文。
 4. **Go 网关 + 受信任委派身份校验**：
@@ -147,7 +147,7 @@ flowchart TB
 3. **四项核心算法（论文 §6.3）**：
    - `Setup(n, q, σ, U) → (pk, msk)`：生成 $pk = (\mathbf{a}, \mathbf{b}, \mathbf{c}, \mathbf{g}, u)$，$msk = T$。
    - `Extract(pk, msk, subject_id, S) → sk_i`：为主体 $i$ 分配独立抗合谋向量 $\mathbf{o}_i$ 并通过 `SampleLeft` 为每个 $\text{att}_j \in S$ 生成 $\mathbf{d}_{ij}$，输出 $sk_i = (S, \mathbf{o}_i, \{\mathbf{d}_{ij}\}_{\text{att}_j \in S})$。
-   - `Encaps(pk, policy_expr, dek_32B) → abe_ct`：将 256-bit AES-GCM $\text{DEK}$ 编码为多项式比特消息 $M \in R_2$。当 $n \ge 256$ 时使用一个多项式，剩余系数补零。当 $n \in \{64,128\}$ 时拆成定长分块，复用策略矩阵，每块独立采样加密随机量和噪声，按固定顺序封装，输出 $C = (c, \mathbf{t}, \{\mathbf{z}_j\}_{j=1}^k, \mathbf{W}, \rho)$。
+   - `Encaps(pk, policy_expr, dek_32B) → abe_ct`：将 256-bit AES-GCM $\text{DEK}$ 编码为多项式比特消息 $M \in R_2$。当 $n \ge 256$ 时使用一个多项式，剩余系数补零。当 $n \in \{64,128\}$ 时拆成定长分块，复用策略矩阵，每块独立采样加密随机量和噪声，按固定顺序加密，输出 $C = (c, \mathbf{t}, \{\mathbf{z}_j\}_{j=1}^k, \mathbf{W}, \rho)$。
    - `Decaps(abe_ct, subject_id, sk_i) → dek_32B | ⊥`：策略不满足直接返回 `⊥`（`POLICY_NOT_SATISFIED`）；满足时计算 $w_j = \mathbf{z}_j \mathbf{d}_{ij}$、$c' = \sum_{j=1}^t w_j - \mathbf{t}\mathbf{o}_i$、$r = c - c'$，按距 $0$ 或 $\lfloor q/2 \rfloor$ 判决恢复 $\text{DEK}$ 并返回 Go 网关。
 
 #### 第一阶段实测
@@ -168,13 +168,13 @@ flowchart TB
 | **方案与依赖** | 引擎标识 `pairing_bsw07`，使用 [Charm-Crypto v0.63 的 CPabe_BSW07](https://github.com/JHUISI/charm/blob/v0.63/charm/schemes/abenc/abenc_bsw07.py)，固定 [PBC 1.0.0 后端](https://github.com/JHUISI/charm/blob/v0.63/README.md#prerequisites)和 SS512 曲线。SS512 仅用于历史性能基线。 |
 | **策略语义** | 两套引擎使用同一业务策略、密钥属性和授权真值表。格方案用小策略矩阵，BSW07 用访问树，属性标签从统一表映射为 `A001` 格式。 |
 | **相同的外层流程** | 两套引擎共用 Go 的业务数据 AES-256-GCM、存储接口、MCP 工具及审计。BSW07 端按策略保护随机目标群元素，通过 HKDF-SHA256 派生包裹密钥，并用 AES-256-GCM 包裹 Go 提供的同一个 32 字节 DEK。分别记录配对算法耗时与基线适配层耗时，业务链路总耗时包含两者。 |
-| **体积口径** | 统计公钥、属性密钥和封装对象的二进制长度，含共同约定的策略元数据。群元素使用库序列化，格多项式按固定系数位宽打包。外层业务密文及 Base64 传输长度单独统计。 |
+| **体积口径** | 统计公钥、属性密钥和数据密钥密文的二进制长度，含共同约定的策略元数据。群元素使用库序列化，格多项式按固定系数位宽打包。外层业务密文及 Base64 传输长度单独统计。 |
 
 ### 3.4 混合信封加密粒度与数据结构
 
 为避免 20,160 个设备采样时刻逐点执行 ABE 解密引发不可接受的延迟，系统按业务查询自然边界做粗粒度分块信封：
 
-| 资源类型 | 存储位置 | 加密分块粒度 | 全量块数 | 单次典型查询 ABE 解封装次数 |
+| 资源类型 | 存储位置 | 加密分块粒度 | 全量块数 | 单次典型查询 ABE 解密次数 |
 | :--- | :--- | :--- | :--- | :--- |
 | 设备历史时序 | MongoDB `telemetry_envelopes` | **设备 × 自然日（UTC+8，约 288 点/块）** | 10 台 × 8 自然日 = 80 块 | 1～8 次（查 24h 仅 1～2 次） |
 | 历史告警记录 | MongoDB `alarm_envelopes` | **设备维度告警包** | 10 份（含空告警包） | 1 次/设备 |
@@ -228,7 +228,7 @@ flowchart TB
 
 **策略示例。** RHF-01 时序信封采用 `(actor:human OR actor:data) AND cap:telemetry.read@dev:RHF-01`。跨设备 L2 规程采用 `(actor:human OR actor:maintenance)` 与各涉及设备的 `cap:knowledge.l2@dev:设备编码` 逐一相与。对需采样权限的规程，使用单独的数值章节能力，签发时同时验证同设备密级与采样权限；原始时序信封只接受 human 或 data 主体。
 
-**单设备切片验收。** 用同一用户验证生产设备采样可解封、烟气设备采样拒绝、运维主体读取原始采样拒绝。批准单机协查后重新签发，检查该设备与同组另一设备的判定是否分别与 Go 一致。不同主体的独立私钥合谋实验另列于 §5.2。
+**单设备切片验收。** 用同一用户验证生产设备采样可解密、烟气设备采样拒绝、运维主体读取原始采样拒绝。批准单机协查后重新签发，检查该设备与同组另一设备的判定是否分别与 Go 一致。不同主体的独立私钥合谋实验另列于 §5.2。
 
 **撤权语义。** 权限版本变化时，网关按当前授权重验任务，清除受影响的密钥与明文缓存，按需重新签发。新旧密文的离线区分需要版本化策略与密钥轮换；仅更新数据库版本不能撤回已交付的旧私钥、密文副本或明文。实验分别记录在线拒绝、新密文保护与历史信封轮换的结果。
 
@@ -307,7 +307,7 @@ sequenceDiagram
 2. **主体属性私钥管理**：按 `(username, agent_role)` 展示属性集 $S_i$、私钥原始字节数、主体标识摘要与签发耗时。
 3. **沙箱密文浏览与四场景攻防演示台（严格隔离在 `sandbox_*` 数据与实验私钥内）**：
    - **真实密文检视**：展示沙箱密文信封的策略头、ABE 密文摘要与 AES-GCM 密文摘要。验收同时直接检查密文仓字段和内容。
-   - **场景 A（合法解密）**：实验私钥满足目标策略 $\Pi_{\text{exp}}$ → ABE 解封装得到正确 $\text{DEK}$ → Go 本地 AES-256-GCM 验证通过并输出明文摘要。
+   - **场景 A（合法解密）**：实验私钥满足目标策略 $\Pi_{\text{exp}}$ → ABE 解密得到正确 $\text{DEK}$ → Go 本地 AES-256-GCM 验证通过并输出明文摘要。
    - **场景 B（跨用户越权）**：`sandbox_viewer_data`（仅获 RHF-02 单机采样能力）强取 `RHF-01` 真实密文信封 → 策略不满足，返回 `⊥`（`DENY_POLICY`）。
    - **场景 C（跨智能体越权）**：`sandbox_op_maint` 强取时序密文 / `sandbox_op_data` 强取 L2 知识密文 → 策略不满足，返回 `⊥`（`DENY_POLICY`）。
    - **场景 D（严格抗合谋验证——独立双实验密钥）**：
@@ -339,7 +339,7 @@ sequenceDiagram
      - $T_{\text{mcp\_transport}} = T_{\text{mcp\_client\_rtt}} - T_{\text{go\_handler}}$：MCP stdio 与本地 HTTP 传输净开销（已扣除 Go 服务端执行时间，避免重复计入）；
      - $T_{\text{storage}}$：Go 读写 MongoDB / MinIO 的净耗时；
      - $T_{\text{key\_issue}}$：网关申请和获取本轮新签发属性私钥的耗时。复用既有属性私钥时为零。
-     - $T_{\text{abe\_dec}}$：Go 调用 Python `crypto-service` 执行 ABE 解封装耗时（同步拆记纯算法耗时 `abeAlgoMs` 与本地 RPC 差值 `abeRpcMs`）；
+     - $T_{\text{abe\_dec}}$：Go 调用 Python `crypto-service` 执行 ABE 解密耗时（同步拆记纯算法耗时 `abeAlgoMs` 与本地 RPC 差值 `abeRpcMs`）；
      - $T_{\text{aes\_dec}}$：Go 本地执行 AES-256-GCM 解密校验的净耗时；
      - $T_{\text{other}} = T_{\text{total}} - (T_{\text{llm}} + T_{\text{mcp\_transport}} + T_{\text{storage}} + T_{\text{key\_issue}} + T_{\text{abe\_dec}} + T_{\text{aes\_dec}})$：编排、策略检查、证据核验与审计落库等其余净耗时。
 
@@ -358,7 +358,7 @@ sequenceDiagram
 | `POST` | `/crypto/extract`（签发进程） | `{ paramsId, subjectId, revision, attributes: string[] }` | `{ keyId, paramsId, subjectId, revision, attributes, skBytes, oHash, extractMs }` |
 | `POST` | `/crypto/spm-preview` | `{ policyExpr }` | `{ ast, matrix: number[][], rowAttrs: string[], rows, cols }` |
 | `POST` | `/crypto/encaps` | `{ paramsId, policyExpr, dekB64 }` | `{ abeCiphertext, abeCtBytes, abeEncMs }` |
-| `POST` | `/crypto/decaps`（解封进程） | 可信 Go 传入权限版本头与 `{ paramsId, keyId, payload: { policy, ciphertext } }` | `{ dek, abeAlgoMs }` 与签发元数据，策略拒绝为 HTTP 403 |
+| `POST` | `/crypto/decaps`（解密进程） | 可信 Go 传入权限版本头与 `{ paramsId, keyId, payload: { policy, ciphertext } }` | `{ dek, abeAlgoMs }` 与签发元数据，策略拒绝为 HTTP 403 |
 | `POST` | `/crypto/decaps-collusion-test` | `{ paramsId, keyIdA, keyIdB, abeCiphertext }`（仅限 `isSandbox=true`） | `{ policySatisfiedByA, policySatisfiedByB, policySatisfiedByUnion, recoveredDekB64?, abeAlgoMs }` |
 | `POST` | `/crypto/benchmark` | `{ mode: 'dimension' \| 'attributes' \| 'compare_pairing', config }` | 含均值/P50/P95、原始字节数与库版本元数据的评测结果 |
 

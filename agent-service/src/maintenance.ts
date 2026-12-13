@@ -24,19 +24,23 @@ function timedValue(value: unknown, key: string) {
   const point=value as Record<string,unknown>;
   if (timestamp(point.time) && finite(point[key])) return {time:point.time,[key]:point[key]};
 }
-function quantitative(data: Channel) {
-  const windows = Array.isArray(data.breachWindows) ? data.breachWindows.slice(0,12).flatMap((window:unknown)=>{
+function observedBreachWindows(data: Channel) {
+  return Array.isArray(data.breachWindows) ? data.breachWindows.flatMap((window: unknown) => {
     if (!window || typeof window!=='object') return [];
     const item=window as Record<string,unknown>;
-    return timestamp(item.start) && timestamp(item.end) && finite(item.durationMinutes) && finite(item.peakValue)
-      ? [{start:item.start,end:item.end,durationMinutes:item.durationMinutes,peakValue:item.peakValue,recovered:item.recovered===true}] : [];
+    if (!timestamp(item.start) || !timestamp(item.end) || !finite(item.peakValue)) return [];
+    const durationMinutes = (Date.parse(item.end) - Date.parse(item.start)) / 60000;
+    return durationMinutes >= 0
+      ? [{start:item.start,end:item.end,durationMinutes,peakValue:item.peakValue,recovered:item.recovered===true}] : [];
   }) : undefined;
+}
+function quantitative(data: Channel, windows: ReturnType<typeof observedBreachWindows>) {
   return {
     ...numericFields(data,['sampleCount','minimum','maximum','average','stdDev','slopePerHour','threshold']),
     thresholdDirection:category(data.thresholdDirection,['above','below']),
     changePoint:timedValue(data.changePoint,'delta'),
     firstBreach:timedValue(data.firstBreach,'value'),
-    breachWindows:windows,
+    breachWindows:windows?.slice(0,12),
     ...(Array.isArray(data.breachWindows) && data.breachWindows.length>12 ? {breachWindowCount:data.breachWindows.length} : {}),
   };
 }
@@ -68,13 +72,13 @@ export function maintenanceEvidence(records: Evidence[], authorized: Device[]) {
       const band = (maximum - minimum) * 0.1;
       trend = lastValue - firstValue > band ? 'rising' : firstValue - lastValue > band ? 'falling' : 'stable';
     }
-    const minutes = Array.isArray(data.breachWindows)
-      ? data.breachWindows.reduce((sum, w) => sum + (finite(w?.durationMinutes) ? w.durationMinutes : 0), 0)
-      : undefined;
+    const windows = observedBreachWindows(data);
+    const minutes = windows?.reduce((sum, window) => sum + window.durationMinutes, 0);
+    const latestBreach = windows?.at(-1);
     return { deviceCode, metric, unit:spec.unit, state: !hasThreshold ? 'unmonitored' : breached ? 'breach' : 'normal',
       trend, durationBand: !breached ? 'none' : minutes === undefined ? undefined : minutes < 30 ? 'brief' : minutes < 120 ? 'sustained' : 'prolonged',
-      recovery: !hasThreshold ? 'unknown' : !breached ? 'not_needed' : breachedLast ? 'ongoing' : 'recovered',
-      redacted: false, ...quantitative(data) };
+      recovery: !hasThreshold ? 'unknown' : !breached ? 'not_needed' : breachedLast ? 'ongoing' : latestBreach?.recovered ? 'recovered' : 'unknown',
+      redacted: false, ...quantitative(data, windows) };
   }
   return records.flatMap((item): Record<string, unknown>[] => {
     if (!item.data || typeof item.data !== 'object') return [];

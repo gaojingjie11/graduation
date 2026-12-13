@@ -80,6 +80,10 @@ function samplingTimeline(alert: Alert, series: Record<string, unknown>) {
     } else if (Array.isArray(series.breachWindows)) {
       const window = series.breachWindows.map(object).find(item=>
         validTime(item.start) && validTime(item.end) && Date.parse(item.start) <= at && at <= Date.parse(item.end));
+      if (window && validTime(window.start) && validTime(window.end) && Date.parse(window.end) > Date.parse(window.start)) {
+        const minutes = (Date.parse(window.end) - Date.parse(window.start)) / 60000;
+        lines.push(`从 ${formatTime(window.start)} 到 ${formatTime(window.end)} 的连续采样均越限，观测跨度 ${displayNumber.format(minutes)} 分钟 ${ref}。`);
+      }
       if (window?.recovered === true) lines.push(`该次越限后的连续采样已回到阈值内 ${ref}。`);
       else if (window) lines.push(`截至 ${formatTime(series.to)} 的采样仍未能确认恢复 ${ref}。`);
       else lines.push(`已有告警后的采样，恢复情况待核实 ${ref}。`);

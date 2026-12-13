@@ -1,0 +1,397 @@
+{
+  "fixtureSha256": "1863ee3eb4945298cde82218c82b391c5aa2d078cc27fdbea9ecad574b9e1108",
+  "device": "RHF-01",
+  "day": "2026-11-08",
+  "timezone": "UTC+8",
+  "sampleMinutes": 10,
+  "samples": 144,
+  "sampleBytes": 5528,
+  "policy": "(actor:human OR actor:data) AND cap:telemetry.read@dev:RHF-01",
+  "profile": "rcr_short_ternary_n256_q24",
+  "parameterN": 256,
+  "parameterQ": 16777216,
+  "parameterM": 26,
+  "warmupsPerMode": 2,
+  "trialsPerCase": 15,
+  "environment": {
+    "system": "Darwin",
+    "osRelease": "27.3.0",
+    "machine": "arm64",
+    "python": "3.12.12",
+    "numpy": "2.5.5",
+    "cryptography": "49.0.0"
+  },
+  "verified": {
+    "authorizedReadback": true,
+    "deniedWithoutDeviceAttribute": true
+  },
+  "setupMs": 14.393125,
+  "subjectIssueMs": 58.268791,
+  "ciphertextSizes": {
+    "per_sample_hybrid": {
+      "abeBytes": 20238336,
+      "aesGcmBytes": 9560,
+      "ciphertextBytes": 20247896
+    },
+    "per_sample_abe": {
+      "abeBytes": 40476672,
+      "aesGcmBytes": 0,
+      "ciphertextBytes": 40476672
+    },
+    "daily_hybrid": {
+      "abeBytes": 140544,
+      "aesGcmBytes": 9560,
+      "ciphertextBytes": 150104
+    }
+  },
+  "summary": [
+    {
+      "mode": "daily_hybrid",
+      "operation": "decrypt",
+      "samples": 1,
+      "abeOperations": 1,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 3.182667,
+          "p95": 3.802208
+        },
+        "abeMs": {
+          "p50": 2.84875,
+          "p95": 3.400459
+        },
+        "aesGcmMs": {
+          "p50": 0.00325,
+          "p95": 0.009042
+        },
+        "codecMs": {
+          "p50": 0.264583,
+          "p95": 0.304958
+        },
+        "otherMs": {
+          "p50": 0.06787500000000007,
+          "p95": 0.08837399999999968
+        }
+      }
+    },
+    {
+      "mode": "daily_hybrid",
+      "operation": "decrypt",
+      "samples": 12,
+      "abeOperations": 1,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 3.823208,
+          "p95": 5.0115
+        },
+        "abeMs": {
+          "p50": 2.820917,
+          "p95": 3.738875
+        },
+        "aesGcmMs": {
+          "p50": 0.0095,
+          "p95": 0.024665000000000006
+        },
+        "codecMs": {
+          "p50": 0.250375,
+          "p95": 0.301291
+        },
+        "otherMs": {
+          "p50": 0.7225400000000001,
+          "p95": 0.9466689999999998
+        }
+      }
+    },
+    {
+      "mode": "daily_hybrid",
+      "operation": "decrypt",
+      "samples": 144,
+      "abeOperations": 1,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 11.834916,
+          "p95": 14.046708
+        },
+        "abeMs": {
+          "p50": 2.820792,
+          "p95": 3.68175
+        },
+        "aesGcmMs": {
+          "p50": 0.09374300000000006,
+          "p95": 0.15329399999999993
+        },
+        "codecMs": {
+          "p50": 0.251417,
+          "p95": 0.298208
+        },
+        "otherMs": {
+          "p50": 8.669668,
+          "p95": 9.913456
+        }
+      }
+    },
+    {
+      "mode": "daily_hybrid",
+      "operation": "encrypt",
+      "samples": 144,
+      "abeOperations": 1,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 15.311542,
+          "p95": 17.962291
+        },
+        "abeMs": {
+          "p50": 6.207167,
+          "p95": 7.253292
+        },
+        "aesGcmMs": {
+          "p50": 0.09434900000000007,
+          "p95": 0.14999699999999988
+        },
+        "codecMs": {
+          "p50": 0.209041,
+          "p95": 0.253167
+        },
+        "otherMs": {
+          "p50": 8.869048,
+          "p95": 10.320002
+        }
+      }
+    },
+    {
+      "mode": "per_sample_abe",
+      "operation": "decrypt",
+      "samples": 1,
+      "abeOperations": 2,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 6.267041,
+          "p95": 7.412333
+        },
+        "abeMs": {
+          "p50": 5.725666,
+          "p95": 6.6769169999999995
+        },
+        "aesGcmMs": {
+          "p50": 0,
+          "p95": 0
+        },
+        "codecMs": {
+          "p50": 0.544624,
+          "p95": 0.724292
+        },
+        "otherMs": {
+          "p50": 0.008832999999999647,
+          "p95": 0.01337499999999947
+        }
+      }
+    },
+    {
+      "mode": "per_sample_abe",
+      "operation": "decrypt",
+      "samples": 12,
+      "abeOperations": 24,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 74.181958,
+          "p95": 86.938041
+        },
+        "abeMs": {
+          "p50": 67.99470999999998,
+          "p95": 79.53654399999999
+        },
+        "aesGcmMs": {
+          "p50": 0,
+          "p95": 0
+        },
+        "codecMs": {
+          "p50": 6.233455,
+          "p95": 7.325333
+        },
+        "otherMs": {
+          "p50": 0.03462200000001214,
+          "p95": 0.07616400000000656
+        }
+      }
+    },
+    {
+      "mode": "per_sample_abe",
+      "operation": "decrypt",
+      "samples": 144,
+      "abeOperations": 288,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 892.399,
+          "p95": 1129.04275
+        },
+        "abeMs": {
+          "p50": 817.4241139999996,
+          "p95": 1029.8936319999998
+        },
+        "aesGcmMs": {
+          "p50": 0,
+          "p95": 0
+        },
+        "codecMs": {
+          "p50": 74.69004000000001,
+          "p95": 98.015745
+        },
+        "otherMs": {
+          "p50": 0.36829900000007854,
+          "p95": 1.133373000000276
+        }
+      }
+    },
+    {
+      "mode": "per_sample_abe",
+      "operation": "encrypt",
+      "samples": 144,
+      "abeOperations": 288,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 1825.128125,
+          "p95": 2093.217042
+        },
+        "abeMs": {
+          "p50": 1763.7615420000006,
+          "p95": 2019.4482909999997
+        },
+        "aesGcmMs": {
+          "p50": 0,
+          "p95": 0
+        },
+        "codecMs": {
+          "p50": 60.888542000000044,
+          "p95": 71.97117099999998
+        },
+        "otherMs": {
+          "p50": 0.7300089999997184,
+          "p95": 1.7975800000005364
+        }
+      }
+    },
+    {
+      "mode": "per_sample_hybrid",
+      "operation": "decrypt",
+      "samples": 1,
+      "abeOperations": 1,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 3.223958,
+          "p95": 3.861292
+        },
+        "abeMs": {
+          "p50": 2.869875,
+          "p95": 3.337458
+        },
+        "aesGcmMs": {
+          "p50": 0.00425,
+          "p95": 0.006458
+        },
+        "codecMs": {
+          "p50": 0.276333,
+          "p95": 0.422792
+        },
+        "otherMs": {
+          "p50": 0.07141700000000001,
+          "p95": 0.09458400000000039
+        }
+      }
+    },
+    {
+      "mode": "per_sample_hybrid",
+      "operation": "decrypt",
+      "samples": 12,
+      "abeOperations": 12,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 37.948834,
+          "p95": 42.352417
+        },
+        "abeMs": {
+          "p50": 34.063794,
+          "p95": 37.915667
+        },
+        "aesGcmMs": {
+          "p50": 0.018919000000000002,
+          "p95": 0.049332000000000015
+        },
+        "codecMs": {
+          "p50": 3.1200409999999996,
+          "p95": 3.4631250000000002
+        },
+        "otherMs": {
+          "p50": 0.7711649999999959,
+          "p95": 0.930586000000003
+        }
+      }
+    },
+    {
+      "mode": "per_sample_hybrid",
+      "operation": "decrypt",
+      "samples": 144,
+      "abeOperations": 144,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 455.265875,
+          "p95": 538.326625
+        },
+        "abeMs": {
+          "p50": 408.31124700000026,
+          "p95": 479.602918
+        },
+        "aesGcmMs": {
+          "p50": 0.17357799999999995,
+          "p95": 0.9238789999999997
+        },
+        "codecMs": {
+          "p50": 37.405125999999996,
+          "p95": 46.44699699999998
+        },
+        "otherMs": {
+          "p50": 9.188201000000205,
+          "p95": 12.71799099999987
+        }
+      }
+    },
+    {
+      "mode": "per_sample_hybrid",
+      "operation": "encrypt",
+      "samples": 144,
+      "abeOperations": 144,
+      "trials": 15,
+      "metrics": {
+        "totalMs": {
+          "p50": 919.629042,
+          "p95": 1099.80225
+        },
+        "abeMs": {
+          "p50": 878.7479520000005,
+          "p95": 1046.351038
+        },
+        "aesGcmMs": {
+          "p50": 0.26762699999999967,
+          "p95": 0.7051339999999999
+        },
+        "codecMs": {
+          "p50": 30.14158400000001,
+          "p95": 39.600667000000016
+        },
+        "otherMs": {
+          "p50": 10.046257000000118,
+          "p95": 13.145410999999925
+        }
+      }
+    }
+  ]
+}

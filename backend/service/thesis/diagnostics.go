@@ -1,6 +1,9 @@
 package thesis
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Diagnostic contains only categorical results from an authorized time window.
 type Diagnostic struct {
@@ -19,11 +22,11 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 	var first, last, low, high float64
 	count, violations := 0, 0
 	lastBreached := false
-	var firstBreach time.Time
-	var breachDuration time.Duration
+	var firstBreach, previousAt time.Time
+	var breachDuration, previousCadence time.Duration
 	for _, point := range points {
 		value, present := point.Values[metric.Key]
-		if !present || point.Time.Before(from) || point.Time.After(to) {
+		if !present || math.IsNaN(value) || math.IsInf(value, 0) || point.Time.Before(from) || point.Time.After(to) {
 			continue
 		}
 		if count == 0 {
@@ -31,18 +34,29 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 		}
 		last, low, high = value, min(low, value), max(high, value)
 		count++
-		lastBreached = metric.Threshold != nil && ((metric.Direction == AboveThreshold && value > *metric.Threshold) ||
+		elapsed := point.Time.Sub(previousAt)
+		contiguous := !previousAt.IsZero() && elapsed > 0 && elapsed <= previousCadence
+		breached := metric.Threshold != nil && ((metric.Direction == AboveThreshold && value > *metric.Threshold) ||
 			(metric.Direction == BelowThreshold && value < *metric.Threshold))
-		if lastBreached {
+		if breached {
 			violations++
-			duration := SampleInterval
-			if point.SampleMinutes > 0 {
-				duration = time.Duration(point.SampleMinutes) * time.Minute
+			if lastBreached && contiguous {
+				breachDuration += elapsed
 			}
-			breachDuration += duration
 			if firstBreach.IsZero() {
 				firstBreach = point.Time
 			}
+			result.Recovery = "ongoing"
+		} else if lastBreached {
+			result.Recovery = "unknown"
+			if contiguous {
+				result.Recovery = "recovered"
+			}
+		}
+		lastBreached = breached
+		previousAt, previousCadence = point.Time, SampleInterval
+		if point.SampleMinutes > 0 {
+			previousCadence = time.Duration(point.SampleMinutes) * time.Minute
 		}
 	}
 	if count == 0 {
@@ -72,11 +86,6 @@ func Diagnose(deviceCode string, metric Metric, points []Point, from, to time.Ti
 			result.DurationBand = "sustained"
 		default:
 			result.DurationBand = "prolonged"
-		}
-		if lastBreached {
-			result.Recovery = "ongoing"
-		} else {
-			result.Recovery = "recovered"
 		}
 	}
 	return result, firstBreach

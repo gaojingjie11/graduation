@@ -44,7 +44,7 @@ test('diagnostic statistics separate contiguous breaches and infer lag sign', ()
   const time=(n:number)=>new Date(1790000000000+n*300000).toISOString();
   const rows=[4,8,9,3,10,2].map((value,index)=>({time:time(index),values:{value}}));
   const stats=metricSummary(rows,'value',7,'above');
-  assert.deepEqual(stats.breachWindows.map(w=>[w.durationMinutes,w.peakValue,w.recovered]),[[10,9,true],[5,10,true]]);
+  assert.deepEqual(stats.breachWindows.map(w=>[w.durationMinutes,w.peakValue,w.recovered]),[[5,9,true],[0,10,true]]);
   assert.equal(stats.changePoint?.delta,-8);
   assert.equal(stats.slopePerHour,-4.8);
   const values=Array.from({length:70},(_,i)=>Math.sin(i*i*.7)+Math.cos(i*.53));
@@ -53,4 +53,25 @@ test('diagnostic statistics separate contiguous breaches and infer lag sign', ()
   const result=correlateWithLag(l,'value',r,'value');
   assert.equal(result.peakCorrelation,-1);
   assert.equal(result.lagMinutes,30);
+});
+
+test('observed breach duration excludes the last cadence and never spans a gap', () => {
+  const t = (minutes: number) => new Date(Date.UTC(2026,10,8,6,30) + minutes * 60_000).toISOString();
+  const rows: Point[] = Array.from({length:49}, (_, i) => ({time:t(i*5),sampleMinutes:5,values:{rpm:760}}));
+  const observed = metricSummary(rows,'rpm',1000,'below',{from:t(0),to:t(240)});
+  assert.deepEqual(observed.breachWindows, [{start:t(0),end:t(240),durationMinutes:240,peakValue:760,recovered:false}]);
+  const gap = metricSummary([...rows.slice(0,2), {time:t(15),sampleMinutes:5,values:{rpm:1200}}, rows[4]],'rpm',1000,'below');
+  assert.deepEqual(gap.breachWindows.map(window => [window.durationMinutes, window.recovered]), [[5,false], [0,false]]);
+});
+
+test('chart downsampling preserves the only breach, its recovery, the extrema and missing intervals', () => {
+  const time = (i: number) => new Date(Date.UTC(2026,10,8) + i * 300_000).toISOString();
+  const rows: Point[] = Array.from({length:288}, (_, i) => {
+    const value = i === 1 ? 700 : i === 136 ? 1800 : 1400;
+    return {time:time(i),sampleMinutes:5,values:i === 131 ? {} : {rpm:value}};
+  });
+  const stats = metricSummary(rows,'rpm',1000,'below');
+  assert.ok(stats.series.length <= 60);
+  for (const i of [0,1,2,130,132,136,287]) assert.ok(stats.series.some(s => s.time === time(i)), time(i));
+  assert.deepEqual(stats.series.filter(s => s.gapBefore).map(s => s.time), [time(132)]);
 });

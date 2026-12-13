@@ -133,7 +133,7 @@ function overviewFor(task: Task) {
 
 const explicitInterval = /(\d{4}-\d\d-\d\d)[ T](\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)(Z|[+-]\d\d:\d\d)?\s*(?:至|到|~|～|—|-)\s*(?:(\d{4}-\d\d-\d\d)[ T])?(\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)(Z|[+-]\d\d:\d\d)?/gi;
 
-function requestedWindow(task: Task): { start: number; end: number } | undefined {
+export function requestedWindow(task: Task, catalogEnd = overviewFor(task)?.end ?? ''): { start: number; end: number } | undefined {
   const prompt = task.prompt ?? '';
   const interval = [...prompt.matchAll(explicitInterval)][0];
   if (interval) {
@@ -144,7 +144,7 @@ function requestedWindow(task: Task): { start: number; end: number } | undefined
   }
   const days = rollingDays(prompt);
   if (days && days > 0) {
-    const end = Date.parse(overviewFor(task)?.end ?? '');
+    const end = Date.parse(catalogEnd);
     if (Number.isFinite(end)) return {start:end - days * 86_400_000,end};
   }
   const stamps: string[] = prompt.match(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?/gi) ?? [];
@@ -154,7 +154,7 @@ function requestedWindow(task: Task): { start: number; end: number } | undefined
   if (!stamps.length && dates.length === 2) return { start: parse(dates[0] + 'T00:00'), end: parse(dates[1] + 'T00:00') + 86400000 - 1 };
   let day = dates.length ? dates[0] : undefined;
   if (/昨天|昨日/.test(prompt)) {
-    const end = Date.parse(overviewFor(task)?.end ?? '');
+    const end = Date.parse(catalogEnd);
     if (!Number.isFinite(end)) return { start: NaN, end: NaN };
     day = new Date(end + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
   }
@@ -436,6 +436,7 @@ function requestsMaintenance(prompt = '') {
 
 export function requiresValidatedDelivery(task: Task) {
   return navigationRequests(task).length > 0 || requestsMaintenance(task.prompt) ||
+    platformRecordRequests(task.prompt).some(request=>request.deviceCode) ||
     /谁先越限|哪台(?:设备)?先越限|越限先后|同时越限/u.test(task.prompt);
 }
 
@@ -497,14 +498,30 @@ export function requestedRecordKinds(prompt = '') {
   return kinds;
 }
 
-export function matchingPlatformRecords(records: Evidence[], kind: string) {
-  return records.some(item => item.tool === 'query_platform_records' &&
-    (item.data as { recordType?: string } | null)?.recordType === kind);
+type PlatformRecordRequest = {kind:string; deviceCode?:string};
+
+export function platformRecordRequests(prompt=''): PlatformRecordRequest[] {
+  const question = prompt.split('【工况：',1)[0];
+  if (/上一轮|前一轮|前文|上文|刚才/u.test(question) && evidenceRequest(question).contextOnly &&
+      !/最新|当前|现在|重新|核实|核对|查一查/u.test(question)) return [];
+  const kinds = requestedRecordKinds(question);
+  const orders = question.split(/[，,。；;！？\r\n]/u).filter(clause=>/工单/.test(clause)).join('，');
+  const codes = [...new Set(deviceMentions(orders).map(item=>item.code))];
+  return kinds.flatMap(kind=>kind==='workorders' && codes.length
+    ? codes.map(deviceCode=>({kind,deviceCode})) : [{kind}]);
+}
+
+export function matchingPlatformRecord(records: Evidence[], request:PlatformRecordRequest) {
+  return records.find(item=>{
+    if (item.tool !== 'query_platform_records') return false;
+    const data = item.data as {recordType?:string; deviceCode?:string; alertId?:string} | null;
+    return data?.recordType===request.kind && (!request.deviceCode || (data.deviceCode===request.deviceCode && !data.alertId));
+  });
 }
 
 export function requiredEvidenceTool(task: Task, history: ConversationContext): string | undefined {
-  const records = requestedRecordKinds(task.prompt);
-  if (records.some(kind => !matchingPlatformRecords(task.evidence, kind))) return 'query_platform_records';
+  const records = platformRecordRequests(task.prompt);
+  if (records.some(request=>!matchingPlatformRecord(task.evidence,request))) return 'query_platform_records';
   if (records.length && !requestNeedsDeviceEvidence(task.prompt)) return;
   const request = evidenceRequest(task.prompt);
   if (request.contextOnly && history.evidence.length) return;

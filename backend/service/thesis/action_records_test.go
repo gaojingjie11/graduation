@@ -17,7 +17,7 @@ func TestScopedWorkorderDeniesCrossDevicePermission(t *testing.T) {
 	}}
 	accounts := &Accounts{}
 	for _, code := range []string{"RHF-02", "CLP-01"} {
-		_, err := accounts.ActionRecords(context.Background(), "viewer", access, "workorders", code, true)
+		_, err := accounts.ActionRecords(context.Background(), "viewer", access, "workorders", ActionRecordFilter{DeviceCode: code}, true)
 		if !errors.Is(err, ErrActionDenied) {
 			t.Fatalf("expected denied scoped lookup for %s, got %v", code, err)
 		}

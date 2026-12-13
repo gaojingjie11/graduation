@@ -1,0 +1,221 @@
+{
+  "profiles": {
+    "admin/human": {
+      "keys": {
+        "telemetry": {
+          "attributes": 11,
+          "originalBytes": 1224704,
+          "cachedArraysBytes": 306176,
+          "fileBytes": 310058
+        },
+        "l1": {
+          "attributes": 22,
+          "originalBytes": 2396160,
+          "cachedArraysBytes": 599040,
+          "fileBytes": 605929
+        },
+        "l2": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579039
+        },
+        "l3": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579039
+        }
+      },
+      "allowed": 52,
+      "denied": 0,
+      "fileBytes": 2074065,
+      "cachedArraysBytes": 2050048,
+      "medianRepeatMs": 4.24
+    },
+    "admin/maintenance": {
+      "keys": {
+        "l1": {
+          "attributes": 22,
+          "originalBytes": 2396160,
+          "cachedArraysBytes": 599040,
+          "fileBytes": 605935
+        },
+        "l2": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579046
+        },
+        "l3": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579046
+        }
+      },
+      "allowed": 52,
+      "denied": 0,
+      "fileBytes": 1764027,
+      "cachedArraysBytes": 1743872,
+      "medianRepeatMs": 4.661
+    },
+    "admin/data": {
+      "keys": {
+        "telemetry": {
+          "attributes": 11,
+          "originalBytes": 1224704,
+          "cachedArraysBytes": 306176,
+          "fileBytes": 310057
+        }
+      },
+      "allowed": 0,
+      "denied": 52,
+      "fileBytes": 310057,
+      "cachedArraysBytes": 306176,
+      "medianRepeatMs": null
+    },
+    "operator/human": {
+      "keys": {
+        "telemetry": {
+          "attributes": 11,
+          "originalBytes": 1224704,
+          "cachedArraysBytes": 306176,
+          "fileBytes": 310059
+        },
+        "l1": {
+          "attributes": 22,
+          "originalBytes": 2396160,
+          "cachedArraysBytes": 599040,
+          "fileBytes": 605930
+        },
+        "l2": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579040
+        }
+      },
+      "allowed": 41,
+      "denied": 11,
+      "fileBytes": 1495029,
+      "cachedArraysBytes": 1477632,
+      "medianRepeatMs": 5.032
+    },
+    "operator/maintenance": {
+      "keys": {
+        "l1": {
+          "attributes": 22,
+          "originalBytes": 2396160,
+          "cachedArraysBytes": 599040,
+          "fileBytes": 605934
+        },
+        "l2": {
+          "attributes": 21,
+          "originalBytes": 2289664,
+          "cachedArraysBytes": 572416,
+          "fileBytes": 579046
+        }
+      },
+      "allowed": 41,
+      "denied": 11,
+      "fileBytes": 1184980,
+      "cachedArraysBytes": 1171456,
+      "medianRepeatMs": 4.2
+    },
+    "operator/data": {
+      "keys": {
+        "telemetry": {
+          "attributes": 11,
+          "originalBytes": 1224704,
+          "cachedArraysBytes": 306176,
+          "fileBytes": 310057
+        }
+      },
+      "allowed": 0,
+      "denied": 52,
+      "fileBytes": 310057,
+      "cachedArraysBytes": 306176,
+      "medianRepeatMs": null
+    },
+    "viewer/human": {
+      "keys": {
+        "telemetry": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94913
+        },
+        "l1": {
+          "attributes": 6,
+          "originalBytes": 692224,
+          "cachedArraysBytes": 173056,
+          "fileBytes": 175588
+        },
+        "l2": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94909
+        },
+        "l3": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94910
+        }
+      },
+      "allowed": 15,
+      "denied": 37,
+      "fileBytes": 460320,
+      "cachedArraysBytes": 452608,
+      "medianRepeatMs": 4.117
+    },
+    "viewer/maintenance": {
+      "keys": {
+        "l1": {
+          "attributes": 6,
+          "originalBytes": 692224,
+          "cachedArraysBytes": 173056,
+          "fileBytes": 175594
+        },
+        "l2": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94914
+        },
+        "l3": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94916
+        }
+      },
+      "allowed": 15,
+      "denied": 37,
+      "fileBytes": 365424,
+      "cachedArraysBytes": 359424,
+      "medianRepeatMs": 4.101
+    },
+    "viewer/data": {
+      "keys": {
+        "telemetry": {
+          "attributes": 3,
+          "originalBytes": 372736,
+          "cachedArraysBytes": 93184,
+          "fileBytes": 94912
+        }
+      },
+      "allowed": 0,
+      "denied": 52,
+      "fileBytes": 94912,
+      "cachedArraysBytes": 93184,
+      "medianRepeatMs": null
+    }
+  },
+  "chapters": 52,
+  "issued": 22,
+  "corpusSha256": "7d160591922a81e44d788032feb8261d9564c4cffc62f9faa606d1922d0f01fa",
+  "scope": "FastAPI TestClient, temporary keys, revision 330 grant patterns, no Go, DB or model"
+}

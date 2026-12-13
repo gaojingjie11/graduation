@@ -1,3 +1,4 @@
+import { fanManuals } from './handbook-fixture.js';
 import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import { test } from 'node:test';
@@ -64,6 +65,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   let alerts: (typeof alert & { severity?: string; dispositionStatus?: string })[] = [alert];
   let allowWorkorders = true;
   let linkedStatus = 'in_progress';
+  let newerOrderCount = 60;
   const recordReads: string[] = [];
   const pairFrom = '2026-11-08T14:20:00.000+08:00';
   const pairTo = '2026-11-08T15:20:00.000+08:00';
@@ -97,22 +99,29 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
       } else releaseOverview?.();
       return json(overview);
     }
-    if (url.pathname === '/api/agent/records/workorders') {
+    const alertOrderLookup = /^\/api\/agent\/alerts\/([^/]+)\/workorders$/.exec(url.pathname);
+    if (url.pathname === '/api/agent/records/workorders' || alertOrderLookup) {
       assert.equal(request.headers.authorization,'Bearer coordinator');
       assert.equal(request.method, 'GET');
       const code = url.searchParams.get('deviceCode');
-      recordReads.push(code ? 'workorders:' + code : 'workorders');
+      const alertId = alertOrderLookup?.[1];
+      recordReads.push(alertId ? `linked:${code}:${alertId}` : code ? 'workorders:' + code : 'workorders');
       if (!allowWorkorders || (code && !allowed.some(device => device.code === code && device.permissions.includes('workorder.read')))) {
         response.statusCode = 403;
         return json([]);
       }
+      const newer = Array.from({length:newerOrderCount}, (_, i) => ({
+        deviceCode:'IDF-01', title:'同设备的其他工单', id:`NEW-${i}`, alertId:'ALM-008', status:'open',
+        updatedAt:'2026-12-08T12:00:00Z',
+      }));
       const records = [
+        ...newer,
         {deviceCode:'IDF-01',updatedAt:'2026-12-07T12:00:00Z',title:'风机已安排巡检',id:'WO-001',alertId:'ALM-001',status:linkedStatus},
-        {deviceCode:'IDF-01',updatedAt:'2026-11-06T12:00:00Z',title:'同设备的其他工单',id:'WO-002',alertId:'ALM-008',status:'open'},
         {deviceCode:'CLP-01',updatedAt:'2026-12-07T12:00:00Z',title:'别的设备工单'},
       ];
-      return json(records.filter(record => (!code || record.deviceCode === code) && allowed.some(device => device.code === record.deviceCode &&
-        device.permissions.includes('workorder.read'))));
+      return json(records.filter(record => (!code || record.deviceCode === code) &&
+        (!alertId || ('alertId' in record && record.alertId === alertId)) &&
+        allowed.some(device => device.code === record.deviceCode && device.permissions.includes('workorder.read'))).slice(0,60));
     }
     if (url.pathname === '/api/agent/records/notices') {
       assert.equal(request.headers.authorization, 'Bearer coordinator');
@@ -139,7 +148,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
     if (url.pathname.endsWith('/knowledge/search')) {
       assert.equal(request.headers.authorization, 'Bearer maintenance');
       knowledgeScopes.push(url.searchParams.get('devices')!);
-      return json({ chunks:[{id:'manual#1',title:'引风机巡检',source:'运维手册',content:'检查驱动状态'}],
+      return json({ chunks:fanManuals,
         lockedHighClearanceCount:0, lockedTelemetryCount:0 });
     }
     const history = /\/api\/agent\/devices\/([^/]+)\/history$/.exec(url.pathname);
@@ -191,7 +200,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
       if (JSON.stringify(payload.messages).includes('提炼交接事项')) {
         assert.match(JSON.stringify(payload.messages), /现场交接提醒/);
         assert.equal(payload.enable_thinking,false);
-      } else if (!proveParallel) assert.match(JSON.stringify(payload.messages), /引风机巡检/);
+      } else if (!proveParallel) assert.match(JSON.stringify(payload.messages), /一号烟气引风机转速低于下限/);
       assert.doesNotMatch(JSON.stringify(payload.messages), /RHF-02|\\\"series\\\"/);
       const reply = replies.shift();
       assert.ok(reply);
@@ -255,12 +264,20 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.match(status.result, /待处理.*2026-11-08 14:30/);
   assert.match(status.result, /平台末次采样批次为 2026-12-07 20:40/);
   assert.match(status.result, /WO-001.*处理中/);
-  assert.doesNotMatch(status.result, /WO-002/);
+  assert.doesNotMatch(status.result, /NEW-|同设备的其他工单/);
   assert.deepEqual(status.evidence.map(item=>item.tool), ['get_catalog','query_alarms','query_platform_records']);
-  assert.deepEqual(recordReads, ['workorders:IDF-01']);
+  assert.deepEqual(recordReads, ['linked:IDF-01:ALM-001']);
   assert.deepEqual(reads, []);
   assert.deepEqual(knowledgeScopes, []);
   assert.equal(requests, 0);
+
+  allowWorkorders = false;
+  const deniedLink = await run(statusPrompt);
+  assert.match(deniedLink.result, /无权查看这台设备的工单/);
+  assert.doesNotMatch(JSON.stringify(deniedLink.evidence), /WO-001/);
+  assert.deepEqual(recordReads, ['linked:IDF-01:ALM-001']);
+  allowWorkorders = true;
+  newerOrderCount = 0;
 
   const alertStatusScope = allowed;
   linkedStatus = 'open';
@@ -268,9 +285,9 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.equal(advice.status,'completed',advice.error);
   assert.match(advice.result,/IDF-01 · 2026-11-08 14:30.*当班记录.*\[E2\]/);
   assert.match(advice.result,/WO-001\*\*（待处理）.*\[E3\].*交给负责处理工单的同事/);
-  assert.doesNotMatch(advice.result,/WO-002|在工单里记录|采样覆盖|外推/);
+  assert.doesNotMatch(advice.result,/NEW-|在工单里记录|采样覆盖|外推/);
   assert.deepEqual(advice.proposals ?? [],[]);
-  assert.deepEqual(recordReads,['workorders:IDF-01']);
+  assert.deepEqual(recordReads,['linked:IDF-01:ALM-001']);
   assert.deepEqual(reads,[]);
   assert.deepEqual(knowledgeScopes,[]);
   assert.equal(requests,0);
@@ -419,7 +436,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.deepEqual(reads,['IDF-01']);
   assert.deepEqual(knowledgeScopes,['IDF-01']);
   assert.match(replay.result,/首次采到越限.*765.9 rpm/);
-  assert.match(replay.result,/引风机巡检.*检查驱动状态/);
+  assert.match(replay.result,/一号烟气引风机转速.*\[E4\]/);
   assert.match(replay.result,/已生成该时间窗口的时空回放入口/);
   assert.deepEqual(replay.navigation?.map(card=>[card.path,card.query]),[
     ['/replay',{device:'IDF-01',metric:'rpm',compare:'IDF-01:current',from:'2026-11-08T10:30:00.000+08:00',
@@ -574,8 +591,12 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.equal(requests, 0);
 
   const otherOrders = await run('查看 CLP-01 的工单', '');
-  assert.equal(otherOrders.result, '你没有查看 CLP-01 工单的权限。');
-  assert.deepEqual(otherOrders.evidence, []);
+  assert.equal(otherOrders.result, '你没有查看 CLP-01 工单的权限 [E1]。');
+  assert.equal(otherOrders.evidence.length, 1);
+  assert.deepEqual(otherOrders.evidence[0].data, {
+    availability:'denied', kind:'platform_records', recordType:'workorders', deviceCode:'CLP-01', evidenceId:'E1',
+    title:'工单查询受限', source:'业务网关', summary:'当前账号没有查看 CLP-01 工单的权限',
+  });
   assert.equal(requests, 0);
 
   for (const question of [

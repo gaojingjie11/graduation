@@ -327,11 +327,11 @@ watch([() => device.value?.code, range, comparisonCode, retry], async ([selected
   try {
     const [primary, other] = await Promise.all([
       getHistory(selected, bounds, controller.signal, force),
-      compared ? (compared === selected ? getHistory(selected, bounds, controller.signal, force) : getHistory(compared, bounds, controller.signal, force)) : Promise.resolve([]),
+      compared && compared !== selected ? getHistory(compared, bounds, controller.signal, force) : Promise.resolve([]),
     ]);
     if (!controller.signal.aborted) {
       points.value = primary;
-      comparisonPoints.value = other;
+      comparisonPoints.value = compared === selected ? primary : other;
     }
   } catch (cause) {
     if (!controller.signal.aborted) historyError.value = errorMessage(cause);

@@ -250,9 +250,11 @@ export class TaskStore {
     }
   }
   async save(task: Task) {
-    task.updatedAt = new Date().toISOString();
-    await this.database.query(`UPDATE agent_tasks SET status=$3,document=$4::jsonb - ${taskMetadata},updated_at=$5
-      WHERE id=$1 AND owner=$2`, [task.id, task.owner, task.status, JSON.stringify(task), task.updatedAt]);
+    const updatedAt = new Date().toISOString();
+    const result = await this.database.query(`UPDATE agent_tasks SET status=$3,document=$4::jsonb - ${taskMetadata},updated_at=$5
+      WHERE id=$1 AND owner=$2`, [task.id, task.owner, task.status, JSON.stringify(task), updatedAt]);
+    if (!result.rowCount) throw new HttpError(404, '未找到该账号的任务');
+    task.updatedAt = updatedAt;
   }
   async find(id: string, owner: string, tags: string[]): Promise<Task | undefined> {
     const result = await this.database.query(`SELECT ${taskProjection('document')} AS document FROM agent_tasks t WHERE t.id=$1 AND t.owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$2 AND c.access_tag=ANY($3::text[]) AND c.deleted_at IS NULL)`, [id, owner, tags]);

@@ -1,3 +1,4 @@
+import { requestsStagedInvestigation } from './data-investigation.js';
 import type { DataTask } from './agent-contract.js';
 import { isLinkedWorkorderLookup, type alertReference } from './alert-review.js';
 import { comparisonTrendRequest, type comparisonFollowUp } from './comparison-review.js';
@@ -13,6 +14,7 @@ export type TaskRoute =
   | {kind:'workorder'; request:NonNullable<ReturnType<typeof deviceWorkorderRequest>>}
   | {kind:'quick_lookup'; lookup:QuickLookup}
   | {kind:'handover_records'}
+  | {kind:'maintenance_review';deviceCode:string}
   | {kind:'replay_review'; request:NonNullable<ReturnType<typeof explicitReplayReview>>}
   | {kind:'scene_access'; deviceCode:string}
   | {kind:'comparison_trend'; request:NonNullable<ReturnType<typeof comparisonTrendRequest>>}
@@ -51,6 +53,15 @@ function sceneAccessDevice(question: string) {
   if (codes.length===1) return codes[0];
 }
 
+// Only a recent, single-device read can use the bounded work order + manual review.
+function maintenanceDevice(question:string) {
+  if (!/工单/u.test(question) || !/(规程|手册|SOP)/iu.test(question) ||
+      !requestedRecordKinds(question).includes('workorders') || semanticTimeFilter.test(question) ||
+      /创建|发起|申请|提交|派工|派人|生成|新建|关闭|完成工单|处理工单|更新|修改|撤销|转交|不要|无需|不必|不用|别查|禁止|排除|忽略|仅查|只查|通报|告警|采样|趋势|回放|协查|历史|全部|筛选|待处理|处理中|已完成|已关闭|权限|导航|打开|跳转|上一轮|刚才|WO-/iu.test(question)) return;
+  const codes = [...new Set(deviceMentions(question).map(item=>item.code))];
+  if (codes.length===1) return codes[0];
+}
+
 export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute {
   if (context.readingArchive) return {kind:'planner'};
   if (context.alert) {
@@ -77,6 +88,8 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
   if (!task.benchmarkScheme) {
     const workorder = deviceWorkorderRequest(task.prompt);
     if (workorder) return {kind:'workorder',request:workorder};
+    const maintenance = maintenanceDevice(question);
+    if (maintenance) return {kind:'maintenance_review',deviceCode:maintenance};
     const lookup = quickLookup(task.prompt);
     if (lookup) return {kind:'quick_lookup',lookup};
     if (isHandoverRecordsQuestion(question)) return {kind:'handover_records'};
@@ -90,6 +103,7 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
     }
     const recent = recentDeviceTarget(task.prompt);
     if (recent) return {kind:'recent_device',target:recent};
+    if (requestsStagedInvestigation(task)) return {kind:'planner'};
     if (canPrefetchRollingComparison(task)) return {kind:'prefetch',rolling:true};
   }
   const direct = directSamplingTask(task);

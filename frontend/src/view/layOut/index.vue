@@ -66,7 +66,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 }
 
 let loadVersion = 0;
-async function loadDevices(force = false) {
+async function loadDevices(force: boolean | "poll" = false) {
   const version = ++loadVersion;
   devicesLoading.value = true;
   devicesError.value = "";
@@ -100,7 +100,9 @@ onMounted(() => {
   window.addEventListener("keydown", handleGlobalKeydown);
   window.addEventListener("thesis-sampling-updated", refreshSampling);
   window.addEventListener("thesis-business-updated", refreshSampling);
-  samplingRefreshTimer = setInterval(refreshSampling, 30_000);
+  samplingRefreshTimer = setInterval(() => {
+    if (!document.hidden && !devicesLoading.value) void loadDevices("poll");
+  }, 30_000);
   void loadDevices();
 });
 onUnmounted(() => {

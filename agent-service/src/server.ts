@@ -35,7 +35,7 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
   throw new HttpError(400, '请求须为 JSON 对象');
 }
 const terminal = (task: Task) => !['running', 'cancelling'].includes(task.status);
-const snapshot = (entry: Running) => ({ ...entry.task, draft: entry.draft });
+const snapshot = (entry: Running) => ({ ...entry.task, draft: terminal(entry.task) ? '' : entry.draft });
 function send(response: ServerResponse, event: string, data: unknown) {
   if (!response.destroyed && !response.writableEnded) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
@@ -68,6 +68,9 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const turnDeviceCode = needLookup
       ? resolveTurnDeviceCode(requestedDeviceCode, conversation.deviceCode, await api.browserDevices())
       : '';
+    if ([...active.values()].some(({task}) => task.owner === owner && task.conversationId === conversationId && !terminal(task))) {
+      throw new HttpError(409, '当前会话正在回复，请等待完成或停止生成');
+    }
     const now = new Date().toISOString();
     const thinking = supportsThinking(chosenModel.mainModel);
     const profile = reasoningProfiles[thinking ? reasoningLevel : 'medium'];
@@ -181,7 +184,11 @@ const server = createServer(async (request, response) => {
       }
       if (request.method === 'DELETE' && subroute === '/permanent') {
         const entries = [...active.values()].filter((entry) => entry.task.conversationId === conversation.id && entry.task.owner === owner);
-        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已永久删除，分析已停止')); }
+        for (const entry of entries) {
+          if (terminal(entry.task)) continue;
+          entry.task.status = 'cancelling';
+          entry.controller.abort(new Error('会话已永久删除，分析已停止'));
+        }
         await Promise.allSettled(entries.map((entry) => entry.done));
         await store.purgeConversation(conversation.id, owner, tags);
         json(response, 200, { id: conversation.id, permanentlyDeleted: true }); return;
@@ -189,7 +196,11 @@ const server = createServer(async (request, response) => {
       if (request.method === 'DELETE' && !subroute) {
         await store.deleteConversation(conversation.id, owner);
         const entries = [...active.values()].filter((entry) => entry.task.conversationId === conversation.id && entry.task.owner === owner);
-        for (const entry of entries) { entry.task.status = 'cancelling'; entry.controller.abort(new Error('会话已归档，分析已停止')); }
+        for (const entry of entries) {
+          if (terminal(entry.task)) continue;
+          entry.task.status = 'cancelling';
+          entry.controller.abort(new Error('会话已归档，分析已停止'));
+        }
         await Promise.allSettled(entries.map((entry) => entry.done));
         json(response, 200, { id: conversation.id, deleted: true }); return;
       }
@@ -200,7 +211,9 @@ const server = createServer(async (request, response) => {
       }
       if (request.method === 'GET' && !subroute) {
         const turns = (await store.turns(conversation.id, owner)).map((task,index) => {
-          const entry = active.get(task.id); return entry ? brief(entry.task, entry.draft) : {...task,turn:task.turn??index+1};
+          const entry = active.get(task.id);
+          if (entry) return terminal(entry.task) ? entry.task : brief(entry.task, entry.draft);
+          return {...task,turn:task.turn??index+1};
         });
         json(response, 200, { conversation: { ...conversation, turnCount: turns.length }, turns }); return;
       }

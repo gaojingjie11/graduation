@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .online_state import check_private, key_path, load_key, profile_id, public_key, rpc_token, state_path
+from .online_state import check_private, key_path, load_key, profile_id, public_key, read_online_revision, rpc_token, state_path
 from .policy import spm_gen
 from .scheme import PolicyDenied, decaps, encaps
 from .worker import PARAMS, pack, unpack
@@ -63,11 +63,7 @@ class Online:
         self.params_id = profile_id(self.pk)
         self.lock = Lock()
         self.revision_file = self.home / "online-revision"
-        try:
-            check_private(self.revision_file)
-            self.current_revision = int(self.revision_file.read_text())
-        except FileNotFoundError:
-            self.current_revision = 0
+        self.current_revision = read_online_revision(self.home)
         self.issued = lru_cache(maxsize=32)(load_key)
 
     def advance_revision(self, revision: int) -> None:

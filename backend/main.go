@@ -21,6 +21,7 @@ import (
 )
 
 func main() {
+	publish := flag.Bool("publish-knowledge", false, "encrypt the handbook JSON from stdin and atomically publish the catalog")
 	handbook := flag.String("seed-phase1b", "", "seed the fixed vault slice from this L2 handbook and exit")
 	evaluation := flag.String("evaluation-scheme", "", "isolated benchmark scheme")
 	evalState := flag.String("evaluation-state", "", "absolute benchmark credential directory")
@@ -32,7 +33,7 @@ func main() {
 		log.Fatal("invalid loopback port")
 	}
 	dsn := os.Getenv("THESIS_PG_DSN")
-	if *handbook == "" && dsn == "" {
+	if !*publish && *handbook == "" && dsn == "" {
 		cfg := viper.New()
 		cfg.SetConfigFile("config/accounts.local.yaml")
 		if err := cfg.ReadInConfig(); err != nil {
@@ -51,6 +52,19 @@ func main() {
 			log.Print("close vault connection failed")
 		}
 	}()
+	if *publish {
+		if *handbook != "" || *evaluation != "" {
+			log.Fatal("publish separately from benchmark or seed")
+		}
+		publishCtx, stop := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer stop()
+		count, err := vault.PublishManuals(publishCtx, os.Stdin)
+		if err != nil {
+			log.Fatalf("publish manuals: %v", err)
+		}
+		log.Printf("published %d encrypted chapters", count)
+		return
+	}
 	if *evaluation != "" {
 		if err := vault.ConfigureEvaluation(ctx, *evaluation, *evalState, *evalReader, *evalSigner); err != nil {
 			log.Fatal("initialize isolated benchmark failed")

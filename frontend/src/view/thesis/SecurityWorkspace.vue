@@ -193,7 +193,7 @@
                 v-for="key in comparableKeys"
                 :key="key.keyId"
                 :value="key.keyId"
-                :label="`${key.name} · ${actorLabel(key.actor)}（版本 ${key.revision}）`"
+                :label="`${key.name} · ${actorLabel(key.actor)} · ${keyScopeLabel(key.attributes)}（版本 ${key.revision}）`"
               />
             </el-select>
           </div>
@@ -215,7 +215,7 @@
               <p><span>解密要求：</span>{{ policyLabel(policy.expression) }}</p>
             </div>
             <span v-if="selectedKey" class="verdict-key-badge">
-              {{ selectedKey.name }} · {{ actorLabel(selectedKey.actor) }}
+              {{ selectedKey.name }} · {{ actorLabel(selectedKey.actor) }} · {{ keyScopeLabel(selectedKey.attributes) }}
             </span>
           </div>
 
@@ -333,14 +333,17 @@
             <el-table-column label="使用角色" min-width="104">
               <template #default="{ row }">{{ actorLabel(row.actor) }}</template>
             </el-table-column>
+            <el-table-column label="授权范围" min-width="118">
+              <template #default="{ row }">{{ keyScopeLabel(row.attributes) }}</template>
+            </el-table-column>
             <el-table-column label="加密方案" min-width="112">
               <template #default="{ row }">{{ schemeLabel(row.scheme) }}</template>
             </el-table-column>
             <el-table-column prop="revision" label="权限版本" min-width="88" align="center" />
-            <el-table-column label="密钥大小" min-width="106" align="right">
+            <el-table-column label="原始密钥大小" min-width="130" align="right">
               <template #default="{ row }">
-                <span class="mono" :title="`${row.keyBytes.toLocaleString('zh-CN')} 字节`">
-                  {{ (row.keyBytes / 1024).toFixed(1) }} KB
+                <span class="mono" :title="`原始数组 ${row.keyBytes.toLocaleString('zh-CN')} 字节，实际文件占用另计`">
+                  {{ (row.keyBytes / 1024).toFixed(1) }} KiB
                 </span>
               </template>
             </el-table-column>
@@ -376,7 +379,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { activeSession, errorMessage, getVaultSecurity, hasPermission, permission, runVaultSandbox, type SandboxCase, type SandboxResult, type VaultSecurityView } from "../../api/thesis";
-import { actorLabel, attributeLabel, decisionLabel, policyLabel, schemeLabel } from "./securityLabels";
+import { actorLabel, keyScopeLabel, attributeLabel, decisionLabel, policyLabel, schemeLabel } from "./securityLabels";
 import { comparePolicy } from "./securityPolicy";
 
 const canRunSandbox = computed(() => !activeSession.value?.granularAccess || hasPermission(permission.sandbox));
@@ -410,7 +413,7 @@ const scenarios: ReadonlyArray<{
     title: "正常授权解密",
     expectLabel: "预期：允许解密",
     expectTone: "allow",
-    detail: "主体具备目标设备的合法权限属性，验证密文成功解封且 AES-GCM 完整性校验通过。",
+    detail: "主体具备目标设备的读取属性，可解密数据密钥并通过 AES-GCM 完整性校验。",
   },
   {
     id: "B",
@@ -431,7 +434,7 @@ const scenarios: ReadonlyArray<{
     title: "双密钥抗合谋",
     expectLabel: "预期：拦截且 0 泄露",
     expectTone: "deny",
-    detail: "两份残缺密钥单独均被拒绝；强行拼凑两把密钥尝试联合解封，仍因主体绑定独立被拦截。",
+    detail: "两把私钥各自缺少必要属性，组合后仍无法解密同一份密文。",
   },
 ];
 
@@ -448,7 +451,7 @@ const groupedPolicies = computed(() => {
   const docs = list.filter((p) => !telemetry.includes(p));
   return [
     ...(telemetry.length ? [{ label: "设备历史数据", items: telemetry }] : []),
-    ...(docs.length ? [{ label: "加密故障排查手册（按章节）", items: docs }] : []),
+    ...(docs.length ? [{ label: "加密运维手册（按章节）", items: docs }] : []),
   ];
 });
 

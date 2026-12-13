@@ -17,8 +17,9 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from .online import Identifier, Input, String
-from .online_state import (PUBLIC_NAMES, UNIVERSE, check_private, key_id, key_path, load_key,
-                           profile_id, public_key, rpc_token, state_path, store_once)
+from .online_state import (GENERAL, LEGACY_UNIVERSE, PUBLIC_NAMES, UNIVERSE, check_private, compact_component,
+                           key_id, key_path, load_key, profile_id, public_key, read_online_revision, rpc_token,
+                           state_path, store_once)
 from .sampling import trap_from_top
 from .scheme import extract, setup
 from .worker import PARAMS
@@ -28,6 +29,31 @@ class Issue(Input):
     subjectId: Identifier
     revision: int = Field(ge=1)
     attributes: list[String] = Field(max_length=32)
+
+
+class LatticeIssue(Issue):
+    purpose: Literal["telemetry", "l1", "l2", "l3"] | None = None
+
+
+def valid_scope(attributes: set[str], purpose: str | None) -> bool:
+    if purpose is None:
+        return attributes <= LEGACY_UNIVERSE
+    actors = {attr for attr in attributes if attr.startswith("actor:")}
+    allowed = {"actor:human", "actor:data" if purpose == "telemetry" else "actor:maintenance"}
+    if len(actors) != 1 or not actors <= allowed or not attributes <= UNIVERSE:
+        return False
+    capabilities = attributes - actors
+    if purpose == "telemetry":
+        return bool(capabilities) and all(c.startswith("cap:telemetry.read@dev:") for c in capabilities)
+    prefix = f"cap:knowledge.{purpose}"
+    for cap in capabilities:
+        if cap == GENERAL and purpose == "l1":
+            continue
+        if not cap.startswith((prefix + "@dev:", prefix + ".numeric@dev:")):
+            return False
+        if cap.replace(".numeric@", "@") not in capabilities:
+            return False
+    return bool(capabilities - {GENERAL})
 
 
 class Signer:
@@ -52,15 +78,16 @@ class Signer:
         (home / "subject-keys").mkdir(mode=0o700, exist_ok=True)
         self.lock = Lock()
 
-    def issue(self, body: Issue) -> dict:
+    def issue(self, body: LatticeIssue) -> dict:
         if body.paramsId != self.params_id:
             raise HTTPException(409, detail="PARAMS_MISMATCH")
         attributes = sorted(set(body.attributes))
-        if not set(attributes) <= UNIVERSE:
+        if not valid_scope(set(attributes), body.purpose):
             raise HTTPException(422, detail="INVALID_ATTRIBUTES")
-        identifier = key_id(self.params_id, body.subjectId, body.revision)
+        identifier = key_id(self.params_id, body.subjectId, body.revision, body.purpose)
         path = key_path(self.home, identifier)
         with self.lock:
+            self.check_revision(body.revision)
             if not path.exists():
                 started = perf_counter()
                 key = extract(self.pk, self.trap, body.subjectId, set(attributes))
@@ -71,12 +98,23 @@ class Signer:
                     "extractMs": elapsed, "skBytes": key.o.nbytes + sum(a.nbytes for a in key.components.values()),
                     "oHash": sha256(key.o.astype("<i8").tobytes()).hexdigest(),
                 }
-                store_once(path, metadata=np.frombuffer(json.dumps(metadata).encode(),dtype=np.uint8),
-                           o=key.o, **{f"d{i}":key.components[attr] for i,attr in enumerate(attributes)})
+                if body.purpose is not None:
+                    metadata["purpose"] = body.purpose
+                components = {"o": compact_component(key.o)}
+                for index, attribute in enumerate(attributes):
+                    components[f"d{index}"] = compact_component(key.components[attribute])
+                # skBytes remains comparable to past experiments. This measures the new array representation.
+                metadata["storedArrayBytes"] = sum(item.nbytes for item in components.values())
+                self.check_revision(body.revision)
+                store_once(path, metadata=np.frombuffer(json.dumps(metadata).encode(),dtype=np.uint8), **components)
             recorded, _ = load_key(path)
         if recorded["attributes"] != attributes or recorded["revision"] != body.revision:
             raise HTTPException(409, detail="KEY_SCOPE_MISMATCH")
         return recorded
+
+    def check_revision(self, revision: int) -> None:
+        if revision < read_online_revision(self.home):
+            raise HTTPException(403, detail="STALE_KEY")
 
 
 @asynccontextmanager
@@ -101,7 +139,7 @@ def health():
 
 
 @app.post("/crypto/extract")
-def issue(body: Issue, signer: Annotated[Signer, Depends(auth)]):
+def issue(body: LatticeIssue, signer: Annotated[Signer, Depends(auth)]):
     return signer.issue(body)
 
 

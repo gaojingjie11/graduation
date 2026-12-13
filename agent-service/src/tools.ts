@@ -3,7 +3,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
 import { IndustrialClient, HttpError, correlateWithLag, samplingCoverage, minCorrelationSamples, metricSummary, type Device, type Point } from './industrial.js';
 import { searchMaintenanceKnowledge } from './knowledge.js';
-import { focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
+import { dataReadSchemas, focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
 import { exhaustPeer } from './alert-review.js';
 import { processPeers } from './evidence-policy.js';
 
@@ -165,21 +165,21 @@ export function industrialTools(api: IndustrialClient) {
         const alerts=overview.alerts.filter(alert=>allowedCodes.has(alert.deviceCode) && (!deviceCode || alert.deviceCode===deviceCode) &&
           (alertId ? alert.id===alertId : window && Date.parse(alert.occurredAt)>=Date.parse(window.from) && Date.parse(alert.occurredAt)<=Date.parse(window.to)));
         return {kind:'alarms',title:'授权告警记录',source:'工业平台告警中心',url:'/alerts',
-          summary:`共 ${alerts.length} 条授权告警`,alerts,redacted:alerts.some(alert=>alert.value===undefined)};
+          summary:`共 ${alerts.length} 条授权告警`,alerts,deviceCode,...window,redacted:alerts.some(alert=>alert.value===undefined)};
       }),
     defineTool('query_alert_samples','读取告警及关联设备采样','读取告警指标、同机辅助指标和工艺关联设备，同一时窗内逐设备鉴权。',
       Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields},strict),
       ({deviceCode,metric,from,to})=>reviewSamples(deviceCode,metric,from,to)),
     defineTool('query_metric_history','分析指标采样','计算区间统计、连续越限和变化速率。受限设备返回定性诊断。',
-      Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields},strict),async ({deviceCode,metric,from,to})=>{
+      dataReadSchemas.query_metric_history,async ({deviceCode,metric,from,to})=>{
         const [item] = await historyEvidence(deviceCode,[metric],from,to);
         return item;
       }),
     defineTool('query_device_history','读取同设备多项指标','在同一个时间窗口读取设备的多个指标。',
-      Type.Object({deviceCode:workstationCode,metrics:Type.Array(metricKey,{minItems:1,maxItems:8,uniqueItems:true}),...windowFields},strict),
+      dataReadSchemas.query_device_history,
       async ({deviceCode,metrics,from,to})=>({items:await historyEvidence(deviceCode,metrics,from,to)})),
     defineTool('compare_metrics','对齐比较指标','计算同步相关与正负两小时的时滞相关。受限通道仅作先后顺序判断。',
-      Type.Object({leftCode:workstationCode,leftMetric:metricKey,rightCode:workstationCode,rightMetric:metricKey,extraLeftMetric:Type.Optional(metricKey),...windowFields},strict),
+      dataReadSchemas.compare_metrics,
       async ({leftCode,leftMetric,rightCode,rightMetric,extraLeftMetric,from,to})=>{
         const overview=await api.overview();
         const left=deviceFor(overview.devices,leftCode),right=deviceFor(overview.devices,rightCode);
@@ -197,7 +197,7 @@ export function industrialTools(api: IndustrialClient) {
         return { ...compareSamples(left,lm,l,right,rm,r,window), extraHistory };
       }),
     defineTool('scan_workshop_anomalies','巡检产线异常','按授权设备巡检异常，返回越限区间及恢复状态。',
-      Type.Object({deviceCodes:Type.Optional(limitDevices),...windowFields},strict),async ({deviceCodes,from,to})=>{
+      dataReadSchemas.scan_workshop_anomalies,async ({deviceCodes,from,to})=>{
         const overview=await api.overview();
         const window=bounds(from??overview.start,to??overview.end);
         const devices=deviceCodes?.map(code=>deviceFor(overview.devices,code)) ?? overview.devices;
@@ -223,12 +223,13 @@ export function industrialTools(api: IndustrialClient) {
 export function maintenanceTools(api: IndustrialClient) {
   return [
     defineTool('search_knowledge','检索分级运维规程','在核验后的设备范围内查询规程。',
-      Type.Object({focus,deviceCodes:limitDevices},strict),async ({focus,deviceCodes})=>{
+      Type.Object({focus,deviceCodes:limitDevices,query:Type.Optional(Type.String({maxLength:600}))},strict),async ({focus,deviceCodes,query})=>{
         const {devices}=await api.knowledgeAccess(deviceCodes);
         const encrypted=await api.searchVaultKnowledge(focus, deviceCodes);
-        const local=await searchMaintenanceKnowledge(focus,deviceCodes,devices);
+        if (!Array.isArray(encrypted.chunks)) throw new Error('规程检索结果无效');
+        const local=await searchMaintenanceKnowledge(focus,deviceCodes,devices,query,encrypted.chunks);
         const result={
-          chunks:[...encrypted.chunks,...local.chunks].slice(0,4),
+          chunks:local.chunks,
           lockedHighClearanceCount:encrypted.lockedHighClearanceCount+local.lockedHighClearanceCount,
           lockedTelemetryCount:encrypted.lockedTelemetryCount,
           requiredClearance:[encrypted.requiredClearance,local.requiredClearance].filter(Boolean).sort()[0],

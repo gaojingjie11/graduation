@@ -80,3 +80,13 @@ test('advice inherits only a verified alert from the immediately preceding turn 
   assert.equal(alertAdviceReference({...advice,prompt:'怎么做？帮我关闭告警'},previous),undefined);
   assert.equal(alertAdviceReference({...advice,prompt:'怎么办？看看最新数据'},previous),undefined);
 });
+
+test('maintenance review requires one device and a recent read without additional tasks', () => {
+  assert.deepEqual(selectTaskRoute(task('查看 RHF-02 最近工单，结合点检规程列出核查步骤，只做查询。'),live),
+    {kind:'maintenance_review',deviceCode:'RHF-02'});
+  for (const question of ['查一下 RHF-02 和 IDF-01 的工单并参考规程','查看 RHF-02 的工单，不要查规程',
+    '参考规程，创建 RHF-02 工单并查看状态','查看 RHF-02 昨天的工单，参考规程',
+    '查看 RHF-02 的工单和告警并参考规程','查看工单并核查规程']) {
+    assert.notEqual(selectTaskRoute(task(question),live).kind,'maintenance_review',question);
+  }
+});

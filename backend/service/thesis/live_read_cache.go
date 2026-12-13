@@ -139,11 +139,12 @@ func (s *LiveSampling) publishLatest(ctx context.Context, batch liveBatch) error
 
 // RestoreLatest rebuilds the compact latest projection from already committed ciphertext.
 func (s *LiveSampling) RestoreLatest(ctx context.Context) error {
-	if s.snapshot.LastAt.IsZero() {
+	_, last := s.Bounds()
+	if last.IsZero() {
 		return nil
 	}
 	var batch liveBatch
-	if err := s.vault.liveBatches().FindOne(ctx, bson.M{"_id": s.snapshot.LastAt}).Decode(&batch); err != nil {
+	if err := s.vault.liveBatches().FindOne(ctx, bson.M{"_id": last}).Decode(&batch); err != nil {
 		return err
 	}
 	return s.publishLatest(ctx, batch)
@@ -152,6 +153,7 @@ func (s *LiveSampling) RestoreLatest(ctx context.Context) error {
 // LatestReading decapsulates only the requested device's last committed point.
 func (s *LiveSampling) LatestReading(ctx context.Context, code string, at time.Time, identity VaultIdentity,
 	record func(VaultRef, VaultTiming, error) error) ([]Point, error) {
+	start := time.Now()
 	var batch liveBatch
 	if s.cache != nil {
 		read, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -182,7 +184,9 @@ func (s *LiveSampling) LatestReading(ctx context.Context, code string, at time.T
 			continue
 		}
 		ref := liveRef(code, item.Segment)
+		batchRead := millis(start)
 		points, timing, err := s.vault.readLiveSegment(ctx, ref, code, []livePoint{{at: at, sealed: item.Sealed}}, identity)
+		timing.Storage += batchRead
 		if auditErr := record(ref, timing, err); auditErr != nil {
 			return nil, auditErr
 		}

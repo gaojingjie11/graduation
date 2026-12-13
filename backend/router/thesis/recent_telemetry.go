@@ -1,7 +1,9 @@
 package thesis
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -11,6 +13,27 @@ import (
 )
 
 const recentTelemetryWindow = 24 * time.Hour
+
+// auditedRecent distinguishes a cache lookup failure from an audit failure on a hit.
+// A hit must pass the same revision check as a ciphertext read before handing back the points.
+func (a *api) auditedRecent(ctx context.Context, identity thesis.VaultIdentity,
+	record func(thesis.VaultRef, thesis.VaultTiming, error) error,
+	code string, from, to time.Time) ([]thesis.Point, bool, error) {
+	started := time.Now()
+	points, hit, err := a.telemetryCache.Recent(ctx, identity, code, from, to)
+	if !hit {
+		return nil, false, err
+	}
+	ref := thesis.VaultRef{
+		ID:     fmt.Sprintf("cache:%s:%d:%d", code, from.UnixMilli(), to.UnixMilli()),
+		Kind:   "telemetry_recent_cache",
+		Policy: "(actor:human OR actor:data) AND " + thesis.TelemetryAttribute(code),
+	}
+	if err := record(ref, thesis.VaultTiming{Storage: float64(time.Since(started)) / float64(time.Millisecond)}, nil); err != nil {
+		return nil, true, err
+	}
+	return points, true, nil
+}
 
 func (a *api) restoreBoardReadings(c *gin.Context, access thesis.Access, devices []thesis.Device) (bool, error) {
 	if a.live == nil {
@@ -39,7 +62,10 @@ func (a *api) restoreBoardReadings(c *gin.Context, access thesis.Access, devices
 	for _, i := range missing {
 		device := &devices[i]
 		at := device.UpdatedAt
-		points, hit, _ := a.telemetryCache.Recent(ctx, identity, device.Code, at, at)
+		points, hit, cacheErr := a.auditedRecent(ctx, identity, record, device.Code, at, at)
+		if hit && cacheErr != nil {
+			return false, cacheErr
+		}
 		if !hit {
 			points, err = a.live.LatestReading(ctx, device.Code, at, identity, record)
 			if errors.Is(err, thesis.ErrVaultRevision) {
@@ -54,10 +80,10 @@ func (a *api) restoreBoardReadings(c *gin.Context, access thesis.Access, devices
 			unavailable = true
 			continue
 		}
-		device.Latest = points[0].Values
 		if !hit {
 			a.telemetryCache.StoreRecent(ctx, identity, device.Code, at, at, points)
 		}
+		device.Latest = points[0].Values
 	}
 	return unavailable, nil
 }
@@ -102,8 +128,12 @@ func (a *api) recentTelemetry(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	points, hit, cacheErr := a.telemetryCache.Recent(ctx, identity, code, from, last)
+	points, hit, cacheErr := a.auditedRecent(ctx, identity, record, code, from, last)
 	if hit {
+		if cacheErr != nil {
+			vaultError(c, cacheErr)
+			return
+		}
 		c.Header("X-Thesis-Telemetry-Source", "cache")
 		ok(c, points)
 		return

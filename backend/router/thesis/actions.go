@@ -22,7 +22,7 @@ type actionStore interface {
 	ReadProposal(context.Context, string, thesis.Access, string) (thesis.ActionView, error)
 	ExecuteHumanAction(context.Context, thesis.User, string, thesis.ActionPayload) (map[string]any, error)
 	ReviewAccessRequest(context.Context, thesis.User, string, string) (map[string]any, error)
-	ActionRecords(context.Context, string, thesis.Access, string, string, bool) ([]json.RawMessage, error)
+	ActionRecords(context.Context, string, thesis.Access, string, thesis.ActionRecordFilter, bool) ([]json.RawMessage, error)
 	Dispositions(context.Context, []string) (map[string]thesis.AlertDisposition, error)
 }
 
@@ -84,7 +84,7 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 		name string
 	}{{"workorders", "workorders"}, {"notices", "notices"}, {"access-requests", "access_requests"}} {
 		human.GET("/"+kind.path, func(c *gin.Context) {
-			items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), kind.name, "", false)
+			items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), kind.name, thesis.ActionRecordFilter{}, false)
 			writeAction(c, items, err)
 		})
 	}
@@ -165,7 +165,26 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 		writeAction(c, result, err)
 	})
 	delegated.GET("/records/:kind", agentRole("coordinator"), func(c *gin.Context) {
-		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), c.Param("kind"), c.Query("deviceCode"), true)
+		filter := thesis.ActionRecordFilter{DeviceCode: c.Query("deviceCode")}
+		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, currentAccess(c), c.Param("kind"), filter, true)
+		writeAction(c, items, err)
+	})
+	delegated.GET("/alerts/:id/workorders", agentRole("coordinator"), func(c *gin.Context) {
+		filter := thesis.ActionRecordFilter{DeviceCode: c.Query("deviceCode"), AlertID: c.Param("id")}
+		access := currentAccess(c)
+		if filter.DeviceCode == "" || len(filter.AlertID) > 80 || strings.ContainsRune(filter.AlertID, 0) {
+			fail(c, http.StatusBadRequest, "设备编码或告警编号无效")
+			return
+		}
+		if !access.AllowsAgentAlertWorkorders(filter.DeviceCode) {
+			writeAction(c, nil, thesis.ErrActionDenied)
+			return
+		}
+		if !a.matchesAlert(filter.AlertID, filter.DeviceCode) {
+			fail(c, http.StatusNotFound, "未找到这台设备的告警")
+			return
+		}
+		items, err := store.ActionRecords(c.Request.Context(), currentAccount(c).Username, access, "workorders", filter, true)
 		writeAction(c, items, err)
 	})
 }

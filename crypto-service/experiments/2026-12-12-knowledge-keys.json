@@ -1,0 +1,75 @@
+{
+  "profile": "rcr_short_ternary_n256_q24",
+  "platform": "arm64",
+  "python": "3.12.12",
+  "scope": "offline full grants for 10 devices, no RPC, one warmup per case",
+  "corpusSha256": "7d160591922a81e44d788032feb8261d9564c4cffc62f9faa606d1922d0f01fa",
+  "chapters": 52,
+  "documents": 8,
+  "verifiedReads": 104,
+  "trials": 5,
+  "abeBytes": 7987200,
+  "aesBytes": 34743,
+  "keys": {
+    "single": {
+      "attributes": 72,
+      "keyBytes": 7720960,
+      "medianMs": 745.089,
+      "extractMs": [
+        736.818,
+        733.129,
+        745.089,
+        749.392,
+        826.95
+      ]
+    },
+    "telemetry": {
+      "attributes": 11,
+      "keyBytes": 1224704,
+      "medianMs": 116.585,
+      "extractMs": [
+        112.766,
+        113.231,
+        116.585,
+        172.768,
+        117.808
+      ]
+    },
+    "l1": {
+      "attributes": 22,
+      "keyBytes": 2396160,
+      "medianMs": 229.675,
+      "extractMs": [
+        226.046,
+        223.931,
+        229.675,
+        243.599,
+        311.589
+      ]
+    },
+    "l2": {
+      "attributes": 21,
+      "keyBytes": 2289664,
+      "medianMs": 226.586,
+      "extractMs": [
+        215.877,
+        226.586,
+        220.373,
+        234.583,
+        227.319
+      ]
+    },
+    "l3": {
+      "attributes": 21,
+      "keyBytes": 2289664,
+      "medianMs": 216.082,
+      "extractMs": [
+        215.573,
+        216.082,
+        215.573,
+        238.533,
+        243.156
+      ]
+    }
+  }
+}

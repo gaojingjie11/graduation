@@ -36,7 +36,11 @@ func setVaultTiming(c *gin.Context, timing thesis.VaultTiming) {
 }
 
 func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
-	identity, audit, err := a.vaultRequest(c)
+	purpose := "telemetry"
+	if strings.HasPrefix(ref.Kind, "knowledge_") {
+		purpose = strings.TrimPrefix(ref.Kind, "knowledge_")
+	}
+	identity, audit, err := a.vaultRequestFor(c, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +53,10 @@ func (a *api) readVault(c *gin.Context, ref thesis.VaultRef) ([]byte, error) {
 }
 
 func (a *api) vaultRequest(c *gin.Context) (thesis.VaultIdentity, func(thesis.VaultRef, thesis.VaultTiming, error) error, error) {
+	return a.vaultRequestFor(c, "telemetry")
+}
+
+func (a *api) vaultRequestFor(c *gin.Context, purpose string) (thesis.VaultIdentity, func(thesis.VaultRef, thesis.VaultTiming, error) error, error) {
 	actor, task := "human", ""
 	if value, exists := c.Get("delegation"); exists {
 		spec := value.(delegationAssertion)
@@ -69,10 +77,15 @@ func (a *api) vaultRequest(c *gin.Context) (thesis.VaultIdentity, func(thesis.Va
 	}
 	account := currentAccount(c)
 	access := currentAccess(c)
-	identity := thesis.VaultIdentity{Username: account.Username, Actor: actor, Revision: access.Revision,
-		Attributes: access.VaultAttributes(actor)}
-	if a.live != nil {
-		identity.Attributes = access.LiveVaultAttributes(actor)
+	identity := thesis.VaultIdentity{Username: account.Username, Actor: actor, Revision: access.Revision}
+	if a.evaluation == "" {
+		identity.Purpose = purpose
+		identity.Attributes = access.PurposeAttributes(actor, purpose)
+		if len(identity.Attributes) < 2 {
+			return thesis.VaultIdentity{}, nil, thesis.ErrVaultPolicy
+		}
+	} else {
+		identity.Attributes = access.VaultAttributes(actor)
 	}
 	if a.evaluation != "" &&
 		(actor == "human" || !slices.Contains(access.Permissions, thesis.ManageAccess)) {
@@ -158,13 +171,6 @@ func (a *api) historyPoints(c *gin.Context, code string, from, to time.Time) ([]
 	return points, nil
 }
 
-type vaultKnowledgeChunk struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Source  string `json:"source"`
-	Content string `json:"content"`
-}
-
 func (a *api) knowledgeSearch(c *gin.Context, actor string) {
 	codes := strings.Split(c.Query("devices"), ",")
 	focus := c.Query("focus")
@@ -175,7 +181,11 @@ func (a *api) knowledgeSearch(c *gin.Context, actor string) {
 		fail(c, http.StatusBadRequest, "规程查询设备或主题无效")
 		return
 	}
-	chunks := make([]vaultKnowledgeChunk, 0, 4)
+	if a.evaluation == "" {
+		a.searchPublishedManuals(c, codes)
+		return
+	}
+	chunks := make([]thesis.ManualChunk, 0, 4)
 	locked, lockedTelemetry := 0, 0
 	if a.vault != nil {
 		access := currentAccess(c)
@@ -195,7 +205,7 @@ func (a *api) knowledgeSearch(c *gin.Context, actor string) {
 				vaultError(c, err)
 				return
 			}
-			chunks = append(chunks, vaultKnowledgeChunk{chapter.ID, chapter.Title, thesis.VaultHandbookSource, string(data)})
+			chunks = append(chunks, thesis.ManualChunk{ManualScope: thesis.ManualScope{ID: chapter.ID, Level: 2, Devices: chapter.Devices, Telemetry: chapter.Numeric}, Title: chapter.Title, Source: thesis.VaultHandbookSource, Content: string(data), Aliases: []string{}})
 			clear(data)
 			if len(chunks) == 4 {
 				break

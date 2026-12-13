@@ -32,12 +32,16 @@ type LiveSampling struct {
 	devices []Device
 	cache   *LiveReadCache
 
-	mu        sync.RWMutex
+	// Serialize sampling and controls, including access to the active segment keys.
+	writeMu  sync.Mutex
+	day      string
+	segments map[string]liveSegment
+
+	// Readers use the last committed snapshot while a writer performs I/O.
+	stateMu   sync.RWMutex
 	enabled   bool
 	lastError string
 	snapshot  LiveSnapshot
-	day       string
-	segments  map[string]liveSegment
 }
 
 func NewLiveSampling(ctx context.Context, vault *Vault, devices []Device, cache ...*LiveReadCache) (*LiveSampling, error) {
@@ -57,10 +61,14 @@ func NewLiveSampling(ctx context.Context, vault *Vault, devices []Device, cache 
 	return sampling, nil
 }
 
+func (s *LiveSampling) currentSnapshot() LiveSnapshot {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.snapshot
+}
+
 func (s *LiveSampling) Snapshot() LiveSnapshot {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	result := s.snapshot
+	result := s.currentSnapshot()
 	result.Devices = slices.Clone(result.Devices)
 	result.Alerts = slices.Clone(result.Alerts)
 	return result
@@ -68,9 +76,8 @@ func (s *LiveSampling) Snapshot() LiveSnapshot {
 
 // Bounds returns the available durable simulated interval without copying the snapshot.
 func (s *LiveSampling) Bounds() (first, last time.Time) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.snapshot.FirstAt, s.snapshot.LastAt
+	snapshot := s.currentSnapshot()
+	return snapshot.FirstAt, snapshot.LastAt
 }
 
 func (s *LiveSampling) statusLocked() LiveSamplingStatus {
@@ -83,32 +90,40 @@ func (s *LiveSampling) statusLocked() LiveSamplingStatus {
 }
 
 func (s *LiveSampling) Status() LiveSamplingStatus {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.statusLocked()
+}
+
+func (s *LiveSampling) setSamplingError(message string) LiveSamplingStatus {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.lastError = message
 	return s.statusLocked()
 }
 
 func (s *LiveSampling) SetEnabled(ctx context.Context, enabled bool) (LiveSamplingStatus, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if enabled == s.enabled {
-		return s.statusLocked(), nil
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	status := s.Status()
+	if err := ctx.Err(); err != nil || enabled == status.Enabled {
+		return status, err
 	}
 	if enabled {
 		if err := s.sample(ctx, time.Now()); err != nil {
-			s.lastError = "本轮密文写入失败，采样保持暂停"
-			return s.statusLocked(), err
+			return s.setSamplingError("本轮密文写入失败，采样保持暂停"), err
 		}
 	}
 	if _, err := s.vault.db.Collection("live_sampling_settings").UpdateByID(ctx, "sampling",
 		bson.M{"$set": bson.M{"enabled": enabled}}, options.Update().SetUpsert(true)); err != nil {
-		s.lastError = "采样开关状态未能保存"
-		return s.statusLocked(), ErrVaultStorage
+		return s.setSamplingError("采样开关状态未能保存"), ErrVaultStorage
 	}
-	s.enabled, s.lastError = enabled, ""
 	if !enabled {
 		s.segments = nil
 	}
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.enabled, s.lastError = enabled, ""
 	return s.statusLocked(), nil
 }
 
@@ -121,25 +136,31 @@ func (s *LiveSampling) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			s.mu.Lock()
-			if s.enabled {
-				writeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				err := s.sample(writeCtx, now)
-				cancel()
-				if err != nil {
-					s.lastError = "本轮密文写入失败，正在等待重试"
-				} else {
-					s.lastError = ""
-				}
-			}
-			s.mu.Unlock()
+			s.sampleTick(ctx, now)
 		}
 	}
 }
 
+func (s *LiveSampling) sampleTick(ctx context.Context, now time.Time) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if ctx.Err() != nil || !s.Status().Enabled {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if err := s.sample(writeCtx, now); err != nil {
+		s.setSamplingError("本轮密文写入失败，正在等待重试")
+	} else {
+		s.setSamplingError("")
+	}
+}
+
+// sample is called with writeMu held. Published snapshots are immutable.
 func (s *LiveSampling) sample(ctx context.Context, stamp time.Time) error {
+	snapshot := s.currentSnapshot()
 	at := stamp.UTC().Truncate(LiveSampleInterval)
-	if !at.After(s.snapshot.LastAt) {
+	if !at.After(snapshot.LastAt) {
 		return nil
 	}
 	day := at.In(liveZone).Format("2006-01-02")
@@ -147,7 +168,7 @@ func (s *LiveSampling) sample(ctx context.Context, stamp time.Time) error {
 		s.day, s.segments = day, make(map[string]liveSegment, len(s.devices))
 	}
 	seen := make(map[string]bool)
-	for _, alert := range s.snapshot.Alerts {
+	for _, alert := range snapshot.Alerts {
 		if alert.OccurredAt.In(liveZone).Format("2006-01-02") == day {
 			seen[alert.ID] = true
 		}
@@ -176,24 +197,33 @@ func (s *LiveSampling) sample(ctx context.Context, stamp time.Time) error {
 	}
 	if _, err := s.vault.liveBatches().InsertOne(ctx, batch); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
-			snapshot, readErr := s.vault.liveMetadata(ctx)
+			existing, readErr := s.vault.liveMetadata(ctx)
 			if readErr == nil {
-				s.snapshot = snapshot
+				s.publishSnapshot(existing)
 			}
 			return readErr
 		}
 		return ErrVaultStorage
 	}
-	if s.snapshot.FirstAt.IsZero() {
-		s.snapshot.FirstAt = at
+	if snapshot.FirstAt.IsZero() {
+		snapshot.FirstAt = at
 	}
-	s.snapshot.LastAt, s.snapshot.Devices = at, devices
-	s.snapshot.Batches++
-	s.snapshot.Alerts = append(alerts, s.snapshot.Alerts...)
+	snapshot.LastAt, snapshot.Devices = at, devices
+	snapshot.Batches++
+	if len(alerts) != 0 {
+		snapshot.Alerts = append(alerts, snapshot.Alerts...)
+	}
+	s.publishSnapshot(snapshot)
 	if err := s.publishLatest(ctx, batch); err != nil {
 		log.Print("publish latest telemetry projection failed")
 	}
 	return nil
+}
+
+func (s *LiveSampling) publishSnapshot(snapshot LiveSnapshot) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.snapshot = snapshot
 }
 
 func (s *LiveSampling) History(ctx context.Context, code string, from, to time.Time, identity VaultIdentity,

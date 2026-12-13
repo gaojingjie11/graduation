@@ -6,7 +6,7 @@ export interface EvidenceSampleSeries {
   metric: string;
   unit: string;
   deviceCode: string;
-  series: { time: string; value: number }[];
+  series: { time: string; value: number; gapBefore?: boolean }[];
 }
 
 export interface ChartableEvidence {
@@ -67,15 +67,27 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
       nameTextStyle: { fontSize: 10, color: index ? "#c57438" : "#6e7d8f" },
       splitLine: { show: index === 0, lineStyle: { color: "#edf1f6", type: "dashed" } },
     })),
-    series: series.map((value, index) => ({
-      name: `${value.deviceCode} · ${value.unit}`,
-      type: "line",
-      yAxisIndex: index,
-      showSymbol: false,
-      smooth: false,
-      lineStyle: { width: 2 },
-      data: value.series.map((row) => [Date.parse(row.time), row.value]),
-    })),
+    series: series.map((value, index) => {
+      const data: [number, number | "-"][] = [];
+      for (const sample of value.series) {
+        const at = Date.parse(sample.time);
+        const previous = data[data.length - 1];
+        if (sample.gapBefore && previous) data.push([(previous[0] + at) / 2, "-"]);
+        data.push([at, sample.value]);
+      }
+      return {
+        name: `${value.deviceCode} · ${value.unit}`,
+        type: "line",
+        yAxisIndex: index,
+        connectNulls: false,
+        symbol: "circle",
+        symbolSize: (_, { dataIndex }) =>
+          typeof data[dataIndex]?.[1] === "number" && typeof data[dataIndex - 1]?.[1] !== "number" && typeof data[dataIndex + 1]?.[1] !== "number" ? 5 : 0,
+        smooth: false,
+        lineStyle: { width: 2 },
+        data,
+      };
+    }),
   };
 }
 

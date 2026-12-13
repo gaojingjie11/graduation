@@ -1,5 +1,5 @@
 import { vaultTrace, type VaultTrace } from './vault-trace.js';
-import type { KnowledgeResult } from './knowledge.js';
+import type { KnowledgeResult, SearchChunk } from './knowledge.js';
 import { IndustrialToolError } from './tool-errors.js';
 import type { DelegatedAccess } from './delegation.js';
 export class HttpError extends Error {
@@ -70,10 +70,13 @@ export class IndustrialClient {
   }
   knowledgeAccess(codes: string[]) { return this.get<{devices: Record<string,AccessLevel>}>('/agent/knowledge-access', {devices: codes.join(',')}); }
   searchVaultKnowledge(focus: string, codes: string[]) {
-    return this.get<KnowledgeResult>('/agent/knowledge/search', {focus, devices: codes.join(',')});
+    return this.get<Omit<KnowledgeResult,'chunks'> & {chunks:SearchChunk[]}>('/agent/knowledge/search', {focus, devices: codes.join(',')});
   }
   records(kind: string, deviceCode?: string) {
     return this.get<Record<string, unknown>[]>('/agent/records/' + encodeURIComponent(kind), deviceCode ? { deviceCode } : undefined);
+  }
+  alertWorkorders(alertId: string, deviceCode: string) {
+    return this.get<Record<string, unknown>[]>('/agent/alerts/' + encodeURIComponent(alertId) + '/workorders', {deviceCode});
   }
   propose(actionType: string, payload: Record<string, unknown>) {
     return this.request<Proposal>('POST','/agent/proposals',undefined,{actionType,payload});
@@ -102,61 +105,109 @@ export function samplingCoverage(rows: Point[], window: TimeWindow) {
     missingMinutes:Math.max(0,end-start-coveredMs) / 60000, gapCount:gaps};
 }
 
+// Keep points that explain the statistics, then fill the remaining chart budget in time order.
+function chartSeries(rows: Point[], values: number[], segments: number[], essential: number[], boundaries: number[]) {
+  const budget = 60;
+  const selected = new Set(essential);
+  if (rows.length <= budget) rows.forEach((_, index) => selected.add(index));
+  else {
+    for (const index of boundaries) {
+      if (selected.size === budget) break;
+      selected.add(index);
+    }
+    for (let i = 1; i < budget - 1 && selected.size < budget; i++) {
+      selected.add(Math.round(i * (rows.length - 1) / (budget - 1)));
+    }
+  }
+  const indices = [...selected].sort((a, b) => a - b);
+  return indices.map((index, i) => ({
+    time: rows[index].time,
+    value: values[index],
+    ...(i > 0 && segments[index] !== segments[indices[i - 1]] ? { gapBefore: true } : {}),
+  }));
+}
+
 export const minCorrelationSamples = 10;
 
 export function metricSummary(points: Point[], metric: string, limit?: number, direction?: ThresholdDirection, windowBounds?: TimeWindow) {
-  const rows = points.filter((point) => Number.isFinite(point.values[metric]));
+  const start = windowBounds ? Date.parse(windowBounds.from) : -Infinity;
+  const end = windowBounds ? Date.parse(windowBounds.to) : Infinity;
+  const rows = points.filter((point) => {
+    const at = Date.parse(point.time);
+    return at >= start && at <= end && Number.isFinite(point.values[metric]);
+  });
   if (!rows.length) throw new IndustrialToolError('NO_SAMPLES');
   const values = rows.map((point) => point.values[metric]);
-  const breaches = limit === undefined || !direction ? undefined : rows.filter((point) =>
-    direction === 'above' ? point.values[metric] > limit : point.values[metric] < limit);
   const first = rows[0], last = rows.at(-1)!;
   const mean = values.reduce((sum,value)=>sum+value,0)/values.length;
-  const elapsed = (Date.parse(last.time)-Date.parse(first.time))/3600000;
+  const observedMinutes = (Date.parse(last.time) - Date.parse(first.time)) / 60000;
   const stdDev = Math.sqrt(values.reduce((sum,value)=>sum+(value-mean)**2,0)/values.length);
   let changePoint: {time:string;delta:number} | null = null;
+  let changeIndex = 0, minIndex = 0, maxIndex = 0, firstBreachIndex = -1, firstRecoveryIndex = -1;
+  const segments = [0], gapBoundaries: number[] = [], breachBoundaries: number[] = [];
   const breachWindows: {start:string;end:string;durationMinutes:number;peakValue:number;recovered:boolean}[] = [];
   let window: typeof breachWindows[number] | undefined;
-  rows.forEach((row,index)=>{
-    const value = row.values[metric];
-    const previous = rows[index-1];
-    const minutes = row.sampleMinutes ?? 5;
-    const contiguous = previous && Date.parse(row.time)-Date.parse(previous.time) === minutes * 60000;
-    if (contiguous) {
-      const delta = value-previous.values[metric];
-      if (!changePoint || Math.abs(delta)>Math.abs(changePoint.delta)) changePoint={time:row.time,delta};
+  let breachCount = 0;
+  for (const [index, row] of rows.entries()) {
+    const value = values[index];
+    if (value < values[minIndex]) minIndex = index;
+    if (value > values[maxIndex]) maxIndex = index;
+
+    const previous = rows[index - 1];
+    const deltaMinutes = previous ? (Date.parse(row.time) - Date.parse(previous.time)) / 60000 : 0;
+    const contiguous = previous && deltaMinutes > 0 && deltaMinutes <= (previous.sampleMinutes ?? 5);
+    if (previous) {
+      segments.push(segments[index - 1] + (contiguous ? 0 : 1));
+      if (!contiguous) gapBoundaries.push(index - 1, index);
     }
-    const breached = limit !== undefined && (direction === 'above' ? value>limit : direction === 'below' && value<limit);
+    if (contiguous) {
+      const delta = value - values[index - 1];
+      if (!changePoint || Math.abs(delta) > Math.abs(changePoint.delta)) {
+        changePoint = { time: row.time, delta };
+        changeIndex = index;
+      }
+    }
+
+    const breached = limit !== undefined && (direction === 'above' ? value > limit : direction === 'below' && value < limit);
     if (window && (!contiguous || !breached)) {
       window.recovered = Boolean(contiguous && !breached);
+      if (window.recovered) {
+        if (firstRecoveryIndex === -1) firstRecoveryIndex = index;
+        breachBoundaries.push(index - 1, index);
+      }
       window = undefined;
     }
-    if (!breached) return;
+    if (!breached) continue;
+    breachCount++;
+    if (firstBreachIndex === -1) firstBreachIndex = index;
     if (!window) {
-      window={start:row.time,end:row.time,durationMinutes:0,peakValue:value,recovered:false};
+      window = { start: row.time, end: row.time, durationMinutes: 0, peakValue: value, recovered: false };
       breachWindows.push(window);
+      if (contiguous) breachBoundaries.push(index - 1, index);
+    } else {
+      window.end = row.time;
+      window.durationMinutes += deltaMinutes;
+      window.peakValue = direction === 'below' ? Math.min(window.peakValue, value) : Math.max(window.peakValue, value);
     }
-    window.end=row.time;
-    window.durationMinutes += minutes;
-    window.peakValue=direction==='below' ? Math.min(window.peakValue,value) : Math.max(window.peakValue,value);
-  });
-  const sampled = Math.min(60, rows.length);
-  const stride = sampled === 1 ? 1 : (rows.length-1)/(sampled-1);
+  }
+
+  const essential = [0, rows.length - 1, minIndex, maxIndex, changeIndex, Math.max(0,changeIndex - 1), firstBreachIndex, firstRecoveryIndex];
+  const series = chartSeries(rows, values, segments, essential.filter(index => index >= 0), [...gapBoundaries, ...breachBoundaries]);
   const cadence = first.sampleMinutes ?? 5;
   return {
     sampleCount: rows.length, from: first.time, to: last.time,
     sampleMinutes: rows.every(row=>(row.sampleMinutes ?? 5)===cadence) ? cadence : undefined,
     coverage:samplingCoverage(rows, windowBounds ?? {from:first.time,to:last.time}),
-    minimum: Math.min(...values), maximum: Math.max(...values),
+    minimum: values[minIndex], maximum: values[maxIndex],
     average: Number(mean.toFixed(3)), stdDev: Number(stdDev.toFixed(4)),
-    slopePerHour: elapsed > 0 ? Number(((last.values[metric]-first.values[metric])/elapsed).toFixed(4)) : null,
+    slopePerHour: observedMinutes > 0 ? Number(((last.values[metric]-first.values[metric])*60/observedMinutes).toFixed(4)) : null,
     changePoint, breachWindows,
     firstValue: first.values[metric], lastValue: last.values[metric],
     threshold: limit, thresholdDirection: limit === undefined ? undefined : direction,
-    breachCount: breaches?.length, firstBreach: breaches?.[0] ? { time: breaches[0].time, value: breaches[0].values[metric] } : null,
-    seriesSampling: { method: 'stride', every: stride, originalCount: rows.length },
-    series: Array.from({length:sampled},(_, index)=>rows[Math.round(index*stride)])
-      .map((point) => ({ time: point.time, value: point.values[metric] })),
+    breachCount: limit !== undefined && direction ? breachCount : undefined,
+    firstBreach: firstBreachIndex < 0 ? null : {time: rows[firstBreachIndex].time, value: values[firstBreachIndex]},
+    seriesSampling: { method: 'preserve_extrema', originalCount: rows.length },
+    series,
   };
 }
 
