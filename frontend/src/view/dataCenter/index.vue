@@ -1,11 +1,8 @@
 <template>
-  <section class="data-workspace" aria-label="采样分析">
-    <div v-if="catalogError" class="data-error">
-      <el-alert :title="catalogError" type="error" :closable="false" show-icon />
-      <el-button @click="loadCatalog(true)">重新加载</el-button>
-    </div>
-
-    <section class="panel explorer-panel" v-loading="catalogBusy" aria-label="采样分析">
+  <section ref="ledgerPage" class="data-workspace" aria-label="采样分析">
+    <section class="panel explorer-panel" :aria-busy="catalogBusy" aria-label="采样分析">
+      <WorkspaceState v-if="catalogBusy" busy title="正在读取设备目录" />
+      <WorkspaceState v-else-if="catalogError" error :title="catalogError" @action="loadCatalog(true)" />
       <div v-if="overview" class="filters">
         <div class="filter-row">
           <label class="filter-field">
@@ -40,8 +37,11 @@
             :default-value="defaultDates" :disabled-date="isOutsideSampleRange" aria-label="采样日期范围"
             range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期"
             unlink-panels class="range-picker" @change="getDataAndChangeCol" />
-          <el-button size="small" :icon="Refresh" :disabled="historyBusy" @click="retry++">刷新</el-button>
+          <el-button size="small" :icon="Refresh" :disabled="historyBusy || comparisonBusy" @click="retry++; compareRetry++">刷新</el-button>
 
+          <span v-if="windowKind === 'selection' && linkedWindow" class="selection-window mono">
+            {{ formatDate(linkedWindow.from) }} 至 {{ formatDate(linkedWindow.to) }}（UTC+8）
+          </span>
           <div class="data-actions">
             <RouterLink class="twin-link" :to="`/device/${encodeURIComponent(device.code)}`">
               <el-icon><Monitor /></el-icon>档案
@@ -56,7 +56,12 @@
         </div>
       </div>
 
-      <div v-if="activeCompare && correlationStat.correlation !== null" class="scope-line">
+      <WorkspaceState v-if="activeCompare && comparisonBusy && !historyError" compact busy title="正在读取对照采样" />
+      <WorkspaceState v-else-if="activeCompare && comparisonError && !historyError" class="compare-failure"
+        compact error :title="activeCompare.device.code + ' 对照采样读取失败'" @action="compareRetry++" />
+      <WorkspaceState v-else-if="activeCompare && !historyBusy && summary && !comparisonSummary"
+        compact :title="activeCompare.device.code + ' 对照指标在该时段没有采样'" />
+      <div v-else-if="activeCompare && correlationStat.correlation !== null" class="scope-line">
         <span class="corr-badge mono">
           对齐 {{ formatValue(correlationStat.alignedSamples) }} 点 · r =
           <strong>{{ correlationStat.correlation > 0 ? `+${correlationStat.correlation}` : correlationStat.correlation }}</strong>
@@ -69,15 +74,12 @@
         </RouterLink>
         <div class="event-details mono">
           <time :datetime="focusedAlert.occurredAt">{{ formatDate(focusedAlert.occurredAt) }}</time>
-          <span>读数 {{ formatValue(focusedAlert.value) }} {{ focusedAlert.unit }}</span>
+          <span v-if="Number.isFinite(focusedAlert.value)">读数 {{ formatValue(focusedAlert.value) }} {{ focusedAlert.unit }}</span>
           <span>{{ focusedAlert.direction === "above" ? "上限" : "下限" }} {{ formatValue(focusedAlert.threshold) }} {{ focusedAlert.unit }}</span>
         </div>
       </aside>
 
-      <div v-if="historyError" class="data-error">
-        <el-alert :title="historyError" type="error" :closable="false" show-icon />
-        <el-button @click="retry++">重新加载</el-button>
-      </div>
+      <WorkspaceState v-if="historyError" error :title="historyError" @action="retry++" />
       <el-tabs v-else-if="device" v-model="activeView" class="history-views" aria-label="数据视图">
         <el-tab-pane label="历史趋势" name="trend">
           <dl v-if="sampleStats.length" class="sample-summary" aria-label="窗口指标摘要">
@@ -86,10 +88,13 @@
               <dd class="mono">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></dd>
               <dd v-if="item.compare !== undefined" class="compare-value mono">对照 {{ formatValue(item.compare) }} {{ item.compareUnit }}</dd>
             </div>
+            <div v-if="gapNotice" class="gap-notice">
+              <dt>采样中断</dt><dd>{{ gapNotice }}</dd>
+            </div>
           </dl>
           <div v-if="activeView === 'trend'" v-loading="historyBusy" class="plot">
             <ChartCanvas v-if="option" :option="option" :label="device.name + (metric?.name ?? '') + '历史趋势'" />
-            <el-empty v-else-if="!historyBusy" description="该时间窗口没有采样点" :image-size="68" />
+            <WorkspaceState v-else-if="!historyBusy" title="该时段没有该指标的采样" />
           </div>
         </el-tab-pane>
         <el-tab-pane label="分布与相关性" name="diagnostics" lazy>
@@ -100,30 +105,51 @@
         <el-tab-pane label="原始记录" name="records" lazy>
           <div v-loading="historyBusy" class="records-content">
             <div class="records-bar">
-              <span class="muted">{{ formatValue(filteredPoints.length) }} 条采样 · 时间倒序</span>
+              <span class="muted">{{ historyBusy ? '正在读取采样' : formatValue(filteredPoints.length) + ' 条采样 · 时间倒序' }}</span>
               <el-switch v-model="onlyBreached" active-text="仅看越限采样" aria-label="仅看越限采样" @change="recordPage = 1" />
             </div>
             <div class="records-table">
-              <el-table :data="recordRows" height="100%" row-key="time" empty-text="该时间窗口没有符合条件的采样点">
-                <el-table-column label="采样时间" min-width="155">
-                  <template #default="{ row }: { row: Point }"><time class="mono" :datetime="row.time">{{ formatDate(row.time) }}</time></template>
-                </el-table-column>
-                <el-table-column v-for="field in device.metrics" :key="field.key" :label="`${field.name}（${field.unit}）`" min-width="140">
+              <WorkspaceState v-if="!historyBusy && !recordRows.length" :filtered="onlyBreached && !!points.length"
+                :title="points.length ? '该时段没有越限采样' : '该时段没有采样'" action-label="查看全部采样"
+                @action="onlyBreached = false; recordPage = 1" />
+              <el-table v-else-if="recordRows.length" :data="recordRows" height="100%" row-key="time">
+                <el-table-column v-if="compact" label="采样记录（UTC+8）">
                   <template #default="{ row }: { row: Point }">
-                    <span class="mono" :class="{ 'breach-val': isMetricBreached(field, row.values[field.key]) }">
-                      {{ formatValue(row.values[field.key]) }}
-                    </span>
+                    <time class="mono record-time" :datetime="row.time">{{ recordTime(row.time) }}</time>
+                    <dl class="record-values">
+                      <div v-for="field in device.metrics" :key="field.key">
+                        <dt>{{ field.name }}</dt>
+                        <dd class="mono" :class="{ 'breach-val': isMetricBreached(field, row.values[field.key]) }">
+                          {{ formatValue(row.values[field.key]) }} <small>{{ field.unit }}</small>
+                        </dd>
+                      </div>
+                    </dl>
                   </template>
                 </el-table-column>
+                <template v-else>
+                  <el-table-column label="采样时间（UTC+8）" min-width="184">
+                    <template #default="{ row }: { row: Point }"><time class="mono" :datetime="row.time">{{ recordTime(row.time) }}</time></template>
+                  </el-table-column>
+                  <el-table-column v-for="field in device.metrics" :key="field.key" :label="`${field.name}（${field.unit}）`" min-width="140">
+                    <template #default="{ row }: { row: Point }">
+                      <span class="mono" :class="{ 'breach-val': isMetricBreached(field, row.values[field.key]) }">
+                        {{ formatValue(row.values[field.key]) }}
+                      </span>
+                    </template>
+                  </el-table-column>
+                </template>
               </el-table>
             </div>
-            <el-pagination v-model:current-page="recordPage" v-model:page-size="recordSize" :page-sizes="[10, 20, 50]"
-              :total="filteredPoints.length" :pager-count="5" layout="sizes, prev, pager, next" class="record-pages" />
+            <div v-if="filteredPoints.length > 10" class="record-pages">
+              <span v-if="compact" class="mono" aria-live="polite">{{ recordPage }} / {{ Math.ceil(filteredPoints.length / recordSize) }} 页</span>
+              <el-pagination v-model:current-page="recordPage" v-model:page-size="recordSize" :page-sizes="[10, 20, 50]"
+                :total="filteredPoints.length" :pager-count="5" :layout="compact ? 'sizes, prev, next' : 'sizes, prev, pager, next'" />
+            </div>
           </div>
         </el-tab-pane>
       </el-tabs>
-      <el-empty v-else-if="!catalogBusy && !catalogError && overview" :image-size="68"
-        :description="code ? '当前设备不可用，请重新选择设备' : '暂无授权设备'" />
+      <WorkspaceState v-else-if="!catalogBusy && !catalogError && overview"
+        :title="overview.devices.length ? '当前设备不可用，请重新选择设备' : '暂无可查看历史采样的设备'" />
     </section>
   </section>
 </template>
@@ -133,12 +159,15 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ArrowRight, Download, MagicStick, Monitor, Refresh, Warning } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
 import type { EChartsOption, LineSeriesOption } from "echarts";
+import { sampleLine } from "../thesis/sampleLine";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import { deviceAllows, errorMessage, getHistory, getOverview, permission } from "../../api/thesis";
 import type { Device, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue } from "../thesis/format";
 import SampleDiagnostics from "../thesis/SampleDiagnostics.vue";
+import WorkspaceState from "../thesis/WorkspaceState.vue";
+import { useLedgerLayout } from "../thesis/useLedgerLayout";
 import { alignCorrelation, isMetricBreached } from "../thesis/metrics";
 
 interface CrossChannel {
@@ -153,20 +182,22 @@ const router = useRouter();
 const overview = ref<Overview>();
 const catalogBusy = ref(false);
 const catalogError = ref("");
-const historyBusy = ref(false);
-const historyError = ref("");
 const metricKey = ref("");
 const windowKind = ref<"all" | "tail" | "incident" | "custom" | "selection">("all");
 const activeView = ref<"trend" | "records" | "diagnostics">("trend");
 const timeLineVal = ref<[string, string] | null>(null);
 const queriedDates = ref<[string, string] | null>(null);
 const recordPage = ref(1);
+const { ledgerPage, compact } = useLedgerLayout(560);
+const timestamp = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+const recordTime = (iso: string) => timestamp.format(new Date(iso));
 const recordSize = ref(10);
 const onlyBreached = ref(false);
 const compareSameType = ref(false);
 const compareChannelId = ref("");
-const points = ref<Point[]>([]);
-const comparisonPoints = ref<Point[]>([]);
 
 const filteredPoints = computed(() => {
   const fields = device.value?.metrics ?? [];
@@ -180,6 +211,7 @@ const recordRows = computed(() => [...filteredPoints.value].reverse().slice(
   (recordPage.value - 1) * recordSize.value, recordPage.value * recordSize.value,
 ));
 const retry = ref(0);
+const compareRetry = ref(0);
 const code = computed(() => typeof route.query.code === "string" && route.query.code
   ? route.query.code : overview.value?.devices[0]?.code ?? "");
 const device = computed(() => overview.value?.devices.find((item) => item.code === code.value));
@@ -314,43 +346,59 @@ watch([device, focusedAlert, () => route.fullPath], ([current, alert]) => {
   if (alert) activeView.value = "trend";
 }, { immediate: true });
 
-watch([() => device.value?.code, range, comparisonCode, retry], async ([selected, bounds, compared, retryCount], [prevSelected, prevBounds, prevCompared, prevRetry], onCleanup) => {
-  if (!device.value || !selected || !bounds) { points.value = []; comparisonPoints.value = []; historyBusy.value = false; return; }
-  const controller = new AbortController();
-  onCleanup(() => controller.abort());
-  const force = retryCount !== (prevRetry ?? 0) && selected === prevSelected && bounds === prevBounds && compared === prevCompared;
-  historyBusy.value = true;
-  historyError.value = "";
-  points.value = [];
-  recordPage.value = 1;
-  comparisonPoints.value = [];
-  try {
-    const [primary, other] = await Promise.all([
-      getHistory(selected, bounds, controller.signal, force),
-      compared && compared !== selected ? getHistory(compared, bounds, controller.signal, force) : Promise.resolve([]),
-    ]);
-    if (!controller.signal.aborted) {
-      points.value = primary;
-      comparisonPoints.value = compared === selected ? primary : other;
+// Each device has its own cancellation and retry lifecycle. A failed comparison
+// must leave the primary series and its export available.
+function useHistorySeries(source: () => string | undefined, refresh: () => number) {
+  const rows = ref<Point[]>([]);
+  const busy = ref(false);
+  const error = ref("");
+  watch([source, range, refresh], async ([selected, bounds, count], [, , previous], onCleanup) => {
+    rows.value = [];
+    error.value = "";
+    busy.value = Boolean(selected && bounds);
+    if (!selected || !bounds) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const data = await getHistory(selected, bounds, controller.signal, count !== (previous ?? 0));
+      if (!controller.signal.aborted) rows.value = data;
+    } catch (cause) {
+      if (!controller.signal.aborted) error.value = errorMessage(cause);
+    } finally {
+      if (!controller.signal.aborted) busy.value = false;
     }
-  } catch (cause) {
-    if (!controller.signal.aborted) historyError.value = errorMessage(cause);
-  } finally {
-    if (!controller.signal.aborted) historyBusy.value = false;
+  }, { immediate: true });
+  return { rows, busy, error };
+}
+
+const { rows: points, busy: historyBusy, error: historyError } =
+  useHistorySeries(() => device.value?.code, () => retry.value);
+const { rows: otherPoints, busy: comparisonBusy, error: comparisonError } =
+  useHistorySeries(() => comparisonCode.value !== device.value?.code ? comparisonCode.value : undefined, () => compareRetry.value);
+const comparisonPoints = computed(() => comparisonCode.value === device.value?.code ? points.value : otherPoints.value);
+watch(points, () => { recordPage.value = 1; });
+
+const primaryLine = computed(() => sampleLine(points.value, metric.value?.key ?? ""));
+const comparisonLine = computed(() => sampleLine(comparisonPoints.value, activeCompare.value?.metric.key ?? ""));
+const gapNotice = computed(() => {
+  const gaps = primaryLine.value.gaps;
+  if (!activeCompare.value && gaps.length === 1) {
+    return formatTick(gaps[0].from) + " 起中断，" + formatTick(gaps[0].to) + " 恢复";
   }
-}, { immediate: true });
+  const compared = activeCompare.value ? comparisonLine.value.gaps.length : 0;
+  return [gaps.length && "主线 " + gaps.length + " 段", compared && "对照 " + compared + " 段"].filter(Boolean).join(" · ");
+});
 
 const summary = computed(() => {
-  const key = metric.value?.key;
-  if (!key || !points.value.length) return undefined;
-  const values = points.value.map((point) => point.values[key]);
+  const values = primaryLine.value.samples.map(([, v]) => v);
+  if (!values.length) return undefined;
   return { count: values.length, min: Math.min(...values), max: Math.max(...values), latest: values[values.length - 1] };
 });
 
 const comparisonSummary = computed(() => {
   const cmp = activeCompare.value;
-  if (!cmp || !comparisonPoints.value.length) return undefined;
-  const values = comparisonPoints.value.map((point) => point.values[cmp.metric.key]);
+  if (!cmp || !comparisonLine.value.samples.length) return undefined;
+  const values = comparisonLine.value.samples.map(([, v]) => v);
   return { count: values.length, min: Math.min(...values), max: Math.max(...values), latest: values[values.length - 1], unit: cmp.metric.unit };
 });
 
@@ -370,7 +418,7 @@ const sampleStats = computed(() => {
 const option = computed<EChartsOption | undefined>(() => {
   const asset = device.value;
   const channel = metric.value;
-  if (!asset || !channel || !points.value.length) return undefined;
+  if (!asset || !channel || !summary.value) return undefined;
   const event = focusedAlert.value;
   const marks = [];
   if (channel.threshold !== undefined) {
@@ -386,14 +434,20 @@ const option = computed<EChartsOption | undefined>(() => {
     marks.push({ name: "告警触发", xAxis: Date.parse(trigger.time), label: { formatter: "告警触发" } });
   }
   const cmp = activeCompare.value;
-  const hasComparison = Boolean(cmp && comparisonPoints.value.length);
+  const hasComparison = Boolean(cmp && comparisonSummary.value);
   const dualUnit = hasComparison && cmp!.metric.unit !== channel.unit;
 
   const series: LineSeriesOption[] = [{
     name: `${asset.name} · ${channel.name}`,
     type: "line",
-    showSymbol: false,
-    data: points.value.map((point) => [Date.parse(point.time), point.values[channel.key]]),
+    ...primaryLine.value.symbols,
+    data: primaryLine.value.data,
+    connectNulls: false,
+    markArea: hasComparison ? undefined : {
+      silent: true,
+      itemStyle: { color: "rgba(128, 145, 165, 0.09)" },
+      data: primaryLine.value.gaps.map(({ from, to }) => [{ xAxis: from }, { xAxis: to }]),
+    },
     lineStyle: { width: 2.3 },
     areaStyle: hasComparison ? undefined : {
       color: {
@@ -412,21 +466,20 @@ const option = computed<EChartsOption | undefined>(() => {
     } : undefined,
   }];
 
-  if (cmp && comparisonPoints.value.length) {
+  if (cmp && hasComparison) {
     series.push({
       name: `${cmp.device.name} · ${cmp.metric.name}`,
       type: "line",
       yAxisIndex: dualUnit ? 1 : 0,
-      showSymbol: false,
+      ...comparisonLine.value.symbols,
       lineStyle: { width: 2, color: "#d95f24" },
       itemStyle: { color: "#d95f24" },
-      data: comparisonPoints.value.map((point) => [Date.parse(point.time), point.values[cmp.metric.key]]),
+      data: comparisonLine.value.data,
+      connectNulls: false,
     });
   }
 
-  const primaryVals = points.value.map((point) => point.values[channel.key]);
-  const low = Math.min(...primaryVals);
-  const high = Math.max(...primaryVals);
+  const { min: low, max: high } = summary.value;
   const threshold = channel.threshold;
 
   const yAxes: NonNullable<EChartsOption["yAxis"]> = [{
@@ -473,11 +526,11 @@ const option = computed<EChartsOption | undefined>(() => {
         if (!Array.isArray(time) || typeof time[0] !== "number") return "";
         return [
           formatDate(time[0]),
-          ...items.flatMap((item, idx) => {
+          ...items.flatMap((item) => {
             const sample = item.value;
-            const u = idx === 0 ? channel.unit : cmp?.metric.unit ?? channel.unit;
-            return Array.isArray(sample) && typeof sample[1] === "number"
-              ? [`${item.seriesName}  ${formatValue(sample[1])} ${u}`] : [];
+            const u = item.seriesIndex === 0 ? channel.unit : cmp?.metric.unit ?? channel.unit;
+            return Array.isArray(sample) && typeof sample[1] === "number" && Number.isFinite(sample[1])
+              ? [`${item.seriesName}  ${formatValue(sample[1])} ${u}`] : [String(item.seriesName) + "  无采样"];
           }),
         ].join("\n");
       },
@@ -495,7 +548,7 @@ const option = computed<EChartsOption | undefined>(() => {
     yAxis: yAxes,
     dataZoom: [
       { type: "inside" },
-      { type: "slider", height: 17, bottom: 10, showDetail: false, borderColor: "#dfe5ec",
+      { type: "slider", showDataShadow: !gapNotice.value, height: 17, bottom: 10, showDetail: false, borderColor: "#dfe5ec",
         backgroundColor: "#f7f9fb", fillerColor: "rgba(59, 98, 132, 0.14)", handleStyle: { color: "#3b6284" } },
     ],
     series,
@@ -517,7 +570,7 @@ function exportCsv() {
   if (!current || !rowsData.length) return;
   const headers = ["采样时间(UTC+8)", ...current.metrics.map((field) => `${field.name}(${field.unit})`)];
   const rows = rowsData.map((point) => [
-    formatDate(point.time),
+    recordTime(point.time),
     ...current.metrics.map((field) => String(point.values[field.key] ?? "")),
   ]);
   const csvContent = "\uFEFF" + [headers, ...rows]
@@ -561,6 +614,7 @@ onMounted(loadCatalog);
   min-height: 0;
   color: var(--ink);
 }
+.selection-window { color: var(--muted); font-size: 12px; }
 .data-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-inline-start: auto; }
 .twin-link {
   display: inline-flex;
@@ -591,7 +645,7 @@ onMounted(loadCatalog);
   white-space: nowrap;
 }
 .analysis-link:hover { background: var(--action-hover); }
-.explorer-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; overflow: clip; background: var(--surface); }
+.panel.explorer-panel { box-shadow: none; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; overflow: clip; background: var(--surface); }
 .filters { display: grid; flex: 0 0 auto; gap: 8px; padding: 12px 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .filter-field { display: flex; flex: 0 1 224px; align-items: center; gap: 8px; min-width: 144px; max-width: 100%; color: var(--muted); font-size: 12px; font-weight: 650; white-space: nowrap; }
@@ -629,15 +683,20 @@ onMounted(loadCatalog);
 }
 .event-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
 .event-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.data-error { display: flex; align-items: center; gap: 8px; padding: 8px 14px; }
+.compare-failure { border-bottom: 1px solid var(--border); }
+.records-table:has(.workspace-state) { overflow: auto; }
 .history-views { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0 18px 14px; }
 .history-views :deep(.el-tabs__item) { height: 42px; font-weight: 600; }
 .history-views :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--border); }
 .history-views :deep(.el-tabs__header) { order: -1; flex: 0 0 auto; margin: 0 0 8px; }
 .history-views :deep(.el-tabs__content) { flex: 1 1 auto; min-height: 0; }
 .history-views :deep(.el-tab-pane) { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
-.sample-summary { display: flex; flex: none; flex-wrap: wrap; align-items: baseline; gap: 5px 17px; margin: 0; padding: 1px 0 6px; border-bottom: 1px solid var(--border); }
+.gap-notice { flex-wrap: wrap; margin-inline-start: auto; display: flex; gap: 7px; font-size: 12px; align-items: baseline; color: var(--muted); }
+.gap-notice dd { margin: 0; font-variant-numeric: tabular-nums; }
+.gap-notice dt { font-weight: 600; color: var(--ink); }
+.sample-summary { display: flex; flex: none; flex-wrap: wrap; align-items: baseline; gap: 5px 20px; margin: 0; padding: 3px 0 9px; border-bottom: 1px solid var(--border); }
 .sample-stat { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 1px 5px; }
+.sample-stat:first-child dd:not(.compare-value) { font-size: 19px; font-weight: 680; }
 .sample-stat dt { color: var(--muted); font-size: 12px; }
 .sample-stat dd { margin: 0; color: var(--ink); font-size: 13px; font-weight: 620; }
 .sample-stat dd small { color: var(--muted); font-size: 11px; font-weight: 500; }
@@ -645,6 +704,12 @@ onMounted(loadCatalog);
 .plot { flex: 1 1 auto; min-height: 0; min-width: 0; }
 .records-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: 8px; }
 .records-table { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.record-time { color: var(--muted); font-size: 12px; }
+.record-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 4px 0 0; line-height: 1.5; }
+.record-values dt, .record-values small { font-size: 12px; color: var(--muted); }
+.record-values dd { margin: 0; font-weight: 620; font-size: 14px; overflow-wrap: anywhere; }
+.record-values small { font-weight: 450; }
+.record-pages > span { margin-right: auto; color: var(--muted); font-size: 12px; }
 .records-bar, .record-pages { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; }
 .records-bar { justify-content: space-between; }
 .record-pages { justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -665,6 +730,7 @@ onMounted(loadCatalog);
   .sample-stat { padding-inline: 5px; }
   .sample-stat dd { font-size: 14px; }
   .record-pages :deep(.el-pagination__sizes) { margin-inline: 0; }
+  .record-pages :deep(.el-pagination__sizes .el-select) { width: 94px; }
 }
 
 @media (max-height: 575px) {

@@ -1,4 +1,5 @@
 import type { EChartsOption } from "echarts";
+import { defineAsyncComponent, h } from "vue";
 import type { AgentEvidence } from "../../api/thesis/agent";
 import { formatDate, formatTick, formatValue } from "./format";
 
@@ -9,13 +10,14 @@ export interface EvidenceSampleSeries {
   series: { time: string; value: number; gapBefore?: boolean }[];
 }
 
-export interface ChartableEvidence {
-  item: AgentEvidence;
-  correlation?: number | null;
-  option: EChartsOption;
-}
+export const EvidenceChart = defineAsyncComponent({
+  loader: () => import("../../compoents/AsyncDataEcharts/ChartCanvas.vue"),
+  delay: 180,
+  loadingComponent: () => h("span", { role: "status" }, "正在加载曲线…"),
+  errorComponent: () => h("span", { role: "alert" }, "曲线加载失败，请刷新后重试。"),
+});
 
-export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | undefined {
+function sampleSeries(item: AgentEvidence) {
   const data = item.data as { kind?: string; left?: EvidenceSampleSeries; right?: EvidenceSampleSeries } & EvidenceSampleSeries;
   const series =
     data?.kind === "history"
@@ -23,7 +25,17 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
       : data?.kind === "comparison" && data.left && data.right
         ? [data.left, data.right]
         : [];
-  if (!series.length || !series.every((value) => Array.isArray(value.series) && value.series.length)) return undefined;
+  return series.length && series.every(value => Array.isArray(value.series) && value.series.length)
+    ? series : undefined;
+}
+
+export function hasEvidenceChart(item: AgentEvidence) {
+  return !!sampleSeries(item);
+}
+
+export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | undefined {
+  const series = sampleSeries(item);
+  if (!series) return;
 
   return {
     animation: false,
@@ -43,7 +55,7 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
         const header = formatDate(typeof timeVal === "number" ? timeVal : Date.parse(timeVal));
         const lines = items.flatMap((entry, idx) => {
           const sample = entry.value;
-          const unit = series[idx]?.unit ?? "";
+          const unit = series[entry.seriesIndex ?? idx]?.unit ?? "";
           return Array.isArray(sample) && typeof sample[1] === "number"
             ? [`${entry.seriesName}  ${formatValue(sample[1])} ${unit}`.trim()]
             : [];
@@ -89,15 +101,4 @@ export function buildEvidenceChartOption(item: AgentEvidence): EChartsOption | u
       };
     }),
   };
-}
-
-export function extractChartableEvidence(evidence: AgentEvidence[]): ChartableEvidence[] {
-  const result: ChartableEvidence[] = [];
-  for (const item of evidence) {
-    const option = buildEvidenceChartOption(item);
-    if (!option) continue;
-    const raw = item.data as { correlation?: number | null } | undefined;
-    result.push({ item, correlation: raw?.correlation, option });
-  }
-  return result;
 }

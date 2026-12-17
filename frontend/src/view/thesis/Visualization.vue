@@ -19,7 +19,7 @@
           :aria-current="view === tab.id ? 'page' : undefined"
         >
           {{ tab.label }}
-          <small v-if="tab.id === 'alarms' && overview">{{ overview.alertCount }}</small>
+          <small v-if="tab.id === 'alarms' && overview">{{ alertCounts[""] }}</small>
         </RouterLink>
       </nav>
 
@@ -69,6 +69,7 @@
       <BoardChannels
         v-else-if="view === 'devices'"
         :devices="devices"
+        :code="code"
         @select="locateInStage"
       />
 
@@ -76,6 +77,7 @@
         v-else-if="view === 'history'"
         :overview="overview"
         @locate="locateInStage"
+        @focus="focusDevice"
       />
 
       <section v-else class="board-data" aria-labelledby="board-alert-title">
@@ -103,44 +105,57 @@
           <table class="board-table alarm-wide-table">
             <thead>
               <tr>
-                <th scope="col">触发时刻</th>
-                <th scope="col">告警事件</th>
-                <th scope="col">设备 / 工段</th>
                 <th scope="col">等级</th>
-                <th scope="col" class="number">触发实测</th>
-                <th scope="col" class="number">控制阈值</th>
+                <th scope="col">告警 / 设备</th>
+                <th scope="col">触发时刻</th>
+                <th scope="col" class="number">实测 / 阈值</th>
                 <th scope="col" class="number">越限幅度</th>
-                <th scope="col">现场核查指引</th>
                 <th scope="col" class="actions-col">操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="alert in filteredAlerts" :key="alert.id">
-                <td class="mono"><time :datetime="alert.occurredAt">{{ formatDate(alert.occurredAt) }}</time></td>
-                <th scope="row">{{ alert.title }}</th>
-                <td>
-                  <span>{{ alert.deviceName }}</span>
-                  <small v-if="areaByCode[alert.deviceCode]">· {{ areaByCode[alert.deviceCode] }}</small>
-                </td>
-                <td><span class="signal" :class="alert.severity">{{ statusText[alert.severity] }}</span></td>
-                <td class="number mono" :class="alert.severity === 'critical' ? 'breach-crit' : 'breach'">
-                  {{ formatValue(alert.value) }} <small>{{ alert.unit }}</small>
-                </td>
-                <td class="number mono">{{ thresholdLabel(alert.direction) }} {{ formatValue(alert.threshold) }} <small>{{ alert.unit }}</small></td>
-                <td class="number mono" :class="alert.severity === 'critical' ? 'breach-crit' : 'breach'">
-                  <template v-if="alert.value !== undefined">
-                    {{ alert.direction === "above" ? "+" : "-" }}{{ formatValue(Math.abs(alert.value - alert.threshold)) }} <small>{{ alert.unit }}</small>
-                  </template>
-                  <template v-else>—</template>
-                </td>
-                <td class="guidance-cell">{{ alert.action }}</td>
-                <td class="actions-col">
-                  <div class="row-actions">
-                    <button type="button" class="link-btn" @click="locateInStage(alert.deviceCode)">定位</button>
-                    <RouterLink :to="`/alerts/${encodeURIComponent(alert.id)}`">详情</RouterLink>
-                  </div>
-                </td>
-              </tr>
+              <template v-for="alert in filteredAlerts" :key="alert.id">
+                <tr :class="{ 'showing-guide': guideId === alert.id }">
+                  <td><span class="signal" :class="alert.severity">{{ statusText[alert.severity] }}</span></td>
+                  <th scope="row">
+                    {{ alert.title }}
+                    <small>{{ alert.deviceName }} · {{ alert.deviceCode }}
+                      <template v-if="areaByCode[alert.deviceCode]"> · {{ areaByCode[alert.deviceCode] }}</template>
+                    </small>
+                  </th>
+                  <td class="mono"><time :datetime="alert.occurredAt">{{ formatDate(alert.occurredAt) }}</time></td>
+                  <td class="number mono">
+                    <template v-if="Number.isFinite(alert.value)">{{ formatValue(alert.value) }} {{ alert.unit }}</template>
+                    <RouterLink v-else-if="historyCodes.has(alert.deviceCode)" class="link-btn"
+                      :to="`/alerts/${encodeURIComponent(alert.id)}`">查看触发读数</RouterLink>
+                    <span v-else>仅显示阈值</span>
+                    <small>{{ thresholdLabel(alert.direction) }} {{ formatValue(alert.threshold) }} {{ alert.unit }}</small>
+                  </td>
+                  <td class="number mono" :class="alert.severity === 'critical' ? 'breach-crit' : 'breach'">
+                    <template v-if="alert.value !== undefined && Number.isFinite(alert.value)">
+                      {{ alert.direction === "above" ? "+" : "−" }}{{ formatValue(Math.abs(alert.value - alert.threshold)) }} {{ alert.unit }}
+                    </template>
+                    <template v-else>{{ historyCodes.has(alert.deviceCode) ? "详见告警" : "不可用" }}</template>
+                  </td>
+                  <td class="actions-col">
+                    <div class="row-actions">
+                      <button
+                        v-if="alert.action"
+                        type="button"
+                        class="link-btn"
+                        :aria-expanded="guideId === alert.id"
+                        :aria-label="alert.deviceCode + ' ' + alert.title + '核查指引'"
+                        @click="guideId = guideId === alert.id ? '' : alert.id"
+                      >{{ guideId === alert.id ? "收起" : "指引" }}</button>
+                      <button type="button" class="link-btn" @click="locateInStage(alert.deviceCode)">定位</button>
+                      <RouterLink :to="`/alerts/${encodeURIComponent(alert.id)}`">详情</RouterLink>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="guideId === alert.id" class="showing-guide">
+                  <td colspan="6" class="guidance-cell"><strong>现场核查指引</strong> {{ alert.action }}</td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -153,7 +168,7 @@
 import { ArrowLeft, FullScreen, VideoPlay } from "@element-plus/icons-vue";
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { errorMessage, getOverview, hasPermission, permission, type Overview } from "../../api/thesis";
+import { deviceAllows, errorMessage, getOverview, hasPermission, permission, type Overview } from "../../api/thesis";
 import ThemeSwitch from "../../compoents/identity/ThemeSwitch.vue";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import BoardStage from "./BoardStage.vue";
@@ -182,11 +197,19 @@ const alertFilters = [
 type View = (typeof tabs)[number]["id"];
 const route = useRoute();
 const router = useRouter();
-const view = computed<View>(() => tabs.find((item) => item.id === route.query.view)?.id ?? "overview");
+const view = computed<View>(() => visibleTabs.value.find((item) => item.id === route.query.view)?.id ?? "overview");
 const boardLink = (id: View) => ({ path: "/visualization", query: id === "overview" ? {} : { view: id } });
 const board = ref<HTMLElement>();
-const overview = ref<Overview>();
+const snapshot = ref<Overview>();
+const overview = computed(() => {
+  const data = snapshot.value;
+  if (!data) return;
+  const allowed = new Set(data.devices.filter(d => deviceAllows(d, permission.alarms)).map(d => d.code));
+  const alerts = hasPermission(permission.alarms) ? data.alerts.filter(alert => allowed.has(alert.deviceCode)) : [];
+  return { ...data, alerts };
+});
 const code = ref("");
+const guideId = ref("");
 const severity = ref<(typeof alertFilters)[number]["id"]>("");
 const loading = ref(true);
 const error = ref("");
@@ -196,11 +219,14 @@ const autoTour = ref(false);
 let tourTimer: ReturnType<typeof setInterval> | undefined;
 
 const devices = computed(() => overview.value?.devices ?? []);
+const historyCodes = computed(() => new Set(devices.value
+  .filter(d => deviceAllows(d, permission.telemetry)).map(d => d.code)));
 const areaByCode = computed(() =>
   Object.fromEntries(devices.value.map((d) => [d.code, d.area])),
 );
+const openAlerts = computed(() => (overview.value?.alerts ?? []).filter(alert => alert.dispositionStatus !== "resolved"));
 const alertCounts = computed(() => {
-  const all = overview.value?.alerts ?? [];
+  const all = openAlerts.value;
   return {
     "": all.length,
     critical: all.filter((a) => a.severity === "critical").length,
@@ -208,13 +234,13 @@ const alertCounts = computed(() => {
   };
 });
 const filteredAlerts = computed(() =>
-  (overview.value?.alerts ?? []).filter((alert) => !severity.value || alert.severity === severity.value),
+  openAlerts.value.filter((alert) => !severity.value || alert.severity === severity.value),
 );
 
 let poll: ReturnType<typeof setInterval> | undefined;
 let refreshing = false;
 function applyOverview(next: Overview) {
-  overview.value = next;
+  snapshot.value = next;
   if (!next.devices.some((device) => device.code === code.value)) {
     code.value = next.devices[0]?.code ?? "";
   }
@@ -307,6 +333,7 @@ function exitExpanded(event: KeyboardEvent) {
 }
 
 watch(view, stopTour);
+watch([view, severity], () => { guideId.value = ""; });
 onMounted(() => {
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.addEventListener("visibilitychange", stopTourWhenHidden);

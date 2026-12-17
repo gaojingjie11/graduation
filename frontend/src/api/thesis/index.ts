@@ -29,6 +29,7 @@ export interface Device {
 }
 
 export interface Point {
+  sampleMinutes?: number;
   time: string;
   values: Record<string, number>;
 }

@@ -1,5 +1,5 @@
 <template>
-  <section class="admin-page" aria-label="系统管理" v-loading="loading">
+  <section class="admin-page governance-page" aria-label="系统管理" v-loading="loading" element-loading-text="正在读取权限配置" :aria-busy="loading">
     <header class="workspace-toolbar">
       <div class="workspace-tabs" role="group" aria-label="系统管理视图">
         <button
@@ -40,7 +40,6 @@
     </header>
 
     <LiveSamplingControl class="sampling-admin" />
-
     <div v-if="error" class="surface-sheet admin-error" role="alert">
       <span>{{ error }}</span>
       <button type="button" class="sys-btn" @click="load">重试</button>
@@ -76,7 +75,7 @@
                 <tr>
                   <th scope="col" class="col-user">账号</th>
                   <th scope="col" class="col-state">状态</th>
-                  <th scope="col" class="col-grants">已绑定角色与管辖范围</th>
+                  <th scope="col" class="col-grants">角色与授权范围</th>
                   <th scope="col" class="col-cov num">设备覆盖</th>
                   <th scope="col" class="col-act num">操作</th>
                 </tr>
@@ -119,6 +118,7 @@
                 </td>
 
                 <td class="col-cov num mono">
+                  <span class="compact-caption">覆盖设备</span>
                   <span
                     class="cov-num"
                     :class="{
@@ -145,12 +145,12 @@
                 </td>
               </tr>
                 <tr v-if="!filteredUsers.length">
-                  <td colspan="5" class="empty-cell">没有匹配的账号记录</td>
+                  <td colspan="5" class="empty-cell"><WorkspaceState title="没有匹配的账号记录" :filtered="!!keyword" @action="keyword = ''" /></td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <footer class="table-footer" aria-label="账号分页栏">
+          <footer v-if="filteredUsers.length > 10" class="table-footer" aria-label="账号分页栏">
             <span class="table-footer-meta mono" aria-live="polite">
               共 <strong>{{ filteredUsers.length }}</strong> 个账号 · 第 <strong>{{ userPage }}</strong> / <strong>{{ userTotalPages }}</strong> 页
             </span>
@@ -161,7 +161,7 @@
               :pager-count="5"
               :total="filteredUsers.length"
               background
-              layout="sizes, prev, pager, next, jumper"
+              layout="sizes, prev, pager, next"
               @size-change="userPage = 1"
             />
           </footer>
@@ -246,16 +246,16 @@
               </footer>
             </article>
           </div>
-          <div v-if="!filteredGroups.length" class="surface-sheet empty-cell">没有匹配的设备分组</div>
+          <div v-if="!filteredGroups.length" class="surface-sheet empty-cell"><WorkspaceState title="没有匹配的设备分组" :filtered="!!keyword" @action="keyword = ''" /></div>
         </div>
 
-        <div v-else key="roles" class="surface-sheet table-sheet role-matrix">
+        <div v-else key="roles" class="surface-sheet table-sheet">
           <div class="sheet-scroll">
             <table class="full-ledger role-ledger">
               <thead>
                 <tr>
                   <th scope="col" class="role-column">角色</th>
-                  <th scope="col">权限板块</th>
+                  <th scope="col">已开通权限</th>
                   <th scope="col" class="role-count">关联账号</th>
                   <th scope="col" class="role-actions">操作</th>
                 </tr>
@@ -272,7 +272,7 @@
                   <span v-for="item in roleSummary(role)" :key="item.title">{{ item.title }} · {{ item.count }} 项</span>
                   <span v-if="!role.permissions.length" class="muted-text">未选权限</span>
                 </td>
-                <td class="role-count mono">{{ roleUsers.get(role.id) ?? 0 }}</td>
+                <td class="role-count mono"><span class="compact-caption">关联账号</span>{{ roleUsers.get(role.id) ?? 0 }}</td>
                 <td class="role-actions">
                   <div v-if="role.id !== 'administrator'" class="row-actions">
                     <button type="button" class="link-btn" @click="openEditRole(role)">配置权限</button>
@@ -285,12 +285,12 @@
                 </td>
               </tr>
                 <tr v-if="!filteredRoles.length">
-                  <td colspan="4" class="empty-cell">没有匹配的角色记录</td>
+                  <td colspan="4" class="empty-cell"><WorkspaceState title="没有匹配的角色记录" :filtered="!!keyword" @action="keyword = ''" /></td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <footer class="table-footer" aria-label="角色分页栏">
+          <footer v-if="filteredRoles.length > 10" class="table-footer" aria-label="角色分页栏">
             <span class="table-footer-meta mono" aria-live="polite">
               共 <strong>{{ filteredRoles.length }}</strong> 个角色 · 第 <strong>{{ rolePage }}</strong> / <strong>{{ roleTotalPages }}</strong> 页
             </span>
@@ -301,7 +301,7 @@
               :pager-count="5"
               :total="filteredRoles.length"
               background
-              layout="sizes, prev, pager, next, jumper"
+              layout="sizes, prev, pager, next"
               @size-change="rolePage = 1"
             />
           </footer>
@@ -313,14 +313,13 @@
     <el-drawer
       v-model="drawerOpen"
       :title="drawerTitle"
-      size="min(520px, 100vw)"
+      :size="modal?.kind === 'user' || modal?.kind === 'role' ? 'min(620px, 100vw)' : 'min(460px, 100vw)'"
       :close-on-click-modal="!saving"
       :close-on-press-escape="!saving"
       :show-close="!saving"
       @closed="clearModal"
     >
-      <form v-if="modal" class="drawer-form" @submit.prevent="submitModal">
-        <el-alert v-if="modalError" :title="modalError" type="error" :closable="false" show-icon />
+      <form v-if="modal" id="access-editor" class="drawer-form" @submit.prevent="submitModal">
 
         <!-- Edit or Create User & Scoped Grants -->
         <template v-if="modal.kind === 'user'">
@@ -358,8 +357,9 @@
             <el-switch
               v-model="modal.enabled"
               :disabled="modal.username === 'admin'"
-              active-text="允许登录"
-              inactive-text="已停用"
+              aria-label="允许账号登录"
+              :active-text="modal.enabled ? '允许登录' : ''"
+              :inactive-text="modal.enabled ? '' : '已停用'"
             />
           </div>
 
@@ -367,7 +367,7 @@
             <div class="drawer-sec-head">
               <div>
                 <strong>角色与设备范围</strong>
-                <small>同一台设备上的多条授权会合并。单台授权只覆盖选中的设备。</small>
+                <small>同一设备的权限合并生效。</small>
               </div>
               <button
                 type="button"
@@ -390,12 +390,12 @@
                 class="drawer-grant-item"
                 :class="{ 'is-dup': modalDuplicateSet.has(idx) }"
               >
-                <el-select v-model="entry.roleId" placeholder="选择角色" @change="fitGrantScope(entry)">
+                <el-select v-model="entry.roleId" :aria-label="'第 ' + (idx + 1) + ' 条授权角色'" placeholder="选择角色" @change="fitGrantScope(entry)">
                   <el-option v-for="r in assignableRoles" :key="r.id" :label="r.name" :value="r.id" />
                 </el-select>
 
                 <div v-if="entry.scope === 'platform'" class="scope-note">全平台</div>
-                <el-select v-else v-model="entry.scope" placeholder="选择生效范围" :disabled="!entry.roleId">
+                <el-select v-else v-model="entry.scope" filterable :aria-label="'第 ' + (idx + 1) + ' 条授权范围'" placeholder="选择生效范围" :disabled="!entry.roleId">
                   <el-option-group label="按设备组授权">
                     <el-option v-for="g in groups" :key="g.id" :label="`${g.name}（${groupMembers(g.id).length} 台）`" :value="'g:' + g.id" />
                   </el-option-group>
@@ -425,35 +425,39 @@
           <div class="drawer-section">
             <div class="drawer-sec-head">
               <div>
-                <strong>生效范围预览</strong>
-                <small>随当前草稿更新，保存前可核对设备及授权来源。</small>
+                <strong>授权预览</strong>
+                <small>按当前配置计算，保存后生效。</small>
               </div>
             </div>
             <p v-if="!modal.enabled" class="scope-note">账号停用后无法访问工作台和 AI。</p>
-            <p v-if="draftPreview && modal.enabled" class="role-entry-preview">
-              {{ draftPages.length ? draftPages.join(" · ") : "无工作台入口" }}
-            </p>
+            <details v-if="draftPreview && modal.enabled" class="preview-pages">
+              <summary>工作台入口 · {{ draftPages.length }} 项</summary>
+              <p class="role-entry-preview">{{ draftPages.join(" · ") || "无工作台入口" }}</p>
+            </details>
             <p v-if="removedPages.length" class="scope-note">将隐藏 {{ removedPages.join("、") }}。</p>
             <dl class="scope-summary">
-              <div><dt>可查看设备</dt><dd>{{ devicePreview.length }} 台</dd></div>
+              <div><dt>覆盖设备</dt><dd>{{ devicePreview.length }} 台</dd></div>
               <div><dt>可用 AI 分析</dt><dd>{{ devicePreview.filter((device) => device.analysis).length }} 台</dd></div>
               <div><dt>AI 可读历史采样</dt><dd>{{ devicePreview.filter((device) => device.analysis && device.telemetry).length }} 台</dd></div>
             </dl>
-            <p v-if="!devicePreview.length" class="scope-note">尚无可查看的设备。</p>
+            <p v-if="!devicePreview.length" class="scope-note">尚未覆盖设备。</p>
             <ul v-else class="scope-device-list" aria-label="逐台设备的授权预览">
               <li v-for="device in devicePreview" :key="device.code">
-                <div>
-                  <strong>{{ device.name }}</strong>
-                  <span>{{ device.sources.join('、') }}</span>
-                  <span>{{ device.workorderAccess }}</span>
-                  <span v-if="device.workorderManagers.length">创建与流转来源 · {{ device.workorderManagers.join('、') }}</span>
-                  <span v-if="device.telemetry || device.alarms">
-                    {{ [device.telemetry && "历史采样", device.alarms && "告警记录"].filter(Boolean).join(" · ") }}
-                  </span>
-                </div>
-                <span :class="{ 'scope-enabled': device.analysis }">
-                  {{ device.analysis ? (device.telemetry ? "AI 可查历史" : "AI 可用 · 无历史读权") : "无 AI 权限" }}
-                </span>
+                <details>
+                  <summary>
+                    <span class="scope-device">
+                      <strong>{{ device.name }}</strong>
+                      <span>{{ device.workorderAccess }}</span>
+                      <span>{{ device.analysis ? (device.telemetry ? "AI 可查历史" : "AI 无历史读权") : "无 AI 权限" }}</span>
+                    </span>
+                    <el-icon><ArrowDown /></el-icon>
+                  </summary>
+                  <div class="device-sources">
+                    <p>授权来源　{{ device.sources.join('、') }}</p>
+                    <p v-if="device.workorderManagers.length">工单管理　{{ device.workorderManagers.join('、') }}</p>
+                    <p>{{ device.telemetry ? "可读历史采样" : "无历史采样权限" }} · {{ device.alarms ? "可读告警记录" : "无告警查看权限" }}</p>
+                  </div>
+                </details>
               </li>
             </ul>
             <p v-if="modal.enabled && uncoveredGroups.length" class="scope-note">
@@ -491,15 +495,16 @@
 
         <!-- Create or Rename Role -->
         <template v-else-if="modal.kind === 'role'">
-          <div class="field-item">
-            <label for="r-name">角色名称</label>
-            <el-input id="r-name" v-model.trim="modal.name" maxlength="50" placeholder="如：烟气只读巡检" />
+          <div class="drawer-two-col">
+            <div class="field-item">
+              <label for="r-name">角色名称</label>
+              <el-input id="r-name" v-model.trim="modal.name" maxlength="50" placeholder="如：烟气只读巡检" />
+            </div>
+            <div class="field-item">
+              <label for="r-id">角色编码</label>
+              <el-input id="r-id" v-model.trim="modal.id" :disabled="!modal.create" placeholder="如：flue_reader" />
+            </div>
           </div>
-          <div class="field-item">
-            <label for="r-id">角色编码</label>
-            <el-input id="r-id" v-model.trim="modal.id" :disabled="!modal.create" placeholder="如：flue_reader" />
-          </div>
-
           <div class="field-item">
             <label for="r-scope">角色生效范围</label>
             <el-select id="r-scope" v-model="modal.scope" :disabled="!modal.create" @change="modal.permissions = []">
@@ -507,37 +512,37 @@
               <el-option label="平台治理" value="platform" />
             </el-select>
           </div>
-          <div class="drawer-section">
-            <div class="drawer-sec-head">
-              <div>
-                <strong>工作台入口</strong>
-                <small>这里设置当前角色的权限。账号在各设备上的合并结果可到「账号授权」查看。</small>
-              </div>
-            </div>
+          <details class="preview-pages">
+            <summary>工作台入口 · {{ roleEntryPreview.length }} 项</summary>
             <p class="role-entry-preview">{{ roleEntryPreview.join(" · ") || "未开启工作台入口" }}</p>
-          </div>
-          <section v-for="section in rolePermissionSections" :key="section.title" class="role-permission-section">
-            <header class="role-permission-head">
-              <h3>{{ section.title }}</h3>
-              <el-checkbox
-                :model-value="section.selected > 0"
-                :indeterminate="section.selected > 0 && section.selected < section.items.length"
-                :aria-label="section.title"
-                @change="setPermissionGroup(section.items.map((cap) => cap.id), Boolean($event))"
-              >已开 {{ section.selected }}/{{ section.items.length }}</el-checkbox>
-            </header>
-            <div v-for="cap in section.items" :key="cap.id" class="drawer-cap-row">
-              <div>
-                <strong>{{ permissionDisplay(cap).name }}</strong>
-                <small>{{ permissionDisplay(cap).description }}</small>
+          </details>
+          <div class="role-sections">
+            <details v-for="section in rolePermissionSections" :key="section.title" class="role-permission-section"
+              :open="rolePermissionSections.length === 1">
+              <summary class="role-permission-head">
+                <strong>{{ section.title }}</strong>
+                <span>已开启 {{ section.selected }} / {{ section.items.length }}</span>
+                <el-icon><ArrowDown /></el-icon>
+              </summary>
+              <div v-if="section.items.length > 1" class="role-selection">
+                <button type="button" class="link-btn" :disabled="!section.canAdd"
+                  @click="setPermissionGroup(section.items.map(cap => cap.id), true)">开启常规项</button>
+                <button type="button" class="link-btn muted" :disabled="!section.selected"
+                  @click="setPermissionGroup(section.items.map(cap => cap.id), false)">清空本组</button>
               </div>
-              <el-switch
-                :model-value="modal.permissions.includes(cap.id)"
-                :aria-label="permissionDisplay(cap).name"
-                @change="setRolePermission(cap.id, Boolean($event))"
-              />
-            </div>
-          </section>
+              <div v-for="cap in section.items" :key="cap.id" class="drawer-cap-row">
+                <div>
+                  <strong>{{ permissionDisplay(cap).name }}<span v-if="explicitActions.has(cap.id)" class="manual-permission">需单独开启</span></strong>
+                  <small>{{ permissionDisplay(cap).description }}</small>
+                </div>
+                <el-switch
+                  :model-value="modal.permissions.includes(cap.id)"
+                  :aria-label="permissionDisplay(cap).name"
+                  @change="setRolePermission(cap.id, Boolean($event))"
+                />
+              </div>
+            </details>
+          </div>
         </template>
 
         <template v-else-if="modal.kind === 'reset-password'">
@@ -558,10 +563,13 @@
           </p>
         </template>
 
-        <footer class="drawer-footer">
+      </form>
+      <template #footer>
+        <p v-if="modalError" role="alert" class="drawer-feedback">{{ modalError }}</p>
+        <footer v-if="modal" class="drawer-actions">
           <button type="button" class="sys-btn" :disabled="saving" @click="drawerOpen = false">取消</button>
           <button
-            type="submit"
+            type="submit" form="access-editor"
             class="sys-btn"
             :class="modal.kind.startsWith('delete-') ? 'danger-solid' : 'primary'"
             :disabled="saving || modalDuplicateSet.size > 0"
@@ -569,16 +577,16 @@
             {{ saving ? "处理中…" : modalSubmitLabel }}
           </button>
         </footer>
-      </form>
+      </template>
     </el-drawer>
   </section>
 </template>
 
 <script setup lang="ts">
+import WorkspaceState from "./WorkspaceState.vue";
 import { productText } from "../../utils/productText";
 import { ArrowDown, Plus, Refresh, Search } from "@element-plus/icons-vue";
-import { ElCheckbox, ElMessage } from "element-plus";
-import "element-plus/es/components/checkbox/style/css";
+import { ElMessage } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { deviceLabel, groupLabel, roleLabel } from "./displayLabels";
 import LiveSamplingControl from "./LiveSamplingControl.vue";
@@ -716,11 +724,14 @@ const rolePermissionSections = computed(() => {
   const draft = modal.value;
   if (draft?.kind !== "role") return [];
   const visible = settings.value?.permissions.filter((item) => item.scope === draft.scope) ?? [];
-  return sections.map(({ title, ids }) => ({
-    title,
-    items: ids.flatMap((id) => visible.filter((cap) => cap.id === id)),
-    selected: ids.filter((id) => draft.permissions.includes(id)).length,
-  })).filter((section) => section.items.length);
+  return sections.map(({ title, ids }) => {
+    const items = ids.flatMap((id) => visible.filter((cap) => cap.id === id));
+    return {
+      title, items,
+      selected: items.filter(cap => draft.permissions.includes(cap.id)).length,
+      canAdd: items.some(cap => !explicitActions.has(cap.id) && !draft.permissions.includes(cap.id)),
+    };
+  }).filter(section => section.items.length);
 });
 function roleSummary(role: AccessRole) {
   return sections.map(({ title, ids }) => ({
@@ -826,9 +837,9 @@ const devicePreview = computed(() => {
       groupId: device.groupId,
       sources: [...sources],
       workorderManagers: [...workorderManagers],
-      workorderAccess: workorderManagers.size ? "工单可查看、创建与流转" :
+      workorderAccess: workorderManagers.size ? "可创建与流转工单" :
         permissions.has(permission.workorderRead) || (!activeSession.value?.granularAccess && permissions.has(permission.assets))
-          ? "工单仅可查看" : "无工单权限",
+          ? "仅查看工单" : "无工单权限",
       analysis: permissions.has(permission.analysis),
       telemetry: [permission.telemetry, permission.trends, permission.replay].some((id) => permissions.has(id)),
       alarms: permissions.has(permission.alarms),
@@ -894,6 +905,7 @@ const pagedRoles = computed(() => {
   return filteredRoles.value.slice(start, start + rolePageSize.value);
 });
 
+watch(tab, () => { keyword.value = ""; });
 watch(keyword, () => {
   userPage.value = 1;
   rolePage.value = 1;
@@ -1255,14 +1267,25 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 </script>
 
 <style scoped>
-.role-permission-head {
+.role-permission-section, .scope-device-list li { border-bottom: 1px solid var(--border); }
+.role-permission-head, .scope-device-list summary {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--inset);
+  gap: 14px;
+  padding: 15px 2px;
+  cursor: pointer;
+  list-style: none;
 }
+.role-permission-head::-webkit-details-marker, .scope-device-list summary::-webkit-details-marker { display: none; }
+.role-permission-head:hover, .scope-device-list summary:hover, .preview-pages summary:hover { color: var(--accent); }
+.role-permission-head span, .preview-pages summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+.role-permission-head span { margin-left: auto; }
+details[open] > summary .el-icon { transform: rotate(180deg); }
+.role-selection { display: flex; justify-content: flex-end; gap: 16px; }
+.manual-permission { margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 450; }
+.role-sections, .scope-device-list, .drawer-section { min-width: 0; }
+.role-permission-head strong { font-size: 15px; }
+.preview-pages p { margin: 8px 0 0; line-height: 1.7; }
 .scope-crypto {
   border-top: 1px solid var(--border);
   padding-top: 10px;
@@ -1298,6 +1321,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 
 .admin-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -1325,7 +1349,6 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--surface);
-  box-shadow: var(--specular-card), var(--elevation);
   overflow-x: auto;
 }
 .table-sheet {
@@ -1478,38 +1501,11 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 .state-signal.muted { color: var(--muted); }
 .state-signal.muted i { background: var(--muted); }
 
-.grant-pill-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.grant-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-raised);
-  font-size: 13.5px;
-  line-height: 1.35;
-}
-.grant-pill b {
-  font-weight: 650;
-  color: var(--ink);
-}
-.grant-pill.is-platform {
-  border-color: color-mix(in srgb, var(--accent) 26%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
-}
-.grant-pill.is-platform b {
-  color: var(--accent);
-}
-.grant-pill span {
-  color: var(--muted);
-  font-size: 13px;
-}
-
+.grant-pill-list { display: grid; gap: 8px; }
+.grant-pill { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; font-size: 13.5px; }
+.grant-pill b { font-weight: 610; }
+.grant-pill.is-platform b { color: var(--accent); }
+.grant-pill span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .cov-num {
   font-size: 15px;
   font-weight: 660;
@@ -1539,7 +1535,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 .groups-board {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(295px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 295px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
@@ -1551,7 +1547,6 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--surface);
-  box-shadow: var(--specular-card), var(--elevation);
   padding: 18px 20px;
 }
 .group-col.is-ungranted {
@@ -1654,30 +1649,54 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   width: 100%;
 }
 
-.role-matrix { container-type:inline-size; }
+.table-sheet { container-type: inline-size; }
+.compact-caption { display: none; }
 .role-ledger { table-layout: fixed; }
 .role-ledger .role-column { width: 17%; }
-.role-ledger :is(th,td).role-capability { text-align:center; padding-inline:4px; white-space:normal; overflow-wrap:anywhere; font-size:13px; }
-.role-ledger .role-capability.platform-role { color:var(--muted); }
-.role-ledger .role-narrow { display:none; }
-.capability-enabled { color:var(--status-normal); font-size:16px; }
-.capability-disabled { color:var(--muted); }
-@container (max-width: 730px) {
-  .role-ledger :is(th,td).role-capability { display:none; }
-  .role-ledger .role-narrow { display:table-cell; }
-}
 .role-ledger .role-count { width: 84px; text-align: center; }
 .role-ledger .role-actions { width: 106px; text-align: right; }
 .role-ledger .role-actions .row-actions { flex-wrap: wrap; row-gap: 4px; }
 .role-title-cell { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
 .role-title-cell strong { font-size: 15px; font-weight: 660; overflow-wrap: anywhere; }
-.role-capabilities { color: var(--muted); line-height: 1.65; }
-.role-capabilities span { display: inline-block; margin-inline-end: 12px; }
 
-@media (max-width: 620px) {
-  .role-ledger th, .role-ledger td { padding-inline: 8px !important; }
-  .role-ledger .role-count { width: 58px; }
-  .role-ledger .role-actions { width: 78px; }
+@container (max-width: 740px) {
+  .full-ledger, .full-ledger tbody { display: block; }
+  .full-ledger thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .full-ledger tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+  .full-ledger tbody tr + tr { border-top: 1px solid var(--border); }
+  .table-sheet .full-ledger tbody tr td {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+    width: auto;
+    white-space: normal;
+    text-align: left;
+  }
+  .full-ledger tbody tr:hover td { background: transparent; }
+  .full-ledger :is(.col-grants, .role-scope-summary, .empty-cell) { grid-column: 1 / -1; }
+  .table-sheet .full-ledger tbody tr :is(.col-act, .role-actions) { text-align: right; }
+  .user-title-line { flex-wrap: wrap; }
+  .user-cell > div { min-width: 0; }
+  .compact-caption { display: inline; color: var(--muted); margin-right: 6px; font-size: 13px; }
+  .row-actions { flex-wrap: wrap; gap: 6px 12px; }
+  .row-actions button { min-height: 32px; }
+  .role-scope-summary { line-height: 1.85; }
+}
+@container (max-width: 320px) {
+  .full-ledger :is(.col-act, .role-actions) { grid-column: 1 / -1; }
 }
 
 /* ==================== Shared Buttons & Drawer ==================== */
@@ -1755,7 +1774,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   font-size: 13.5px;
 }
 .empty-cell {
-  padding: 32px 12px !important;
+  padding: 0 !important;
   text-align: center;
 }
 .admin-error {
@@ -1771,11 +1790,12 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 /* Drawer Form */
 .drawer-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .drawer-two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .field-item {
@@ -1866,6 +1886,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
 }
 .drawer-cap-row small {
   display: block;
+  line-height: 1.6;
   margin-top: 2px;
   font-size: 13px;
   color: var(--muted);
@@ -1883,10 +1904,7 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   background: var(--inset);
   color: var(--ink);
 }
-.role-permission-section h3 {
-  margin: 0;
-  font-size: 14px;
-}
+.drawer-cap-row:last-child { border-bottom: 0; }
 .drawer-cap-row .permission-constraint {
   margin-top: 4px;
   color: var(--accent);
@@ -1918,36 +1936,36 @@ onUnmounted(() => window.removeEventListener("thesis-business-updated",loadReque
   padding: 0;
   list-style: none;
 }
-.scope-device-list li {
-  display: flex;
+.scope-device {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 120px 105px;
   align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 6px 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
-.scope-device-list strong { font-size: 14px; }
-.scope-device-list div span { display: block; }
-.scope-device-list span {
-  color: var(--muted);
-  font-size: 13px;
+.scope-device strong { font-size: 14px; font-weight: 600; }
+.scope-device span, .device-sources { color: var(--muted); }
+.device-sources { font-size: 13px; line-height: 1.6; padding: 0 0 12px; }
+.device-sources p { margin: 3px 0; }
+@media (max-width: 570px) {
+  .scope-device { grid-template-columns: 1fr 1fr; }
+  .scope-device strong { grid-column: 1 / -1; }
 }
-.scope-device-list .scope-enabled { color: var(--accent); }
 .drawer-notice {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
 }
-.drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
 
+
+@media (max-width: 600px) {
+  .admin-toolbar { width: 100%; }
+  .admin-toolbar .admin-search { width: 100%; }
+  .request-list article { flex-wrap: wrap; }
+  .admin-body { min-height: 240px; }
+}
 @media (max-width: 860px) {
   .admin-search { width: 160px; }
   .drawer-two-col { grid-template-columns: 1fr; }

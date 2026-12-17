@@ -9,7 +9,7 @@
     />
 
     <!-- ==================== SINGLE LEFT SIDEBAR ==================== -->
-    <aside class="chat-sidebar" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
+    <aside class="chat-sidebar" :inert="!sidebarOpen" :class="{ open: sidebarOpen }" aria-label="对话侧边栏">
       <header class="sidebar-top">
         <div class="sidebar-brand">
           <span class="sidebar-brand-name">AI 分析</span>
@@ -34,11 +34,20 @@
         >
           <el-icon><Plus /></el-icon>
           <span>开启新对话</span>
+          <span v-if="drafts.has('')" class="history-draft">草稿</span>
         </button>
       </div>
 
       <div class="sidebar-list-head">
-        <span>历史对话</span>
+        <div class="history-search">
+          <el-icon><Search /></el-icon>
+          <input ref="searchInput" v-model="historyQuery" aria-label="搜索历史对话" placeholder="搜索历史对话"
+            title="按标题、设备编号或最后一次提问搜索" autocomplete="off"
+            @keydown.esc.stop.prevent="clearSearch" />
+          <button v-if="historyQuery" type="button" aria-label="清空搜索" class="sidebar-mini-btn" @click="clearSearch">
+            <el-icon><Close /></el-icon>
+          </button>
+        </div>
         <button
           type="button"
           class="sidebar-mini-btn"
@@ -51,11 +60,12 @@
         </button>
       </div>
 
-      <nav class="sidebar-history" aria-label="历史会话列表" @scroll="historyMenu = null">
-        <p v-if="!conversations.length" class="sidebar-empty">
-          {{ listLoading ? '正在加载对话…' : '暂无历史对话' }}
-        </p>
-
+      <nav class="sidebar-history" aria-label="历史会话列表" :aria-busy="listLoading" @scroll="historyMenu = null">
+        <WorkspaceState v-if="listError" error compact :title="listError" @action="refreshList" />
+        <WorkspaceState v-else-if="!conversations.length && listLoading" busy title="正在加载对话" />
+        <p v-else-if="!conversations.length && status" class="sidebar-empty">暂无历史对话</p>
+        <WorkspaceState v-else-if="conversations.length && !filteredHistory.items.length"
+          filtered title="没有匹配的对话" action-label="清空搜索" @action="clearSearch" />
         <section v-for="group in groupedConversations" :key="group.label" class="history-group">
           <h3 class="history-group-label">{{ group.label }}</h3>
           <div
@@ -64,6 +74,7 @@
             class="history-row"
             :class="{
               selected: selectedId === item.id,
+              'has-preview': filteredHistory.previews.has(item.id),
               'menu-open': historyMenu?.item.id === item.id,
               editing: renamingId === item.id,
             }"
@@ -92,7 +103,11 @@
                 :disabled="sending"
                 @click="pickConversation(item.id)"
               >
-                <span class="history-title">{{ item.title }}</span>
+                <span class="history-title">
+                  {{ item.title }}
+                  <small v-if="filteredHistory.previews.has(item.id)">{{ filteredHistory.previews.get(item.id) }}</small>
+                </span>
+                <span v-if="!item.readOnly && drafts.has(item.id)" class="history-draft">草稿</span>
                 <span
                   v-if="item.lastStatus === 'running' || item.lastStatus === 'cancelling'"
                   class="history-running-dot"
@@ -172,6 +187,25 @@
 
         <div class="topbar-right">
           <button
+            v-if="!showWelcome && !atBottom && turns.length"
+            type="button"
+            class="latest-message"
+            title="回到底部"
+            aria-label="回到底部"
+            @click="scrollLatest(true)"
+          >
+            <el-icon><Bottom /></el-icon><span>回到底部</span>
+          </button>
+          <label v-if="turns.length > 1" class="turn-jump">
+            {{ turns.length }} 轮对话 <el-icon><ArrowDown /></el-icon>
+            <select aria-label="跳转到对话轮次" @change="jumpToTurn">
+              <option value="" disabled selected>跳转到提问</option>
+              <option v-for="(task, index) in turns" :key="task.id" :value="index">
+                第 {{ task.turn ?? index + 1 }} 轮 · {{ promptParts(task.prompt).question.slice(0, 36) }}
+              </option>
+            </select>
+          </label>
+          <button
             v-if="selectedId && turns.length"
             type="button"
             class="topbar-memory-btn"
@@ -216,7 +250,10 @@
               :key="task.id"
               :task="task"
               :read-only="conversation?.readOnly"
-              @inspect="(tab, reference) => inspect(task, tab, reference)"
+              :disconnected="!!streamError && task.id === currentTask?.id"
+              :inspecting="panelOpen && panelTask?.id === task.id"
+              :inspect-tab="panelOpen && panelTask?.id === task.id ? panelTab : undefined"
+              @inspect="(tab, reference, origin) => inspect(task, tab, reference, origin)"
               @retry="retryQuestion(task)"
             />
           </div>
@@ -224,15 +261,6 @@
 
         <!-- COMPOSER (SINGLE INSTANCE FOR BOTH WELCOME & ACTIVE CHAT) -->
         <div ref="composerArea" class="composer-dock" :class="{ centered: showWelcome }">
-          <button
-            v-if="!showWelcome && !atBottom && turns.length"
-            type="button"
-            class="latest-message"
-            @click="scrollLatest(true)"
-          >
-            <el-icon><Bottom /></el-icon>回到底部
-          </button>
-
           <div v-if="conversation?.readOnly" class="chat-composer chat-read-only">
             <span>此对话为只读归档记录，请开启新对话按当前权限继续分析。</span>
             <button type="button" class="readonly-new-btn" @click="newConversation">开启新对话</button>
@@ -240,18 +268,23 @@
 
           <div v-else class="chat-composer" :class="{ 'composer-busy': currentTask }">
             <div v-if="attachedContext" class="composer-context-bar">
-              <span class="context-chip" :title="attachedContext.spec">
-                <el-icon class="context-chip-icon"><Aim /></el-icon>
-                <span class="context-chip-label mono">{{ attachedContext.label }}</span>
+              <span class="context-chip">
+                <button type="button" class="context-preview" :aria-expanded="contextExpanded"
+                  title="核对引用工况" @click="contextExpanded = !contextExpanded">
+                  <el-icon class="context-chip-icon"><Link /></el-icon>
+                  <span class="context-chip-label">{{ attachedContext.label }}</span>
+                  <el-icon><ArrowDown /></el-icon>
+                </button>
                 <button
                   type="button"
                   class="context-chip-remove"
-                  aria-label="移除关联工况"
+                  aria-label="移除关联工况" :disabled="sending"
                   @click="attachedContext = undefined"
                 >
                   ×
                 </button>
               </span>
+              <p v-if="contextExpanded" class="context-spec">{{ attachedContext.spec }}</p>
             </div>
 
             <el-input
@@ -259,13 +292,20 @@
               v-model="question"
               type="textarea"
               :autosize="{ minRows: showWelcome ? 2 : 1, maxRows: 7 }"
-              maxlength="4000"
               resize="none"
-              :disabled="sending"
+              :disabled="sending || loading"
               aria-label="输入分析问题"
-              :placeholder="turns.length ? '继续追问…（Enter 发送，Shift + Enter 换行）' : '给热轧智维 AI 发送消息…（Enter 发送，Shift + Enter 换行）'"
+              :aria-invalid="tooLong"
+              :placeholder="currentTask ? '可以先写下一个问题，回复完成后再发送' : turns.length ? '继续追问…' : '想了解哪台设备，或核对哪条告警？'"
+              title="Enter 发送，Shift + Enter 换行"
               @keydown="composerKeydown"
             />
+
+            <div v-if="outboundPrompt.length >= promptLimit * 0.85" class="length-hint" :class="{ exceeded: tooLong }" role="status">
+              <span v-if="attachedContext">含引用工况</span>
+              <span v-if="tooLong">请精简 {{ outboundPrompt.length - promptLimit }} 个字符</span>
+              <span class="mono">{{ outboundPrompt.length }} / {{ promptLimit }}</span>
+            </div>
 
             <div ref="composerMenusRef" class="chat-composer-bottom">
               <div class="composer-pills">
@@ -313,7 +353,8 @@
                   :title="`${selectedModelOption?.label || '切换模型'} · ${activeEffortHint}`"
                   @click="toggleComposerMenu('reasoning', $event)"
                 >
-                  <span class="model-pill-name">
+                  <span v-if="!selectedModelOption" class="model-offline">模型</span>
+                  <span v-else class="model-pill-name">
                     <Transition name="model-choice">
                       <span :key="selectedModelOption?.id" class="pill-text">{{ selectedModelOption?.label || '模型' }}</span>
                     </Transition>
@@ -342,9 +383,9 @@
                   v-else
                   type="button"
                   class="circle-send-btn"
-                  :disabled="question.trim().length < 2 || sending || loading"
+                  :disabled="question.trim().length < 2 || tooLong || sending || loading"
                   aria-label="发送消息"
-                  title="发送消息 (Enter)"
+                  title="Enter 发送，Shift + Enter 换行"
                   @click="submit()"
                 >
                   <el-icon v-if="sending" class="spinning"><Loading /></el-icon>
@@ -395,10 +436,16 @@
       v-model="panelOpen"
       :docked="dockedEvidence"
       :task="panelTask"
+      :turns="turns"
+      :mention-labels="mentionLabels"
+      @switch-turn="switchPanelTurn"
+      @locate="locateMention"
       :loading="panelLoading"
       :error="panelError"
       :focus-id="focusReference"
-      :initial-tab="panelTab"
+      :can-return="!!citationOrigin"
+      @return-to-text="returnToText"
+      v-model:tab="panelTab"
       @retry="retryEvidence"
     />
 
@@ -473,12 +520,13 @@
           <template v-else-if="openComposerMenu === 'context'">
             <div class="acp-tabs" role="tablist">
               <button
+                v-if="hasPermission(permission.alarms)"
                 type="button"
                 role="tab"
                 :aria-selected="contextTab === 'alerts'"
                 @click="contextTab = 'alerts'"
               >
-                越限告警 <em class="mono">{{ contextAlerts.length }}</em>
+                越限告警 <em class="mono">{{ contextLoading || contextErrors.alerts ? '—' : contextAlerts.length }}</em>
               </button>
               <button
                 type="button"
@@ -486,13 +534,13 @@
                 :aria-selected="contextTab === 'devices'"
                 @click="contextTab = 'devices'"
               >
-                设备工况 <em class="mono">{{ analysisDevices.length }}</em>
+                设备工况 <em class="mono">{{ contextLoading || contextErrors.devices ? '—' : analysisDevices.length }}</em>
               </button>
             </div>
 
             <div v-if="contextTab === 'alerts'" class="acp-scroll">
-              <p v-if="contextLoading" class="acp-empty">正在读取最新告警…</p>
-              <p v-else-if="contextErrors.alerts" class="acp-empty">{{ contextErrors.alerts }}</p>
+              <WorkspaceState v-if="contextLoading" busy compact title="正在读取最新告警" />
+              <WorkspaceState v-else-if="contextErrors.alerts" error compact :title="contextErrors.alerts" @action="refreshContextSources" />
               <p v-else-if="!contextAlerts.length" class="acp-empty">
                 当前权限范围内暂无越限告警
               </p>
@@ -512,8 +560,8 @@
             </div>
 
             <div v-else class="acp-scroll">
-              <p v-if="contextLoading" class="acp-empty">正在读取设备工况…</p>
-              <p v-else-if="contextErrors.devices" class="acp-empty">{{ contextErrors.devices }}</p>
+              <WorkspaceState v-if="contextLoading" busy compact title="正在读取设备工况" />
+              <WorkspaceState v-else-if="contextErrors.devices" error compact :title="contextErrors.devices" @action="refreshContextSources" />
               <p v-else-if="!analysisDevices.length" class="acp-empty">
                 暂无可分析的授权设备
               </p>
@@ -724,7 +772,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { isAxiosError } from 'axios';
 import 'element-plus/es/components/message-box/style/css';
@@ -735,6 +783,8 @@ import {
   ArrowLeft,
   Bottom,
   Check,
+  Close,
+  Search,
   Collection,
   DataAnalysis,
   DataLine,
@@ -793,19 +843,31 @@ import ThemeSwitch from '../../compoents/identity/ThemeSwitch.vue';
 import { formatDate, formatTick, formatValue, statusText } from './format';
 import AgentMessage from './AgentMessage.vue';
 import AgentMemoryPanel from './AgentMemoryPanel.vue';
+import { composePrompt, filterHistory, promptLimit, type ComposerDraft, type ContextReference } from './agentComposer';
+import { citationTarget, promptParts } from './agentPresentation';
 import AgentEvidencePanel from './AgentEvidencePanel.vue';
+import WorkspaceState from './WorkspaceState.vue';
 
 const route = useRoute();
 const router = useRouter();
-const wideMedia = window.matchMedia('(min-width: 1360px)');
+const wideMedia = window.matchMedia('(min-width: 1280px)');
 const mobileMedia = window.matchMedia('(max-width: 900px)');
 const dockedEvidence = ref(wideMedia.matches);
 const mobileLayout = ref(mobileMedia.matches);
 const sidebarOpen = ref(!mobileMedia.matches);
 
 const conversations = ref<AgentConversation[]>([]);
+const historyQuery = ref('');
+const searchInput = ref<HTMLInputElement>();
+const filteredHistory = computed(() => filterHistory(conversations.value, historyQuery.value));
+function clearSearch() {
+  historyQuery.value = '';
+  searchInput.value?.focus();
+}
 const conversation = ref<AgentConversation>();
 const turns = ref<AgentTask[]>([]);
+const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
+const currentTask = computed(() => turns.value.find(active));
 const devices = ref<Device[]>([]);
 const alerts = ref<Alert[]>([]);
 const status = ref<AgentStatus>();
@@ -833,6 +895,8 @@ const selectedModel = ref('');
 
 const loading = ref(false);
 const listLoading = ref(false);
+const listError = ref('');
+let listRequest = 0;
 const sending = ref(false);
 const cancelling = ref(false);
 const pageError = ref('');
@@ -848,6 +912,91 @@ const panelError = ref('');
 const panelTask = ref<AgentTask>();
 const panelTab = ref<'sources' | 'process'>('sources');
 const focusReference = ref('');
+// The same evidence can be cited in multiple sentences and across turns.
+const citationOrigin = ref<HTMLElement>();
+watch(citationOrigin, (link, previous) => {
+  previous?.removeAttribute('data-reading');
+  link?.setAttribute('data-reading', '');
+});
+
+function returnToText() {
+  const link = citationOrigin.value;
+  if (!link || !messageViewport.value?.contains(link)) return;
+  link.focus({ preventScroll: true });
+  link.scrollIntoView({ block: 'center', inline: 'nearest' });
+}
+
+// Index rendered citations while the evidence panel is open. E1 belongs
+// to its own turn, whereas H1E1 can appear in several later answers.
+const mentions = shallowRef(new Map<string, HTMLElement[]>());
+const mentionLabels = computed(() => {
+  const labels = new Map<string, string>();
+  for (const [id, links] of mentions.value) {
+    const current = citationOrigin.value ? links.indexOf(citationOrigin.value) + 1 : 0;
+    if (links.length === 1) labels.set(id, '定位引用');
+    else labels.set(id, current ? `下一处 · ${current}/${links.length}` : `定位引用 · ${links.length} 处`);
+  }
+  return labels;
+});
+watch(
+  [
+    panelOpen,
+    panelLoading,
+    panelError,
+    dockedEvidence,
+    () => panelTask.value?.id,
+    () => currentTask.value?.id,
+    () => turns.value.length,
+    () => turns.value.map((item) => item.result?.length ?? 0).join(','),
+  ],
+  () => {
+    const source = panelTask.value;
+    const links = new Map<string, HTMLElement[]>();
+    if (source && panelOpen.value && !panelLoading.value && !panelError.value) {
+      for (const link of messageViewport.value?.querySelectorAll<HTMLElement>('.chat-markdown [data-evidence]') ?? []) {
+        const raw = link.dataset.evidence!;
+        const historical = raw.match(/^H(\d+)(E\d+)$/);
+        if (historical ? Number(historical[1]) !== source.turn :
+            link.closest<HTMLElement>('.chat-turn')?.dataset.taskId !== source.id) continue;
+        const key = historical?.[2] ?? raw;
+        const group = links.get(key) ?? [];
+        group.push(link);
+        links.set(key, group);
+      }
+    }
+    mentions.value = links;
+  },
+  { flush: 'post' },
+);
+
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
+let flashedCitation: HTMLElement | undefined;
+
+function locateMention(id: string) {
+  const links = mentions.value.get(id)?.filter(link => link.isConnected);
+  if (!links?.length) return;
+  const current = citationOrigin.value ? links.indexOf(citationOrigin.value) : -1;
+  const target = links[(current + 1) % links.length];
+  if (!dockedEvidence.value) {
+    panelOpen.value = false;
+    void nextTick(() => {
+      if (!target.isConnected || !messageViewport.value?.contains(target)) return;
+      flashedCitation?.removeAttribute('data-reading-flash');
+      clearTimeout(flashTimer);
+      flashedCitation = target;
+      target.setAttribute('data-reading-flash', '');
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      flashTimer = setTimeout(() => {
+        flashedCitation?.removeAttribute('data-reading-flash');
+        flashedCitation = undefined;
+      }, 2200);
+    });
+    return;
+  }
+  citationOrigin.value = target;
+  returnToText();
+}
 
 const reasoningLevel = ref<ReasoningLevel>('medium');
 const defaultReasoningOptions: { value: ReasoningLevel; shortLabel: string; description: string }[] = [
@@ -942,10 +1091,14 @@ const memoryOpen = ref(false);
 const memoryLoading = ref(false);
 const memoryError = ref('');
 const memory = ref<ConversationMemory>();
-const attachedContext = ref<{ label: string; spec: string; alertId?: string }>();
+const attachedContext = ref<ContextReference>();
+const contextExpanded = ref(false);
+watch(attachedContext, () => { contextExpanded.value = false; });
+const outboundPrompt = computed(() => composePrompt(question.value, attachedContext.value));
+const tooLong = computed(() => outboundPrompt.value.length > promptLimit);
 
 let memoryController: AbortController | undefined;
-const drafts = new Map<string, string>();
+const drafts = ref(new Map<string, ComposerDraft>());
 let stopped = false;
 let ready = false;
 let selection = 0;
@@ -957,8 +1110,6 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let renderFrame = 0;
 
 const accountName = computed(() => activeSession.value?.name || status.value?.username || '账号');
-const active = (task: AgentTask) => ['running', 'cancelling'].includes(task.status);
-const currentTask = computed(() => turns.value.find(active));
 const showWelcome = computed(() => !turns.value.length && !loading.value && !conversation.value?.readOnly);
 const hasCompressedContext = computed(() => Boolean(turns.value[turns.value.length - 1]?.context?.archivedTurnCount));
 const analysisDevices = computed(() => devices.value.filter((device) => deviceAllows(device, permission.analysis)));
@@ -1000,7 +1151,7 @@ const groupedConversations = computed(() => {
     { label: '近 7 天', items: [] },
     { label: '更早', items: [] },
   ];
-  for (const item of conversations.value) {
+  for (const item of filteredHistory.value.items) {
     const diff = todayIdx - shanghaiDayIndex(item.updatedAt);
     if (diff <= 0) buckets[0].items.push(item);
     else if (diff === 1) buckets[1].items.push(item);
@@ -1111,8 +1262,16 @@ function alertMetricSummary(al: Alert): string {
   return `阈值 ${formatValue(al.threshold)} ${al.unit}`;
 }
 
+// A dialog or request may finish after the account's permissions change.
+function captureAccess() {
+  const user = activeSession.value?.username;
+  const revision = activeSession.value?.accessRevision;
+  return () => !stopped && user === activeSession.value?.username && revision === activeSession.value?.accessRevision;
+}
+
 async function refreshContextSources() {
   if (contextLoading.value) return;
+  const stillCurrent = captureAccess();
   contextLoading.value = true;
   contextErrors.value = { alerts: '', devices: '' };
   try {
@@ -1120,16 +1279,16 @@ async function refreshContextSources() {
       getDevices(true),
       hasPermission(permission.alarms) ? getAlerts(true) : Promise.resolve([] as Alert[]),
     ]);
-    if (stopped) return;
+    if (!stillCurrent()) return;
     if (assets.status === 'fulfilled') {
       devices.value = assets.value;
     } else {
-      contextErrors.value.devices = '设备工况刷新失败，请重新打开引用工况。';
+      contextErrors.value.devices = '设备工况读取失败';
     }
     if (alarmList.status === 'fulfilled' && assets.status === 'fulfilled') {
       alerts.value = alarmList.value;
     } else {
-      contextErrors.value.alerts = '告警列表刷新失败，请重新打开引用工况。';
+      contextErrors.value.alerts = assets.status === 'rejected' ? '设备权限核对失败' : '告警列表读取失败';
     }
   } finally {
     contextLoading.value = false;
@@ -1271,6 +1430,7 @@ function attachAlertContext(alert: Alert) {
       ? `读数 ${formatValue(alert.value)} ${alert.unit}，`
       : '';
   attachedContext.value = {
+    deviceCode: alert.deviceCode,
     alertId: alert.id,
     label: `${alert.deviceCode} · ${formatTick(Date.parse(alert.occurredAt))}`,
     spec: `告警「${alert.title}」，${alert.deviceName} ${alert.deviceCode}，触发时刻 ${formatDate(alert.occurredAt)}，${readingPart}阈值 ${formatValue(alert.threshold)} ${alert.unit}｜告警编号 ${alert.id}`,
@@ -1291,6 +1451,7 @@ function attachDeviceContext(device: Device) {
     .map((m) => `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}`)
     .join('，');
   attachedContext.value = {
+    deviceCode: device.code,
     label: `${device.code} · 末次工况`,
     spec: `设备 ${device.name}（${device.code}），末次工况时间 ${formatDate(device.updatedAt)}，状态：${statusText[device.status]}${readings ? `，末次观测：${readings}` : ''}`,
   };
@@ -1372,7 +1533,19 @@ function haltStream() {
 }
 
 function rememberDraft() {
-  drafts.set(selectedId.value, question.value);
+  if (conversation.value?.readOnly || (!question.value.trim() && !attachedContext.value)) return;
+  drafts.value.set(selectedId.value, { text: question.value, deviceCode: deviceCode.value, context: attachedContext.value });
+}
+
+// Only inactive drafts are kept, in memory for this workbench instance.
+function restoreDraft(id: string, defaultDevice?: string) {
+  const draft = drafts.value.get(id);
+  drafts.value.delete(id);
+  question.value = draft?.text ?? '';
+  deviceCode.value = authorizedFocus(draft?.deviceCode ?? defaultDevice);
+  const context = draft?.context;
+  attachedContext.value = context && authorizedFocus(context.deviceCode)
+    && (!context.alertId || hasPermission(permission.alarms)) ? context : undefined;
 }
 
 async function updateRoute(id: string) {
@@ -1384,18 +1557,23 @@ async function updateRoute(id: string) {
 }
 
 async function refreshList() {
+  const stillCurrent = captureAccess();
+  const request = ++listRequest;
+  listError.value = '';
   listLoading.value = true;
   try {
     const list = await getConversations();
-    if (!stopped) {
+    if (request === listRequest && stillCurrent()) {
       conversations.value = list;
       const current = list.find((item) => item.id === selectedId.value);
       if (current && conversation.value?.id === current.id) conversation.value = current;
     }
-  } catch (error) {
-    if (!stopped) pageError.value = agentError(error);
+  } catch {
+    if (request === listRequest && stillCurrent()) {
+      listError.value = conversations.value.length ? '刷新失败，仍显示上次列表' : '历史对话读取失败';
+    }
   } finally {
-    listLoading.value = false;
+    if (request === listRequest) listLoading.value = false;
   }
 }
 
@@ -1441,7 +1619,7 @@ async function initialize() {
         deviceCode.value = presetDevice;
       }
       if (presetCtxLabel && presetCtxSpec) {
-        attachedContext.value = { label: presetCtxLabel, spec: presetCtxSpec, alertId };
+        attachedContext.value = { label: presetCtxLabel, spec: presetCtxSpec, alertId, deviceCode: presetDevice };
       }
       question.value = presetPrompt;
       await router.replace({ path: '/agent' });
@@ -1479,8 +1657,8 @@ async function selectConversation(id: string, navigate = true) {
   turns.value = [];
   attachedContext.value = undefined;
   conversation.value = conversations.value.find((item) => item.id === id);
-  deviceCode.value = authorizedFocus(conversation.value?.deviceCode);
-  question.value = drafts.get(id) || '';
+  question.value = '';
+  deviceCode.value = '';
   pageError.value = '';
   sendError.value = '';
   streamError.value = '';
@@ -1492,13 +1670,22 @@ async function selectConversation(id: string, navigate = true) {
     const data = await getConversation(id, controller.signal);
     if (stopped || version !== selection) return;
     conversation.value = data.conversation;
-    deviceCode.value = authorizedFocus(data.conversation.deviceCode);
+    if (data.conversation.readOnly) drafts.value.delete(id);
+    restoreDraft(id, data.conversation.deviceCode);
     turns.value = data.turns;
     loading.value = false;
-    atBottom.value = true;
-    await scrollLatest();
+    await nextTick();
+    if (stopped || version !== selection) return;
     const running = turns.value.find(active);
-    if (running) listen(running.id);
+    // Start at the latest question when a saved answer spans more than one screen.
+    const last = messageViewport.value?.querySelector<HTMLElement>('.chat-turn:last-child');
+    if (!running && last && last.offsetHeight > (messageViewport.value?.clientHeight ?? 0)) {
+      last.scrollIntoView({ block: 'start' });
+      onScroll();
+    } else {
+      await scrollLatest();
+    }
+    if (running && !stopped && version === selection) listen(running.id);
   } catch (error) {
     if (controller.signal.aborted || stopped || version !== selection) return;
     if (isAxiosError(error) && error.response?.status === 404) {
@@ -1513,6 +1700,7 @@ async function selectConversation(id: string, navigate = true) {
 }
 
 function newConversation() {
+  historyQuery.value = '';
   openComposerMenu.value = null;
   if (mobileLayout.value) sidebarOpen.value = false;
   rememberDraft();
@@ -1523,9 +1711,7 @@ function newConversation() {
   selectedId.value = '';
   conversation.value = undefined;
   turns.value = [];
-  attachedContext.value = undefined;
-  question.value = drafts.get('') || '';
-  deviceCode.value = analysisDevices.value.length === 1 ? analysisDevices.value[0].code : '';
+  restoreDraft('', analysisDevices.value.length === 1 ? analysisDevices.value[0].code : '');
   loading.value = false;
   sendError.value = '';
   streamError.value = '';
@@ -1598,7 +1784,9 @@ function resumeStream() {
 
 async function submit(retry?: AgentTask) {
   const text = retry?.prompt ?? question.value.trim();
-  if (sending.value || currentTask.value || conversation.value?.readOnly || text.length < 2) return;
+  if (loading.value || sending.value || currentTask.value || conversation.value?.readOnly || text.length < 2) return;
+  const outboundText = retry?.prompt ?? outboundPrompt.value;
+  if (outboundText.length > promptLimit) return;
   if (!status.value) {
     sendError.value = '分析服务尚未连接成功，请稍候或点击上方重试。';
     return;
@@ -1615,9 +1803,6 @@ async function submit(retry?: AgentTask) {
       selectedId.value = created.id;
       await updateRoute(created.id);
     }
-    const outboundText = !retry && attachedContext.value
-      ? `${text}\n\n【工况：${attachedContext.value.label}｜${attachedContext.value.spec}】`
-      : text;
     const task = await sendConversationMessage(
       selectedId.value,
       outboundText,
@@ -1628,10 +1813,10 @@ async function submit(retry?: AgentTask) {
     );
     if (stopped) return;
     upsert(task);
-    question.value = '';
-    attachedContext.value = undefined;
-    drafts.delete(selectedId.value);
-    drafts.delete('');
+    if (!retry) {
+      question.value = '';
+      attachedContext.value = undefined;
+    }
     atBottom.value = true;
     await scrollLatest();
     listen(task.id);
@@ -1652,11 +1837,14 @@ async function submit(retry?: AgentTask) {
 
 async function cancel() {
   if (!currentTask.value || cancelling.value) return;
+  const version = selection;
+  const id = currentTask.value.id;
   cancelling.value = true;
   try {
-    upsert(await cancelAgentTask(currentTask.value.id));
+    const updated = await cancelAgentTask(id);
+    if (!stopped && selection === version && currentTask.value?.id === id) upsert(updated);
   } catch (error) {
-    sendError.value = agentError(error);
+    if (!stopped && selection === version && currentTask.value?.id === id) sendError.value = agentError(error);
   } finally {
     cancelling.value = false;
   }
@@ -1669,10 +1857,24 @@ function composerKeydown(event: KeyboardEvent) {
   }
 }
 
-function useSuggestion(prompt: string, scopedDevice?: string) {
-  if (sending.value || currentTask.value) return;
+async function useSuggestion(prompt: string, scopedDevice?: string) {
+  if (sending.value || currentTask.value || loading.value) return;
+  if (attachedContext.value || (question.value.trim() && question.value !== prompt)) {
+    const version = selection;
+    const stillCurrent = captureAccess();
+    try {
+      await ElMessageBox.confirm('使用快捷提问会替换当前文字和引用工况。', '替换当前草稿？', {
+        confirmButtonText: '替换草稿', cancelButtonText: '保留草稿',
+      });
+    } catch {
+      composerInput.value?.focus();
+      return;
+    }
+    if (!stillCurrent() || selection !== version || sending.value || currentTask.value) return;
+  }
+  if (scopedDevice && !authorizedFocus(scopedDevice)) return;
   attachedContext.value = undefined;
-  if (scopedDevice && analysisDevices.value.some((d) => d.code === scopedDevice)) {
+  if (scopedDevice) {
     deviceCode.value = scopedDevice;
   } else if (analysisDevices.value.length > 1 && scopedDevice === undefined) {
     deviceCode.value = '';
@@ -1793,8 +1995,8 @@ async function removeConversation(item: AgentConversation) {
   deleting.value = item.id;
   try {
     await deleteConversation(item.id);
-    drafts.delete(item.id);
     if (selectedId.value === item.id) newConversation();
+    drafts.value.delete(item.id);
     await refreshList();
   } catch (error) {
     pageError.value = agentError(error);
@@ -1821,7 +2023,6 @@ async function confirmPurgeConversation(item: AgentConversation, fromTrash: bool
   purging.value = item.id;
   try {
     await permanentlyDeleteConversation(item.id);
-    drafts.delete(item.id);
     if (fromTrash) {
       deletedConversations.value = deletedConversations.value.filter((row) => row.id !== item.id);
       if (restoredNotice.value?.id === item.id) restoredNotice.value = undefined;
@@ -1829,6 +2030,7 @@ async function confirmPurgeConversation(item: AgentConversation, fromTrash: bool
       if (selectedId.value === item.id) newConversation();
       await refreshList();
     }
+    drafts.value.delete(item.id);
   } catch (error) {
     if (fromTrash) trashError.value = agentError(error);
     else pageError.value = agentError(error);
@@ -1844,13 +2046,15 @@ function openTrash() {
 
 async function loadTrash() {
   if (trashLoading.value) return;
+  const stillCurrent = captureAccess();
   trashLoading.value = true;
   trashError.value = '';
   restoredNotice.value = undefined;
   try {
-    deletedConversations.value = await getDeletedConversations();
+    const list = await getDeletedConversations();
+    if (stillCurrent()) deletedConversations.value = list;
   } catch (error) {
-    trashError.value = agentError(error);
+    if (stillCurrent()) trashError.value = agentError(error);
   } finally {
     trashLoading.value = false;
   }
@@ -1907,6 +2111,16 @@ function retryQuestion(task: AgentTask) {
   }
 }
 
+function jumpToTurn(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const target = messageViewport.value?.querySelectorAll<HTMLElement>('.chat-turn')[Number(select.value)];
+  select.value = '';
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'start' });
+  onScroll();
+}
+
 function onScroll() {
   const el = messageViewport.value;
   if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
@@ -1933,11 +2147,12 @@ function scheduleScroll() {
   }
 }
 
-async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: string) {
+async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: string, origin?: HTMLElement) {
   const requestedRef = reference || '';
   // Toggle off cleanly if clicking the same tab/reference button while docked panel is already showing it.
   if (
     panelOpen.value &&
+    !panelError.value &&
     dockedEvidence.value &&
     panelTask.value?.id === task.id &&
     panelTab.value === tab &&
@@ -1947,12 +2162,9 @@ async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: 
     panelOpen.value = false;
     return;
   }
-  if (!reference && tab === 'sources' && !(task.evidenceCount ?? task.evidence.length)) {
-    reference = task.result.match(/\b(?:H\d+)?E\d+\b/)?.[0];
-  }
-  const match = reference?.match(/^H(\d+)(E\d+)$/);
-  const source = match ? turns.value.find((item) => item.turn === Number(match[1])) : task;
-  focusReference.value = match ? match[2] : reference || '';
+  const { source, id } = citationTarget(turns.value, task, reference);
+  citationOrigin.value = origin;
+  focusReference.value = id;
   panelTab.value = tab;
   panelOpen.value = true;
   panelError.value = '';
@@ -1960,6 +2172,7 @@ async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: 
   const controller = new AbortController();
   panelController = controller;
   if (!source) {
+    panelLoading.value = false;
     panelTask.value = undefined;
     panelError.value = '未找到该引用对应的历史轮次';
     return;
@@ -1969,8 +2182,13 @@ async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: 
   try {
     const full = await getAgentTask(source.id, controller.signal);
     if (!stopped && !controller.signal.aborted) {
-      panelTask.value = full;
-      upsert(full);
+      // Never replace a newer stream snapshot with an earlier detail response.
+      if (panelTask.value !== source) return;
+      if (active(source)) panelTask.value = full;
+      else {
+        if (dockedEvidence.value) preserveReadingPosition();
+        upsert(full);
+      }
     }
   } catch (error) {
     if (!controller.signal.aborted) panelError.value = agentError(error);
@@ -1979,9 +2197,48 @@ async function inspect(task: AgentTask, tab: 'sources' | 'process', reference?: 
   }
 }
 
-function retryEvidence() {
-  if (panelTask.value) void inspect(panelTask.value, panelTab.value, focusReference.value);
+function switchPanelTurn(turn: AgentTask) {
+  if (panelTask.value?.id === turn.id && !panelError.value) return;
+  void inspect(turn, panelTab.value);
 }
+
+function retryEvidence() {
+  if (panelTask.value) void inspect(panelTask.value, panelTab.value, focusReference.value, citationOrigin.value);
+}
+
+// Preserve the line being read when docking changes the width of all preceding turns.
+function preserveReadingPosition() {
+  const viewport = messageViewport.value;
+  if (!viewport) return;
+  const rect = viewport.getBoundingClientRect();
+  const focused = document.activeElement;
+  const anchor = focused && viewport.contains(focused) && focused.matches('a, button')
+    ? focused
+    : document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 3)
+        .find(el => viewport.contains(el) && el.matches('p, li, tr, h1, h2, h3, .user-message, .message-actions'));
+  const before = anchor?.getBoundingClientRect().top;
+  const follow = atBottom.value && !anchor;
+  void nextTick(() => {
+    if (viewport !== messageViewport.value) return;
+    if (anchor?.isConnected && before !== undefined) {
+      viewport.scrollTop += anchor.getBoundingClientRect().top - before;
+    } else if (follow) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+    onScroll();
+  });
+}
+
+watch(() => dockedEvidence.value && panelOpen.value, preserveReadingPosition);
+watch(panelOpen, open => {
+  if (!open) {
+    citationOrigin.value = undefined;
+    panelController?.abort();
+    panelLoading.value = false;
+    panelTask.value = undefined;
+    focusReference.value = '';
+  }
+});
 
 watch(
   () => route.query.conversation,
@@ -1992,17 +2249,49 @@ watch(
   },
 );
 
+watch(() => activeSession.value?.username, (_, previous) => {
+  if (!previous || stopped) return;
+  selection++;
+  haltStream();
+  selectionController?.abort();
+  panelController?.abort();
+  memoryController?.abort();
+  panelOpen.value = memoryOpen.value = trashOpen.value = false;
+  historyMenu.value = null;
+  restoredNotice.value = undefined;
+  conversation.value = undefined;
+  selectedId.value = '';
+  turns.value = [];
+  loading.value = false;
+  deviceCode.value = '';
+  question.value = '';
+  historyQuery.value = '';
+});
+
 watch(
-  () => activeSession.value?.accessRevision,
-  async (next, prev) => {
-    if (prev === undefined || next === undefined || next === prev || stopped) return;
+  [() => activeSession.value?.username, () => activeSession.value?.accessRevision],
+  async ([username], [previous]) => {
+    if (!previous || stopped) return;
+    drafts.value.clear();
+    attachedContext.value = undefined;
+    openComposerMenu.value = null;
+    const stillCurrent = captureAccess();
+    alerts.value = [];
+    devices.value = [];
+    conversations.value = [];
+    listError.value = '';
+    deletedConversations.value = [];
+    trashOpen.value = false;
+    if (!username) return;
     try {
-      devices.value = await getDevices(true);
+      const assets = await getDevices(true);
+      if (!stillCurrent()) return;
+      devices.value = assets;
       deviceCode.value = authorizedFocus(deviceCode.value);
-      await refreshList();
     } catch {
-      /* Session interceptor handles expired sessions. */
+      if (stillCurrent()) deviceCode.value = '';
     }
+    if (stillCurrent()) await refreshList();
   },
 );
 
@@ -2017,6 +2306,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopped = true;
+  clearTimeout(flashTimer);
+  flashedCitation?.removeAttribute('data-reading-flash');
   document.removeEventListener('pointerdown', closeOnOutside);
   document.removeEventListener('keydown', closeOnEscape);
   window.removeEventListener('resize', closePopoverOnResize);
@@ -2056,7 +2347,8 @@ onBeforeUnmount(() => {
 .agent-composer-popover .acp-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
   margin-bottom: 6px;

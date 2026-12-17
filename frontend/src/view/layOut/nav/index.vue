@@ -51,11 +51,11 @@
               class="pulse-seg is-abnormal"
               :class="{ 'is-active': showDevices && pulseTab === 'abnormal' }"
               :aria-expanded="showDevices && pulseTab === 'abnormal'"
-              title="查看当前越限设备"
+              title="查看末次采样越限的设备"
               @click="togglePulse('abnormal')"
             >
               <span class="pulse-alert-dot" aria-hidden="true" />
-              <span class="pulse-label">越限</span>
+              <span class="pulse-label">末次越限</span>
               <b class="pulse-num"><AnimatedNumber :value="abnormalCount" :duration="300" /></b>
               <el-icon class="pulse-chevron" :class="{ 'is-open': showDevices && pulseTab === 'abnormal' }">
                 <ArrowDown />
@@ -88,7 +88,7 @@
                   :aria-selected="pulseTab === 'abnormal'"
                   @click="pulseTab = 'abnormal'"
                 >
-                  越限 <span class="mono">{{ abnormalCount }}</span>
+                  末次采样越限 <span class="mono">{{ abnormalCount }} 台</span>
                 </button>
               </div>
 
@@ -108,7 +108,7 @@
             </div>
             <div v-else v-loading="devicesLoading" class="popover-list">
               <p v-if="!devicesLoading && !filteredPulseDevices.length" class="popover-empty">
-                当前暂无越限设备
+                末次采样暂无越限设备
               </p>
               <div
                 v-for="row in filteredPulseDevices"
@@ -148,7 +148,7 @@
         <kbd>⌘K</kbd>
       </button>
 
-      <RouterLink v-if="hasPermission(pagePermission('/visualization'))" class="visualization-link" to="/visualization">
+      <RouterLink v-if="hasPermission(pagePermission('/visualization'))" class="visualization-link" aria-label="大屏" to="/visualization">
         <el-icon><DataAnalysis /></el-icon>
         <span>大屏</span>
       </RouterLink>
@@ -328,7 +328,7 @@ const crumbCurrent = computed(() => {
 
 function primaryReading(device: Device): string {
   const m = device.metrics[0];
-  return m ? `${formatValue(device.latest[m.key])} ${m.unit}` : "—";
+  return m && Number.isFinite(device.latest[m.key]) ? `${formatValue(device.latest[m.key])} ${m.unit}` : "—";
 }
 
 onMounted(async () => {
@@ -370,11 +370,10 @@ function handleAccountCommand(cmd: string) {
   flex: none;
   gap: 12px;
   padding-inline: 14px 16px;
-  --el-header-height: 46px;
-  height: 46px;
-  border: 1px solid var(--shell-border);
-  border-radius: var(--island-radius);
-  box-shadow: var(--specular-top), var(--island-shadow);
+  --el-header-height: 54px;
+  height: var(--el-header-height);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 .nav-header::before {
   content: "";
@@ -382,9 +381,7 @@ function handleAccountCommand(cmd: string) {
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--rail);
-  backdrop-filter: blur(18px) saturate(1.18);
-  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  background: var(--surface);
   pointer-events: none;
 }
 
@@ -815,18 +812,15 @@ function handleAccountCommand(cmd: string) {
   color: var(--muted);
 }
 
-/* Dedicated Rounded Workspace Canvas Below Top Bar */
+/* The route owns the working surface. */
 .route-content {
   position: relative;
   width: 100%;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: clamp(16px, 1.8vw, 22px);
-  border: 1px solid var(--shell-border);
-  border-radius: var(--canvas-radius);
+  padding: clamp(12px, 1.35vw, 20px);
   background: var(--canvas-bg);
-  box-shadow: var(--specular-top), var(--island-shadow);
   overflow-y: auto;
 }
 .route-content.spatial-workspace {
@@ -935,6 +929,12 @@ function handleAccountCommand(cmd: string) {
   .line-pulse { display: none; }
 }
 @media (max-width: 520px) {
-  .account-name, .palette-trigger kbd { display: none; }
+  .crumb-parent, .crumb-sep, .account-name, .palette-trigger kbd { display: none; }
+  .nav-header { padding-inline: 8px; gap: 6px; }
+  .nav-left { gap: 4px; }
+}
+@media (max-width: 375px) {
+  .visualization-link span { display: none; }
+  .visualization-link { width: 30px; padding-inline: 0; justify-content: center; }
 }
 </style>

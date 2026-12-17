@@ -1,13 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="cmdk-backdrop" role="presentation" @click.self="close">
-      <div
-        class="cmdk-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="全局快速定位面板"
-        @keydown="onKeydown"
-      >
+    <dialog ref="dialogEl" class="cmdk-backdrop" aria-label="全局快速定位面板"
+      @cancel.prevent="close" @click.self="close" @keydown="onKeydown">
+      <div v-if="modelValue" class="cmdk-dialog">
         <div class="cmdk-input-row">
           <el-icon class="cmdk-search-icon"><Search /></el-icon>
           <input
@@ -15,14 +10,19 @@
             v-model="query"
             type="text"
             class="cmdk-input"
-            placeholder="搜索页面、设备档案、历史告警，或输入诊断关键词…"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="cmdk-results"
+            :aria-expanded="!!items.length"
+            :aria-activedescendant="items.length ? 'cmdk-entry-' + activeIndex : undefined"
+            placeholder="搜索页面、设备、告警，或向 AI 提问"
             aria-label="搜索命令或设备"
           />
-          <kbd class="cmdk-esc">ESC</kbd>
+          <button class="cmdk-esc" type="button" aria-label="关闭搜索" @click="close">Esc</button>
         </div>
 
-        <div class="cmdk-body" role="listbox" aria-label="匹配结果">
-          <p v-if="!items.length" class="cmdk-empty">未找到匹配「{{ query }}」的页面、设备或告警</p>
+        <div id="cmdk-results" ref="resultsEl" class="cmdk-body" role="listbox" aria-label="匹配结果">
+          <p v-if="!items.length" class="cmdk-empty" role="status">没有匹配结果，试试设备编号或页面名称</p>
 
           <button
             v-for="(item, index) in items"
@@ -31,8 +31,11 @@
             class="cmdk-item"
             :class="{ active: index === activeIndex }"
             role="option"
+            :id="'cmdk-entry-' + index"
+            tabindex="-1"
+            @mousedown.prevent
             :aria-selected="index === activeIndex"
-            @mouseenter="activeIndex = index"
+            @pointermove="activeIndex = index"
             @click="execute(item)"
           >
             <span class="cmdk-item-icon" :class="item.tone">
@@ -52,7 +55,7 @@
           <span><kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> 随时唤起</span>
         </footer>
       </div>
-    </div>
+    </dialog>
   </Teleport>
 </template>
 
@@ -92,6 +95,8 @@ interface PaletteItem {
 const props = defineProps<{ modelValue: boolean; devices: Device[]; alerts: Alert[] }>();
 const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
 const router = useRouter();
+const dialogEl = ref<HTMLDialogElement>();
+const resultsEl = ref<HTMLElement>();
 const inputEl = ref<HTMLInputElement>();
 const query = ref("");
 const activeIndex = ref(0);
@@ -99,15 +104,15 @@ const activeIndex = ref(0);
 const pageEntries: PaletteItem[] = [
   { key: "p-home", title: "总览", subtitle: "三维产线沙盘、实时状态与近期告警", kind: "工作区", icon: House, to: "/homePage" },
   { key: "p-replay", title: "产线回放", subtitle: "时序逐帧推演与双通道对照", kind: "回放", icon: VideoPlay, to: "/replay" },
-  { key: "p-device", title: "设备", subtitle: "全线设备工况与数字孪生档案", kind: "资产", icon: Tickets, to: "/device" },
-  { key: "p-data", title: "数据", subtitle: "历史采样查询、叠加对比与导出", kind: "数据", icon: DataLine, to: "/dataCenter" },
+  { key: "p-device", title: "设备台账", subtitle: "查看设备工况和档案", kind: "资产", icon: Tickets, to: "/device" },
+  { key: "p-data", title: "数据趋势", subtitle: "查询、对比和导出历史采样", kind: "数据", icon: DataLine, to: "/dataCenter" },
   { key: "p-alerts", title: "告警中心", subtitle: "越限记录、偏差刻度与排查指引", kind: "现场运维", icon: Bell, to: "/alerts" },
   { key: "p-operations", title: "运维协同", subtitle: "检修工单流转、班次通报与跨组协查申请", kind: "现场运维", icon: DocumentChecked, to: "/operations" },
-  { key: "p-security", title: "加密与凭证", subtitle: "格 CP-ABE 公参、小策略矩阵、沙箱验证与密钥台账", kind: "安全与治理", icon: Lock, to: "/security" },
+  { key: "p-security", title: "加密与凭证", subtitle: "查看密钥签发记录、试算解密条件或验证权限", kind: "安全与治理", icon: Lock, to: "/security" },
   { key: "p-audit", title: "审计与性能", subtitle: "密文访问审计导出与双引擎性能基准对比", kind: "安全与治理", icon: DataLine, to: "/audit-bench" },
   { key: "p-agent", title: "AI 分析", subtitle: "多智能体采样核查与运维取证", kind: "AI", icon: Cpu, to: "/agent" },
   { key: "p-profile", title: "个人中心", subtitle: "查看本人授权设备、角色范围与修改密码", kind: "账号", icon: User, to: "/profile" },
-  { key: "p-system", title: "系统管理", subtitle: "设备分组、账号与授权", kind: "管理", icon: Setting, to: "/system" },
+  { key: "p-system", title: "系统管理", subtitle: "账号授权、设备分组和角色权限", kind: "管理", icon: Setting, to: "/system" },
   { key: "p-board", title: "可视化大屏", subtitle: "全屏监测与自动巡检", kind: "大屏", icon: DataAnalysis, to: "/visualization" },
 ];
 
@@ -126,7 +131,7 @@ const items = computed<PaletteItem[]>(() => {
     .slice(0, 10)
     .map((device) => {
       const m = device.metrics[0];
-      const reading = m ? `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}` : "";
+      const reading = m && Number.isFinite(device.latest[m.key]) ? `${m.name} ${formatValue(device.latest[m.key])} ${m.unit}` : "";
       return {
         key: `d-${device.code}`,
         title: `${device.name} (${device.code})`,
@@ -144,7 +149,7 @@ const items = computed<PaletteItem[]>(() => {
     .map((alert) => ({
       key: `a-${alert.id}`,
       title: alert.title,
-      subtitle: `${alert.deviceName} · ${formatDate(alert.occurredAt)} · 读数 ${formatValue(alert.value)} ${alert.unit}`,
+      subtitle: `${alert.deviceName} · ${formatDate(alert.occurredAt)}${Number.isFinite(alert.value) ? ` · 读数 ${formatValue(alert.value)} ${alert.unit}` : ""}`,
       kind: "告警详情",
       tone: alert.severity,
       icon: Bell,
@@ -159,7 +164,7 @@ const items = computed<PaletteItem[]>(() => {
     combined.push({
       key: "ai-ask",
       title: `向 AI 提问：「${query.value.trim()}」`,
-      subtitle: `进入多智能体分析工作台检索采样与知识依据${scopeHint}`,
+      subtitle: `带入 AI 对话，确认后发送${scopeHint}`,
       kind: "AI 诊断",
       icon: Cpu,
       to: {
@@ -175,8 +180,9 @@ const items = computed<PaletteItem[]>(() => {
   return combined.slice(0, 18);
 });
 
-watch(() => items.value.length, () => {
+watch([query, () => items.value.length], () => {
   activeIndex.value = 0;
+  if (resultsEl.value) resultsEl.value.scrollTop = 0;
 });
 
 watch(
@@ -186,7 +192,11 @@ watch(
       query.value = "";
       activeIndex.value = 0;
       await nextTick();
+      if (!props.modelValue) return;
+      dialogEl.value?.showModal();
       inputEl.value?.focus();
+    } else {
+      dialogEl.value?.close();
     }
   },
 );
@@ -201,15 +211,14 @@ function execute(item: PaletteItem) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape") {
+  if (event.isComposing || event.keyCode === 229 || event.target !== inputEl.value) return;
+  const count = items.value.length;
+  if (!count) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    close();
-  } else if (event.key === "ArrowDown") {
-    event.preventDefault();
-    if (items.value.length) activeIndex.value = (activeIndex.value + 1) % items.value.length;
-  } else if (event.key === "ArrowUp") {
-    event.preventDefault();
-    if (items.value.length) activeIndex.value = (activeIndex.value - 1 + items.value.length) % items.value.length;
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    activeIndex.value = (activeIndex.value + direction + count) % count;
+    void nextTick(() => resultsEl.value?.querySelector(".active")?.scrollIntoView({ block: "nearest" }));
   } else if (event.key === "Enter" && items.value[activeIndex.value]) {
     event.preventDefault();
     execute(items.value[activeIndex.value]);
@@ -218,14 +227,23 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
-.cmdk-backdrop {
+.cmdk-backdrop::backdrop { background: transparent; }
+.cmdk-backdrop[open] {
   position: fixed;
+  margin: 0;
+  border: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
   inset: 0;
-  z-index: 2600;
   display: grid;
   place-items: start center;
   padding: clamp(48px, 11vh, 120px) 16px 24px;
-  background: rgba(12, 20, 34, 0.48);
+  background: var(--workspace-scrim);
   backdrop-filter: blur(6px);
   animation: cmdk-fade 150ms ease-out;
 }
@@ -257,7 +275,8 @@ function onKeydown(event: KeyboardEvent) {
 }
 .cmdk-input::placeholder { color: var(--muted); }
 .cmdk-esc {
-  padding: 2px 6px;
+  cursor: pointer;
+  padding: 5px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--surface-raised);
@@ -358,7 +377,15 @@ function onKeydown(event: KeyboardEvent) {
 }
 @keyframes cmdk-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes cmdk-pop { from { opacity: 0; transform: translateY(-6px) scale(0.985); } to { opacity: 1; transform: none; } }
+@media (max-width: 600px), (max-height: 500px) {
+  .cmdk-backdrop[open] { padding: 12px; }
+  .cmdk-footer { display: none; }
+  .cmdk-input-row { padding: 10px; }
+  .cmdk-input { font-size: 16px; }
+  .cmdk-body { max-height: calc(100dvh - 96px); }
+  .cmdk-item-kind { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .cmdk-backdrop, .cmdk-dialog { animation: none; }
+  .cmdk-backdrop[open], .cmdk-dialog { animation: none; }
 }
 </style>

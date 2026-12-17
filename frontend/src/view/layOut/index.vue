@@ -116,8 +116,8 @@ onUnmounted(() => {
 
 <style scoped>
 .layout {
-  --shell-pad: 10px;
-  --shell-gap: 10px;
+  --shell-pad: 0px;
+  --shell-gap: 0px;
   --sidebar-width: 200px;
   height: 100dvh;
   min-height: 0;
@@ -184,6 +184,15 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
+@media (min-width: 761px) {
+  .sidebar-pane {
+    border: none;
+    border-right: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--surface);
+  }
+}
 @media (max-width: 760px) {
   .layout {
     --shell-pad: 0px;

@@ -58,6 +58,8 @@
                 >
                   屋架
                 </button>
+                <button type="button" class="structure-toggle" :aria-pressed="motion"
+                  title="工艺动画仅作示意，动作速度和节拍不代表现场实测" @click="motion = !motion">工艺动画</button>
               </div>
             </div>
           </div>
@@ -143,9 +145,11 @@ const props = defineProps<{
   selectedCode?: string;
 }>();
 const night = computed(() => workbenchTheme.value === "dark");
-const emit = defineEmits<{ select: [code: string] }>();
+const emit = defineEmits<{ select: [code: string]; preview: [code: string] }>();
 
 const hallVisible = ref(true);
+const allLabels = ref(!props.screen);
+const motion = ref(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 const controlsCollapsed = ref(false);
 const local = ref(""),
   host = ref<HTMLDivElement>(),
@@ -162,12 +166,13 @@ const reading = computed(() => {
   return metric.name + " " + (Number.isFinite(value) ? formatValue(value) + " " + metric.unit : "—");
 });
 
-const cameras = [
-  { key: "line", label: "全景" },
+const cameras = computed(() => [
+  { key: "line", label: props.devices.length <= 4 ? "适配" : "全景" },
+  ...(props.devices.length <= 4 ? [{ key: "wide" as const, label: "全景" }] : []),
   { key: "top", label: "俯视" },
   { key: "device", label: "近景" },
-] as const;
-const activeCameraLabel = computed(() => cameras.find((item) => item.key === camera.value)?.label ?? "全景");
+] as const);
+const activeCameraLabel = computed(() => cameras.value.find((item) => item.key === camera.value)?.label ?? "全景");
 
 const sequence = [
   { label: "加热", codes: ["RHF-01", "RHF-02", "IDF-01", "IDF-02"] },
@@ -195,7 +200,11 @@ function setHall(visible: boolean) {
   hallVisible.value = visible;
 }
 
-defineExpose({ locateStage, setCamera, setHall });
+function preview(value: string) {
+  scene?.preview(value);
+}
+
+defineExpose({ locateStage, setCamera, setHall, motion, allLabels, mode, preview });
 
 let scene: ReturnType<typeof createSteelScene> | undefined;
 function select(value: string) {
@@ -219,7 +228,9 @@ watch(host, async (element, _old, cleanup) => {
     const { createSteelScene } = await import("./steelScene");
     await nextTick();
     if (stopped) return;
-    scene = createSteelScene(element, Boolean(props.screen), select);
+    scene = createSteelScene(element, Boolean(props.screen), select, value => emit("preview", value));
+    scene.setMotion(motion.value);
+    scene.setAllLabels(allLabels.value);
     scene.setNight(night.value);
     scene.update(props.devices, code.value);
     scene.showHall(hallVisible.value);
@@ -242,6 +253,8 @@ watch(host, async (element, _old, cleanup) => {
   }
 });
 
+watch(allLabels, value => scene?.setAllLabels(value));
+watch(motion, value => scene?.setMotion(value));
 watch(hallVisible, (value) => scene?.showHall(value));
 watch(night, (value) => scene?.setNight(value), { flush: "sync" });
 watch([() => props.devices, code], () => scene?.update(props.devices, code.value));
@@ -533,6 +546,11 @@ html.dark .workshop-map:not(.screen-map) {
   border-left: 1px solid color-mix(in srgb, var(--map-ink) 32%, transparent);
   pointer-events: none;
 }
+.map-chart :deep(.station-label.below::after) {
+  top: auto;
+  bottom: 100%;
+  height: 10px;
+}
 .map-chart :deep(.station-label .pin-reading) {
   display: none;
   padding-left: 5px;
@@ -540,6 +558,7 @@ html.dark .workshop-map:not(.screen-map) {
   font-weight: 680;
 }
 .map-chart :deep(.station-label:hover),
+.map-chart :deep(.station-label.preview),
 .map-chart :deep(.station-label.selected) {
   z-index: 3;
   background: #244560;
@@ -547,15 +566,32 @@ html.dark .workshop-map:not(.screen-map) {
   color: #f6faff;
   box-shadow: 0 6px 16px rgba(18, 36, 54, 0.24);
 }
-.map-chart :deep(.station-label:hover .pin-reading:not(:empty)),
-.map-chart :deep(.station-label.selected .pin-reading:not(:empty)) {
+.map-chart :deep(.station-label[hidden]) { display: none; }
+.map-chart :deep(.station-label.expanded .pin-reading:not(:empty)) {
   display: inline;
 }
 .map-chart :deep(.station-label.coupled:not(.selected)) {
   border-color: #6b95b8;
 }
 .map-chart :deep(.station-label.dimmed) {
-  opacity: 0.52;
+  opacity: 0.72;
+}
+.map-chart :deep(.station-label[data-state="critical"]),
+.map-chart :deep(.station-label[data-state="warning"]) {
+  z-index: 2;
+  background: #90332f;
+  border-color: #ffb6a8;
+  color: white;
+  box-shadow: 0 3px 9px #431e2030;
+}
+.map-chart :deep(.station-label[data-state="warning"]) {
+  background: #854910;
+  border-color: #ffd897;
+}
+.map-chart :deep(.station-label.selected),
+.map-chart :deep(.station-label:focus-visible) {
+  outline: 2px solid var(--pill-bg);
+  outline-offset: 1px;
 }
 
 /* Floating positioning in 3D mode */
@@ -688,5 +724,11 @@ html.dark .workshop-map:not(.screen-map) {
     padding: 6px 8px;
     gap: 5px;
   }
+}
+@media (max-width: 540px) {
+  .controls-full-inner { flex-wrap: wrap; }
+  .controls-3d-inner { gap: 2px; flex-wrap: wrap; }
+  .map-head button { padding: 6px 4px; }
+  .structure-toggle { margin-inline: 0; }
 }
 </style>

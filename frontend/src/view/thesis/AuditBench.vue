@@ -1,10 +1,14 @@
 <template>
-  <section class="audit-page" aria-label="审计与性能">
+  <section ref="ledgerPage" class="audit-page governance-page" :class="{ 'compact-ledger': compact }" aria-label="审计与性能">
     <header class="workspace-toolbar">
       <div class="workspace-tabs" role="group" aria-label="审计与性能视图">
         <button type="button" :aria-pressed="active === 'ledger'" @click="active = 'ledger'">访问审计</button>
         <button type="button" :aria-pressed="active === 'bench'" @click="active = 'bench'">性能实验</button>
       </div>
+      <el-button v-if="active === 'ledger' && canExport" :loading="exporting"
+        :disabled="loading || filtersChanged || !entries.length"
+        :title="filtersChanged ? '请先查询新条件' : '导出查询条件下的全部记录'"
+        @click="exportRows">导出查询结果</el-button>
     </header>
 
     <section v-if="active === 'ledger'" class="audit-panel ledger-panel">
@@ -16,7 +20,7 @@
               <el-select v-model="draft.decision" aria-label="访问判定" placeholder="全部判定" clearable>
                 <el-option v-for="decision in decisions" :key="decision" :value="decision" :label="decisionLabel(decision)" />
               </el-select>
-              <el-date-picker v-model="dateRange" type="datetimerange" class="date-range"
+              <el-date-picker v-model="dateRange" type="datetimerange"
                 start-placeholder="起始时间" end-placeholder="结束时间" range-separator="至"
                 format="MM-DD HH:mm" time-format="HH:mm" aria-label="审计时间范围（本机时区）" />
             </div>
@@ -25,7 +29,8 @@
                 {{ advancedFilters ? "收起筛选" : "更多筛选" }}<span v-if="advancedFilterCount">（{{ advancedFilterCount }}）</span>
               </el-button>
               <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
-              <el-button v-if="canExport" native-type="button" :loading="exporting" @click="exportRows">导出当前筛选</el-button>
+              <button v-if="filtersChanged || hasAppliedFilters" type="button" class="ledger-reset"
+                :disabled="loading" @click="resetFilters">重置</button>
             </div>
           </div>
           <div v-show="advancedFilters" id="audit-advanced-filters" class="audit-filter-fields advanced-filters">
@@ -39,17 +44,27 @@
               <el-option label="在线" value="online" /><el-option label="沙箱" value="sandbox" />
             </el-select>
           </div>
+          <p v-if="filtersChanged" class="query-hint" role="status">筛选条件已修改，点击查询更新列表。</p>
         </form>
         <el-alert v-if="ledgerError" :title="ledgerError" type="error" :closable="false" show-icon class="ledger-alert" />
       </div>
 
-      <div class="ledger-table-wrap">
-        <el-table :data="entries" height="100%" v-loading="loading" row-key="id" empty-text="没有符合条件的记录">
+      <div class="ledger-table-wrap" :aria-busy="loading">
+        <WorkspaceState v-if="!entries.length && loading" busy title="正在查询访问记录" />
+        <WorkspaceState v-else-if="!entries.length && ledgerError" title="未能读取访问记录" error @action="load" />
+        <WorkspaceState v-else-if="!entries.length" :filtered="hasAppliedFilters" @action="resetFilters"
+          :title="hasAppliedFilters ? '没有匹配的访问记录' : '暂无访问记录'" />
+        <el-table v-else :data="entries" height="100%" v-loading="loading" row-key="id" element-loading-text="正在查询访问记录">
           <el-table-column type="expand">
             <template #default="{ row }">
               <dl class="audit-detail">
+                <div><dt>访问账号</dt><dd>{{ row.username }}</dd></div>
+                <div v-if="compact"><dt>访问主体</dt><dd>{{ row.name }} · {{ actorLabel(row.actor) }}</dd></div>
+                <div v-if="compact"><dt>网关耗时</dt><dd>{{ ms(row.handlerMs) }}</dd></div>
+                <div v-if="compact && resourceDetail(row)"><dt>资源明细</dt><dd>{{ resourceDetail(row) }}</dd></div>
+                <div><dt>加密方案</dt><dd>{{ schemeLabel(row.scheme) }}</dd></div>
                 <div><dt>任务</dt><dd><code>{{ row.taskId || (row.isSandbox ? "沙箱演练" : "—") }}</code></dd></div>
-                <div><dt>凭证指纹</dt><dd><code :title="row.keyId">{{ row.keyId ? row.keyId.slice(0, 16) + "…" : (row.isSandbox ? "临时试验密钥" : "—") }}</code></dd></div>
+                <div><dt>凭证指纹</dt><dd><code>{{ row.keyId || (row.isSandbox ? "临时试验密钥" : "—") }}</code></dd></div>
                 <template v-if="row.isSandbox && row.decision !== 'DENY_CRYPTO_UNAVAILABLE' && !hasStageTiming(row)">
                   <div><dt>阶段明细</dt><dd>早期沙箱记录（未采集细分耗时）</dd></div>
                 </template>
@@ -63,23 +78,38 @@
               </dl>
             </template>
           </el-table-column>
-          <el-table-column label="时间（UTC+8）" min-width="148"><template #default="{ row }">{{ date.format(new Date(row.createdAt)) }}</template></el-table-column>
+          <el-table-column v-if="compact" label="访问记录（UTC+8）">
+            <template #default="{ row }">
+              <div class="ledger-summary">
+                <strong>{{ resourceLabel(row) }}</strong>
+                <span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span>
+              </div>
+              <time class="ledger-secondary mono" :datetime="row.createdAt">{{ auditDay.format(new Date(row.createdAt)) }} {{ auditTime.format(new Date(row.createdAt)) }} · {{ row.name }}</time>
+            </template>
+          </el-table-column>
+          <template v-else>
+          <el-table-column label="时间（UTC+8）" min-width="137">
+            <template #default="{ row }">
+              <time class="mono" :datetime="row.createdAt">{{ auditTime.format(new Date(row.createdAt)) }}</time>
+              <span class="ledger-secondary mono">{{ auditDay.format(new Date(row.createdAt)) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="资源" min-width="180">
             <template #default="{ row }">
               <strong>{{ resourceLabel(row) }}</strong>
-              <span v-if="resourceDetail(row)" class="cell-secondary">{{ resourceDetail(row) }}</span>
+              <span v-if="resourceDetail(row)" class="ledger-secondary">{{ resourceDetail(row) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="访问主体" min-width="112">
-            <template #default="{ row }"><strong>{{ row.name }}</strong><span class="cell-secondary">{{ actorLabel(row.actor) }}</span></template>
+            <template #default="{ row }"><strong>{{ row.name }}</strong><span class="ledger-secondary">{{ actorLabel(row.actor) }}</span></template>
           </el-table-column>
-          <el-table-column label="判定" min-width="125"><template #default="{ row }"><span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
-          <el-table-column label="方案" min-width="116"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
-          <el-table-column label="网关耗时" min-width="96" align="right"><template #default="{ row }"><span class="mono">{{ ms(row.handlerMs) }}</span></template></el-table-column>
+          <el-table-column label="判定" min-width="143"><template #default="{ row }"><span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
+          <el-table-column label="网关耗时" min-width="109" align="right"><template #default="{ row }"><span class="mono">{{ ms(row.handlerMs) }}</span></template></el-table-column>
+          </template>
         </el-table>
       </div>
 
-      <footer class="table-footer" aria-label="审计分页栏">
+      <footer v-if="total" class="table-footer" aria-label="审计分页栏">
         <span class="table-footer-meta mono" aria-live="polite">
           共 <strong>{{ total }}</strong> 条 · 第 <strong>{{ currentPage }}</strong> / <strong>{{ displayTotalPages }}</strong> 页
         </span>
@@ -91,7 +121,7 @@
           :total="total"
           :disabled="loading"
           background
-          layout="sizes, prev, pager, next, jumper"
+          :layout="compact ? 'sizes, prev, next' : 'sizes, prev, pager, next'"
           @current-change="load"
           @size-change="handleSizeChange"
         />
@@ -112,7 +142,7 @@
         </div>
       </div>
       <el-alert v-if="benchError" :title="benchError" type="error" :closable="false" show-icon />
-      <el-empty v-else-if="!artifact" :description="benchLoading ? '正在读取实验结果' : `${benchNames[benchType]}暂无实测结果`" :image-size="70" />
+      <WorkspaceState v-else-if="!artifact" :busy="benchLoading" :title="benchLoading ? '正在读取实验结果' : `${benchNames[benchType]}暂无实测结果`" />
       <template v-else>
         <el-alert v-if="artifact.stopReason === 'provider_billing'" type="warning" :closable="false" show-icon
           title="模型服务欠费，实验未跑满。服务拒绝的请求已从耗时和密码失败率中剔除。" />
@@ -159,23 +189,29 @@
           <div class="bench-chart-head"><strong>{{ chartStatistic.toUpperCase() }} 方案对比</strong><span class="bench-meta">{{ chartUnit || "次数" }}</span></div>
           <ChartCanvas class="bench-canvas" :option="chartOption" label="按实验条件比较各方案的统计值，详细数据见下表" />
         </div>
-        <el-table :data="chartRows" empty-text="当前分组暂无样本">
-          <el-table-column label="实验条件" min-width="100"><template #default="{ row }">{{ variationLabel(row) }}</template></el-table-column>
-          <el-table-column label="方案" min-width="120"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
-          <el-table-column label="均值" min-width="85"><template #default="{ row }">{{ formatMetric(value(row, 'mean')) }}</template></el-table-column>
-          <el-table-column label="P50" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p50')) }}</template></el-table-column>
-          <el-table-column label="P95" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p95')) }}</template></el-table-column>
-          <el-table-column v-if="benchType === 'access' && accessMetric === 'totalMs'" label="相对明文差值" min-width="132">
-            <template #default="{ row }">{{ baselineDelta(row) }}</template>
-          </el-table-column>
-          <el-table-column label="失败 / 总数" min-width="104"><template #default="{ row }">{{ row.failures }} / {{ row.trials }}</template></el-table-column>
-        </el-table>
+        <details v-if="chartRows.length" class="bench-data">
+          <summary>实验明细 · {{ chartRows.length }} 组</summary>
+          <el-table :data="chartRows" empty-text="当前分组暂无样本">
+            <el-table-column label="实验条件" min-width="100"><template #default="{ row }">{{ variationLabel(row) }}</template></el-table-column>
+            <el-table-column label="方案" min-width="120"><template #default="{ row }">{{ schemeLabel(row.scheme) }}</template></el-table-column>
+            <el-table-column label="均值" min-width="85"><template #default="{ row }">{{ formatMetric(value(row, 'mean')) }}</template></el-table-column>
+            <el-table-column label="P50" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p50')) }}</template></el-table-column>
+            <el-table-column label="P95" min-width="86"><template #default="{ row }">{{ formatMetric(value(row, 'p95')) }}</template></el-table-column>
+            <el-table-column v-if="benchType === 'access' && accessMetric === 'totalMs'" label="相对明文差值" min-width="132">
+              <template #default="{ row }">{{ baselineDelta(row) }}</template>
+            </el-table-column>
+            <el-table-column label="失败 / 总数" min-width="104"><template #default="{ row }">{{ row.failures }} / {{ row.trials }}</template></el-table-column>
+          </el-table>
+        </details>
+        <WorkspaceState v-else title="当前分组暂无样本" />
       </template>
     </section>
   </section>
 </template>
 
 <script setup lang="ts">
+import WorkspaceState from "./WorkspaceState.vue";
+import { useLedgerLayout } from "./useLedgerLayout";
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import type { EChartsOption } from "echarts";
 import { activeSession, downloadBenchResults, downloadVaultAudits, errorMessage, getBenchResults, getVaultAudits, hasPermission, permission, type BenchGroup, type BenchMetric, type BenchType, type VaultAuditEntry } from "../../api/thesis";
@@ -183,15 +219,29 @@ import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { deviceLabel } from "./displayLabels";
 import { actorLabel, decisionLabel, schemeLabel } from "./securityLabels";
 
+const { ledgerPage, compact } = useLedgerLayout();
 const canExport = computed(() => !activeSession.value?.granularAccess || hasPermission(permission.auditExport));
 const active = ref<"ledger" | "bench">("ledger");
-const draft = reactive({ username: "", actor: "", scheme: "", decision: "", scope: "" });
+const emptyFilters = { username: "", actor: "", scheme: "", decision: "", scope: "" };
+const draft = reactive({ ...emptyFilters });
 const advancedFilters = ref(false);
 const advancedFilterCount = computed(() =>
   [draft.actor, draft.scheme, draft.scope].filter(Boolean).length,
 );
 const dateRange = ref<[Date, Date] | null>(null);
 const applied = shallowRef<Record<string, string>>({});
+const hasAppliedFilters = computed(() => Object.keys(applied.value).length > 0);
+const filtersChanged = computed(() =>
+  Object.entries(draft).some(([field, value]) => (value || "") !== (applied.value[field] || "")) ||
+  dateRange.value?.[0]?.getTime() !== (applied.value.from ? Date.parse(applied.value.from) : undefined) ||
+  dateRange.value?.[1]?.getTime() !== (applied.value.to ? Date.parse(applied.value.to) : undefined),
+);
+function resetFilters() {
+  Object.assign(draft, emptyFilters);
+  dateRange.value = null;
+  advancedFilters.value = false;
+  search();
+}
 const entries = shallowRef<VaultAuditEntry[]>([]);
 const total = ref(0);
 const currentPage = ref(1);
@@ -237,7 +287,8 @@ const chartRows = computed(() => {
   if (benchType.value === "access") return rows.filter((row) => row.series === accessMode.value);
   return benchType.value === "online" ? rows : rows.filter((row) => row.series === series.value);
 });
-const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Shanghai" });
+const auditDay = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Shanghai" });
+const auditTime = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Shanghai" });
 const actors = ["human", "data", "maintenance"];
 const schemes = ["lattice_rcr_cpabe", "pairing_bsw07"];
 const decisions = ["ALLOW", "DENY_POLICY", "DENY_COLLUSION", "DENY_GCM_AUTH", "DENY_CRYPTO_UNAVAILABLE", "DENY_STORAGE_UNAVAILABLE"];
@@ -321,7 +372,9 @@ function variationLabel(row: BenchGroup) {
   return names[row.variation] ?? row.variation;
 }
 
+let auditRequest = 0;
 async function load() {
+  const request = ++auditRequest;
   loading.value = true;
   ledgerError.value = "";
   try {
@@ -330,15 +383,17 @@ async function load() {
       page: String(currentPage.value),
       pageSize: String(pageSize.value),
     });
+    if (request !== auditRequest) return;
     entries.value = data.entries;
     total.value = data.total ?? data.entries.length;
     if (data.page && data.page !== currentPage.value) currentPage.value = data.page;
   } catch (cause) {
+    if (request !== auditRequest) return;
     entries.value = [];
     total.value = 0;
     ledgerError.value = errorMessage(cause);
   } finally {
-    loading.value = false;
+    if (request === auditRequest) loading.value = false;
   }
 }
 
@@ -370,6 +425,7 @@ function saveFile(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function exportRows() {
+  if (!canExport.value || loading.value || filtersChanged.value || exporting.value || !entries.value.length) return;
   exporting.value = true;
   try { saveFile(await downloadVaultAudits(applied.value), "访问审计.csv"); }
   catch { ledgerError.value = "无法导出，请缩小筛选范围后重试"; }
@@ -408,11 +464,12 @@ onMounted(load);
   font-size: 14px;
 }
 .audit-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
-.audit-panel { min-width: 0; padding: 16px; display: grid; gap: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: var(--specular-card), var(--elevation); }
+.audit-panel { min-width: 0; padding: 16px; display: grid; gap: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: none; }
 .ledger-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; }
 .ledger-head { flex: none; padding: 14px 16px; border-bottom: 1px solid var(--border); display: grid; gap: 10px; }
 .ledger-alert { margin: 0; }
 .ledger-table-wrap { flex: 1; min-height: 0; padding: 0 12px; overflow: hidden; }
+.ledger-table-wrap:has(.workspace-state) { overflow-y: auto; }
 .bench-panel { flex: 1; min-height: 0; overflow-y: auto; align-content: start; scrollbar-width: thin; }
 .audit-switch, .audit-filter-row, .audit-filter-fields, .audit-filter-actions, .audit-detail, .bench-toolbar {
   display: flex;
@@ -421,28 +478,41 @@ onMounted(load);
   gap: 8px 10px;
 }
 .audit-filters { display: grid; gap: 10px; }
-.audit-filter-row { justify-content: space-between; }
+.audit-filter-row { column-gap: 18px; }
+.audit-filter-row > .audit-filter-fields { flex: 0 1 644px; }
 .audit-filter-fields { min-width: 0; }
 .advanced-filters { padding-top: 10px; border-top: 1px solid var(--border); }
 .audit-switch :deep(.el-button + .el-button), .audit-filter-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .audit-filter-fields :deep(.el-input), .audit-filter-fields :deep(.el-select), .bench-toolbar :deep(.el-select) { width: min(148px, 100%); }
-.audit-filter-fields .date-range { flex: 0 1 270px; min-width: min(235px, 100%); }
-.audit-detail { gap: 5px 21px; margin: 0; padding: 12px 18px; overflow-wrap: anywhere; background: var(--surface-raised); border-radius: var(--radius-sm); }
-.audit-detail div { display: flex; gap: 6px; }
-.audit-detail dt, .cell-secondary { color: var(--muted); font-size: 13px; }
+.audit-filter-fields :deep(.el-date-editor) {
+  flex: 0 1 328px;
+  width: min(328px, 100%);
+  min-width: 0;
+}
+.audit-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: start;
+  gap: 18px 24px; margin: 0; padding: 18px 22px; overflow-wrap: anywhere; background: var(--surface-raised); border-radius: var(--radius-sm); }
+.audit-detail div { display: grid; gap: 5px; }
+.audit-detail div:nth-child(3), .audit-detail div:nth-child(4) { grid-column: span 2; }
+.compact-ledger .audit-detail { padding: 12px; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); }
+.compact-ledger .audit-detail div { grid-column: auto; }
+.compact-ledger .ledger-head, .compact-ledger .audit-filters { grid-template-columns: minmax(0, 1fr); }
+.audit-detail dt { color: var(--muted); font-size: 13px; }
 .audit-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
-.cell-secondary { display: block; }
+.query-hint { color: var(--muted); font-size: 13px; margin: 0; }
+.bench-data summary { cursor: pointer; font-weight: 580; padding: 10px 0; }
+.bench-data summary:hover { color: var(--accent); }
 .audit-verdict { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 650; }
 .audit-verdict::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .allowed { color: var(--status-normal); }
 .denied { color: var(--status-critical); }
 .bench-meta { color: var(--muted); font-size: 14px; }
 .access-scope { margin: 0; line-height: 1.5; }
-.bench-chart { min-width: 0; background: var(--surface-raised); border: 1px solid var(--border); padding: 12px; border-radius: 12px; }
+.bench-chart { min-width: 0; padding: 18px 0 8px; border-block: 1px solid var(--border); }
 .bench-chart-head { display: flex; justify-content: space-between; gap: 10px; }
-.bench-canvas { height: clamp(218px, 30dvh, 300px); }
+.bench-canvas { height: clamp(235px, 35dvh, 374px); }
 @media (max-width: 1040px) {
   .audit-page { height: auto; }
-  .ledger-table-wrap { min-height: 360px; }
+  .ledger-head { max-height: 40dvh; overflow: auto; }
+  .ledger-table-wrap { min-height: 200px; }
 }
 </style>

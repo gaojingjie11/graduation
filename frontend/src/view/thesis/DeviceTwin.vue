@@ -38,10 +38,15 @@
             <h2 id="readings-title">运行指标</h2>
             <span v-if="device.updatedAt" class="section-meta">末次采样 {{ formatDate(device.updatedAt) }}</span>
           </header>
-          <dl class="readings-strip">
+          <p v-if="!deviceAllows(device, permission.telemetry)" class="empty-alerts">当前账号没有该设备的历史采样权限。</p>
+          <p v-else-if="readingError" class="empty-alerts" role="alert">
+            {{ readingError }} <button type="button" class="link-btn" @click="loadDevice(true)">重试</button>
+          </p>
+          <dl v-else class="readings-strip">
             <div v-for="item in metricCards" :key="item.metric.key" class="instrument-reading">
               <dt>{{ item.metric.name }}</dt>
-              <dd class="reading mono" :class="{ 'is-breached': item.breached }">{{ displayValue(item.latest) }} <small>{{ item.metric.unit }}</small></dd>
+              <dd v-if="Number.isFinite(item.latest)" class="reading mono" :class="{ 'is-breached': item.breached }">{{ formatValue(item.latest) }} <small>{{ item.metric.unit }}</small></dd>
+              <dd v-else class="section-meta">{{ loading ? '读取中' : '暂无采样' }}</dd>
               <dd v-if="item.metric.threshold !== undefined">
                 {{ thresholdLabel(item.metric.direction) }} {{ formatValue(item.metric.threshold) }} {{ item.metric.unit }}
               </dd>
@@ -62,7 +67,7 @@
                 <div class="incident-title"><span class="asset-state" :class="alert.severity">{{ statusText[alert.severity] }}</span><strong>{{ alert.title }}</strong></div>
                 <p>{{ alert.action }}</p>
               </div>
-              <div class="incident-values">触发 <b>{{ formatValue(alert.value) }} {{ alert.unit }}</b> <span class="separator">/</span> 阈值 {{ formatValue(alert.threshold) }} {{ alert.unit }}</div>
+              <div class="incident-values"><template v-if="Number.isFinite(alert.value)">触发 <b>{{ formatValue(alert.value) }} {{ alert.unit }}</b> <span class="separator">/</span> </template>阈值 {{ formatValue(alert.threshold) }} {{ alert.unit }}</div>
               <div class="incident-links"><RouterLink :to="`/alerts/${alert.id}`">详情</RouterLink><RouterLink v-if="deviceAllows(device, permission.telemetry)" :to="{ path: '/replay', query: { alert: alert.id } }">回放此刻</RouterLink></div>
             </li>
           </ul>
@@ -76,17 +81,17 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { DataLine, MagicStick, VideoPlay } from "@element-plus/icons-vue";
-import { deviceAllows, errorMessage, getOverview, permission } from "../../api/thesis";
+import { activeSession, deviceAllows, errorMessage, getOverview, getRecentTelemetry, permission } from "../../api/thesis";
 import type { Alert, Device, Overview } from "../../api/thesis";
 import { formatDate, formatValue, statusText } from "./format";
-import { isMetricBreached, thresholdLabel } from "./metrics";
+import { isMetricBreached, sampleStatus, thresholdLabel } from "./metrics";
 
 const route = useRoute();
 const router = useRouter();
 const overview = ref<Overview>();
 const loading = ref(true);
 const error = ref("");
-const displayValue = (value?: number) => value == null ? "—" : formatValue(value);
+const readingError = ref("");
 let controller: AbortController | undefined;
 
 const code = computed(() => String(route.params.code ?? ""));
@@ -123,6 +128,8 @@ async function loadDevice(force = false) {
   const currentCtrl = controller;
   loading.value = true;
   error.value = "";
+  readingError.value = "";
+  overview.value = undefined;
   try {
     const ov = await getOverview(force, "devices");
     if (currentCtrl.signal.aborted) return;
@@ -132,7 +139,24 @@ async function loadDevice(force = false) {
       error.value = `当前账号无权查看设备「${code.value}」或该设备不存在。`;
       return;
     }
-
+    if (deviceAllows(found, permission.telemetry) && found.metrics.some(m => !Number.isFinite(found.latest[m.key]))) {
+      try {
+        const points = await getRecentTelemetry(found.code, "ledger", currentCtrl.signal);
+        if (currentCtrl.signal.aborted) return;
+        const last = points[points.length - 1];
+        // Never attach an older sample to a newer snapshot timestamp.
+        if (last && Date.parse(last.time) >= Date.parse(found.updatedAt)) {
+          const time = Date.parse(last.time);
+          const latest = time === Date.parse(found.updatedAt) ? { ...found.latest, ...last.values } : last.values;
+          const refreshed = { ...found, updatedAt: last.time, latest, status: sampleStatus(found, time, latest, ov.alerts) };
+          overview.value = { ...ov, devices: ov.devices.map(d => d === found ? refreshed : d) };
+        } else if (last) {
+          readingError.value = "末次采样与设备时间不一致，请刷新后再试。";
+        }
+      } catch (cause) {
+        if (!currentCtrl.signal.aborted) readingError.value = errorMessage(cause);
+      }
+    }
   } catch (cause) {
     if (!currentCtrl.signal.aborted) error.value = errorMessage(cause);
   } finally {
@@ -140,7 +164,8 @@ async function loadDevice(force = false) {
   }
 }
 
-watch(code, () => void loadDevice(), { immediate: true });
+watch([code, () => activeSession.value?.accessRevision, () => activeSession.value?.username],
+  () => void loadDevice(), { immediate: true });
 onUnmounted(() => controller?.abort());
 </script>
 
@@ -191,6 +216,7 @@ onUnmounted(() => controller?.abort());
 .reading { font-size: 21px; font-weight: 680; white-space: nowrap; }
 .reading small { font-size: 11px; color: var(--muted); font-weight: 500; }
 .empty-alerts { margin: 0; padding: 8px 0; color: var(--muted); font-size: 13px; }
+.empty-alerts .link-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .incident-list { list-style: none; margin: 0; padding: 0; }
 .incident-row { display: grid; grid-template-columns: auto minmax(10em, 1fr) auto auto; align-items: center; gap: 6px 16px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12px; }
 .incident-row time, .incident-body p, .incident-values { color: var(--muted); }

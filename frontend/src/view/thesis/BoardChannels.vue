@@ -37,10 +37,10 @@
     <p v-if="!cards.length" class="board-empty">{{ onlyBreached ? "当前工段没有设备越限。" : "当前工段没有设备。" }}</p>
     <div v-else :key="`${area}-${onlyBreached}`" class="board-channel-grid">
       <article
-        v-for="({ device, metrics, breached }, idx) in cards"
+        v-for="({ device, metrics, breached, missing }, idx) in cards"
         :key="device.code"
         class="board-asset-card channel-card"
-        :class="{ 'channel-breached': breached }"
+        :class="{ 'channel-breached': breached, 'channel-current': code === device.code }"
         :data-severity="breached ? device.status : undefined"
         :style="{ '--card-idx': Math.min(idx, 9) }"
         :aria-label="device.name"
@@ -50,7 +50,9 @@
             <h3>{{ device.name }}</h3>
             <p><code>{{ device.code }}</code><span>{{ device.area }}</span></p>
           </div>
+          <span v-if="missing" class="channel-missing">无采样</span>
           <span
+            v-else
             class="signal"
             :class="breached ? (device.status === 'critical' ? 'critical' : 'warning') : 'normal'"
           >
@@ -102,12 +104,14 @@
           <button type="button" @click="emit('select', device.code)">
             <el-icon><Location /></el-icon>产线定位
           </button>
-          <RouterLink
-            v-if="deviceAllows(device, permission.telemetry)"
-            :to="{ path: '/dataCenter', query: { code: device.code, metric: metrics[0]?.metric.key } }"
-          >
-            详细趋势<el-icon><ArrowRight /></el-icon>
-          </RouterLink>
+          <template v-if="device.metrics.length && deviceAllows(device, permission.telemetry)">
+            <RouterLink :to="{ path: '/visualization', query: { view: 'history', device: device.code } }">
+              时序明细
+            </RouterLink>
+            <RouterLink :to="{ path: '/dataCenter', query: { code: device.code, metric: metrics[0]?.metric.key } }">
+              详细趋势<el-icon><ArrowRight /></el-icon>
+            </RouterLink>
+          </template>
         </footer>
       </article>
     </div>
@@ -122,7 +126,7 @@ import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import { formatValue } from "./format";
 import { isMetricBreached, thresholdLabel } from "./metrics";
 
-const props = defineProps<{ devices: Device[] }>();
+const props = defineProps<{ devices: Device[]; code: string }>();
 const emit = defineEmits<{ select: [code: string] }>();
 const area = ref("");
 const onlyBreached = ref(false);
@@ -135,7 +139,7 @@ const scoped = computed(() =>
       const metrics = device.metrics
         .map((metric) => {
           const sample = device.latest[metric.key];
-          const value = Number.isFinite(sample) ? sample : undefined;
+          const value = device.updatedAt && Number.isFinite(sample) ? sample : undefined;
           const deviation =
             value !== undefined && metric.threshold !== undefined && isMetricBreached(metric, value)
               ? Math.abs(value - metric.threshold)
@@ -143,7 +147,7 @@ const scoped = computed(() =>
           return { metric, value, deviation };
         })
         .sort((first, second) => Number(second.deviation !== undefined) - Number(first.deviation !== undefined));
-      return { device, metrics, breached: metrics.some((item) => item.deviation !== undefined) };
+      return { device, metrics, missing: !metrics.some(item => item.value !== undefined), breached: metrics.some((item) => item.deviation !== undefined) };
     }),
 );
 
@@ -154,6 +158,7 @@ const priority = (card: (typeof scoped.value)[number]) =>
 const cards = computed(() =>
   scoped.value
     .filter((card) => !onlyBreached.value || card.breached)
-    .sort((first, second) => priority(second) - priority(first)),
+    .sort((first, second) => priority(second) - priority(first)
+      || Number(second.device.code === props.code) - Number(first.device.code === props.code)),
 );
 </script>

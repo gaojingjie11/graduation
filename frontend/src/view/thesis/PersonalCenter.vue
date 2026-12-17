@@ -397,7 +397,7 @@ onMounted(load);
 .section-head h2 { margin: 0; font-size: 17px; }
 .manage-link { color: var(--accent); font-size: 14px; display: inline-flex; align-items: center; gap: 3px; }
 .roles-list { display: grid; gap: 8px; margin-top: 12px; }
-.role-row { background: var(--inset); border-radius: var(--radius-control); padding: 10px 12px; font-size: 14px; }
+.role-row { border-top: 1px solid var(--border); padding: 10px 0; font-size: 14px; }
 .role-row > span { color: var(--muted); }
 .devices-section { margin-top: 16px; }
 .devices-section summary, .pwd-card summary {
@@ -414,7 +414,7 @@ summary .el-icon { color: var(--muted); transition: transform 180ms ease; }
 details[open] > summary .el-icon { transform: rotate(90deg); }
 .devices-section summary strong { margin-left: 5px; color: var(--accent); }
 .scope-groups-grid { display: grid; gap: 10px; margin-top: 12px; }
-.scope-group-card { padding: 10px 12px; background: var(--inset); border-radius: var(--radius-control); }
+.scope-group-card { padding: 10px 0; border-top: 1px solid var(--border); }
 .scope-group-head { font-size: 14px; }
 .scope-group-head span { color: var(--muted); }
 .scope-device-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }

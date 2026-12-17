@@ -1,13 +1,12 @@
 <template>
-  <section class="ops-page" aria-label="运维协同工作台" v-loading="loading">
-    <header class="ops-topbar">
-      <div class="admin-switch" role="tablist" aria-label="运维协同模块">
+  <section class="ops-page" aria-label="运维协同工作台" v-loading="loading" element-loading-text="正在读取协同记录" :aria-busy="loading">
+    <header class="workspace-toolbar">
+      <div class="workspace-tabs" role="group" aria-label="运维协同模块">
         <button
           v-for="item in navTabs"
           :key="item.key"
           type="button"
-          role="tab"
-          :aria-selected="tab === item.key"
+          :aria-pressed="tab === item.key"
           @click="switchTab(item.key)"
         >
           <span>{{ item.label }}</span>
@@ -82,13 +81,12 @@
     </div>
 
     <div v-else class="ops-body">
-      <p class="ops-guide">{{ tabGuide }}</p>
+      <p v-if="tab !== 'workorders'" class="ops-guide">{{ tabGuide }}</p>
 
       <!-- ==================== TAB 1: WORKORDERS ==================== -->
       <div v-if="tab === 'workorders'" class="surface-sheet">
-        <div v-if="!filteredWorkorders.length" class="empty-block">
-          <el-empty description="当前筛选范围内暂无检修工单" :image-size="68" />
-        </div>
+        <WorkspaceState v-if="!loading && !filteredWorkorders.length" :filtered="hasFilters" @action="clearFilters"
+          :title="hasFilters ? '没有匹配的检修工单' : '暂无检修工单'" />
         <div v-else class="card-stream">
           <article v-for="item in filteredWorkorders" :key="item.id" class="ops-card">
             <div class="ops-card-main">
@@ -103,28 +101,36 @@
                 </span>
               </div>
 
-              <p class="ops-card-summary">{{ item.summary }}</p>
-              <p v-if="item.completionNote" class="ops-card-summary"><strong>处理结果</strong>　{{ item.completionNote }}</p>
-
-              <ul v-if="item.checklist?.length" class="checklist-row" aria-label="核查清单">
-                <li v-for="(step, idx) in item.checklist" :key="idx">
-                  <span class="mono">{{ idx + 1 }}.</span> {{ step }}
-                </li>
-              </ul>
-
               <div class="ops-card-meta">
                 <RouterLink v-if="item.deviceCode" :to="`/device/${encodeURIComponent(item.deviceCode)}`" class="meta-link">
                   {{ deviceLabel(item.deviceCode) }}
                 </RouterLink>
                 <span v-if="item.groupId">{{ groupLabel(item.groupId, item.groupName) }}</span>
-                <RouterLink v-if="item.alertId" :to="`/alerts/${encodeURIComponent(item.alertId)}`" class="meta-link mono">
-                  关联告警 {{ item.alertId }}
+                <RouterLink v-if="item.alertId && visibleAlertStates.has(item.alertId)" :to="`/alerts/${encodeURIComponent(item.alertId)}`" class="meta-link mono">
+                  告警 {{ item.alertId }} · {{ visibleAlertStates.get(item.alertId) }}
                 </RouterLink>
                 <span v-if="item.createdBy">发起人 {{ item.createdBy }}</span>
                 <time v-if="item.updatedAt || item.createdAt" class="mono">
                   更新于 {{ formatTime(item.updatedAt || item.createdAt) }}
                 </time>
               </div>
+
+              <details v-if="item.summary || item.checklist?.length || item.completionNote" class="workorder-detail">
+                <summary>
+                  <span class="detail-toggle">
+                    <span class="when-closed">展开详情</span><span class="when-open">收起详情</span>
+                    <template v-if="item.checklist?.length"> · {{ item.checklist.length }} 项核查</template>
+                  </span>
+                  <span class="workorder-preview">{{ item.completionNote || item.summary }}</span>
+                </summary>
+                <p v-if="item.completionNote" class="ops-card-summary"><strong>处理结果</strong>　{{ item.completionNote }}</p>
+                <p v-if="item.summary" class="ops-card-summary">{{ item.summary }}</p>
+                <ol v-if="item.checklist?.length" class="checklist-row" aria-label="核查清单">
+                  <li v-for="(step, idx) in item.checklist" :key="idx">
+                    <span class="mono">{{ idx + 1 }}.</span> {{ step }}
+                  </li>
+                </ol>
+              </details>
             </div>
 
             <div v-if="item.deviceCode && canManageDeviceWorkorder(item.deviceCode)" class="ops-card-actions">
@@ -146,9 +152,8 @@
 
       <!-- ==================== TAB 2: SHIFT NOTICES ==================== -->
       <div v-else-if="tab === 'notices'" class="surface-sheet">
-        <div v-if="!filteredNotices.length" class="empty-block">
-          <el-empty description="当前范围内暂无班次通报" :image-size="68" />
-        </div>
+        <WorkspaceState v-if="!loading && !filteredNotices.length" :filtered="hasFilters" @action="clearFilters"
+          :title="hasFilters ? '没有匹配的班次通报' : '暂无班次通报'" />
         <div v-else class="card-stream">
           <article v-for="item in filteredNotices" :key="item.id" class="ops-card">
             <div class="ops-card-main">
@@ -173,9 +178,8 @@
 
       <!-- ==================== TAB 3: ACCESS COLLABORATION REQUESTS ==================== -->
       <div v-else class="surface-sheet">
-        <div v-if="!filteredRequests.length" class="empty-block">
-          <el-empty description="暂无协查权限申请记录" :image-size="68" />
-        </div>
+        <WorkspaceState v-if="!loading && !filteredRequests.length" :filtered="hasFilters" @action="clearFilters"
+          :title="hasFilters ? '没有匹配的协查申请' : '暂无协查申请'" />
         <div v-else class="card-stream">
           <article v-for="item in filteredRequests" :key="item.id" class="ops-card">
             <div class="ops-card-main">
@@ -232,11 +236,13 @@
     <el-drawer
       v-model="drawerOpen"
       :title="drawerTitle"
-      size="min(500px, 100vw)"
+      size="min(520px, 100vw)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
       append-to-body
     >
-      <form class="creator-form" @submit.prevent="submitForm">
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+      <form id="ops-creator" class="creator-form" :aria-busy="submitting" @submit.prevent="submitForm">
 
         <template v-if="tab === 'workorders'">
           <label class="field-block">
@@ -273,6 +279,10 @@
             </el-select>
           </label>
 
+          <div v-if="linkedOrder" class="linked-order-note" role="status">
+            <span>该告警已关联工单 <strong>{{ linkedOrder.id }}</strong> · {{ statusLabels[linkedOrder.status || "open"] }}</span>
+            <button type="button" class="link-btn" @click="showLinkedOrder(linkedOrder.id)">查看已有工单</button>
+          </div>
           <label class="field-block">
             <span>工单标题</span>
             <el-input v-model.trim="workorderForm.title" maxlength="100" placeholder="例如：核查 1 号加热炉烟道挡板执行器反馈" />
@@ -290,9 +300,15 @@
           </label>
 
           <label class="field-block">
-            <span>现场核查步骤（每行一条，可选，最多 12 条）</span>
+            <span class="checklist-label">现场核查步骤（可选）
+              <small :class="{ 'over-limit': checklist.length > maxSteps }">每行一条 · {{ checklist.length }} / {{ maxSteps }}</small>
+            </span>
+            <small v-if="checklist.length > maxSteps" class="over-limit" role="alert">
+              请合并或删减 {{ checklist.length - maxSteps }} 条后再提交。
+            </small>
             <el-input
               v-model="workorderForm.checklistText"
+              :aria-invalid="checklist.length > maxSteps"
               type="textarea"
               :rows="4"
               placeholder="检查步进梁水封槽液位&#10;复核热电偶接线盒冷端补偿"
@@ -343,17 +359,17 @@
         <template v-else>
           <div class="field-block">
             <span>申请粒度</span>
-            <div class="admin-switch full-width" role="radiogroup" aria-label="选择申请粒度">
+            <div class="admin-switch full-width" role="group" aria-label="选择申请粒度">
               <button
                 type="button"
-                :aria-selected="requestForm.targetKind === 'group'"
+                :aria-pressed="requestForm.targetKind === 'group'"
                 @click="requestForm.targetKind = 'group'"
               >
                 按设备组申请
               </button>
               <button
                 type="button"
-                :aria-selected="requestForm.targetKind === 'device'"
+                :aria-pressed="requestForm.targetKind === 'device'"
                 @click="requestForm.targetKind = 'device'"
               >
                 按单台设备申请
@@ -409,18 +425,23 @@
           </label>
         </template>
 
-        <footer class="drawer-footer">
-          <button type="button" class="sys-btn" @click="drawerOpen = false">取消</button>
-          <button type="submit" class="sys-btn primary" :disabled="submitting">
-            {{ submitting ? "提交中…" : "确认提交" }}
+      </form>
+      <template #footer>
+        <p v-if="formError" role="alert" class="drawer-feedback">{{ formError }}</p>
+        <footer class="drawer-actions">
+          <button type="button" class="sys-btn" :disabled="submitting" @click="drawerOpen = false">取消</button>
+          <button type="submit" form="ops-creator" class="sys-btn primary"
+            :disabled="submitting || (tab === 'workorders' && checklist.length > maxSteps)">
+            {{ submitting ? "提交中…" : submitLabel }}
           </button>
         </footer>
-      </form>
+      </template>
     </el-drawer>
   </section>
 </template>
 
 <script setup lang="ts">
+import WorkspaceState from "./WorkspaceState.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/message/style/css";
@@ -453,6 +474,7 @@ import {
   type WorkorderPriority,
   type WorkorderStatus,
 } from "../../api/thesis/actions";
+import { alertState } from "./format";
 import { deviceLabel, groupLabel, roleLabel } from "./displayLabels";
 
 type OpsTab = "workorders" | "notices" | "requests";
@@ -472,6 +494,14 @@ const keyword = ref(typeof route.query.q === "string" ? route.query.q : "");
 const workorderFilter = ref<"all" | WorkorderStatus>("all");
 const noticeFilter = ref<"all" | NoticeSeverity>("all");
 const requestFilter = ref<"all" | "pending" | "approved" | "rejected">("all");
+
+const filters = { workorders: workorderFilter, notices: noticeFilter, requests: requestFilter };
+const hasFilters = computed(() => !!keyword.value || filters[tab.value].value !== "all");
+function clearFilters() {
+  keyword.value = "";
+  filters[tab.value].value = "all";
+  if (route.query.q) void router.replace({ query: { ...route.query, q: undefined } });
+}
 
 const workorders = ref<BusinessRecord[]>([]);
 const notices = ref<BusinessRecord[]>([]);
@@ -493,6 +523,13 @@ const workorderForm = reactive({
   summary: "",
   checklistText: "",
 });
+
+const maxSteps = 12;
+const checklist = computed(() => workorderForm.checklistText.split("\n").map(line => line.trim()).filter(Boolean));
+watch(() => workorderForm.deviceCode, () => {
+  // Clear the old link before a deep link can supply its own alert.
+  workorderForm.alertId = "";
+}, { flush: "sync" });
 
 const noticeForm = reactive({
   scopeKey: "",
@@ -567,9 +604,23 @@ const availableRequestRoles = computed(() => {
   return [...seen.entries()].map(([id, name]) => ({ id, name }));
 });
 
+const visibleAlertStates = computed(() => new Map(alerts.value.map(alert => [alert.id, alertState(alert)])));
 const deviceAlerts = computed(() =>
   alerts.value.filter((a) => a.deviceCode === workorderForm.deviceCode),
 );
+const linkedOrder = computed(() => {
+  const alert = deviceAlerts.value.find(a => a.id === workorderForm.alertId);
+  if (!alert || !canReadWorkorders.value) return;
+  const matches = workorders.value.filter(w => w.deviceCode === alert.deviceCode && w.alertId === alert.id);
+  return matches.find(w => w.status === "open" || w.status === "in_progress")
+    ?? matches.find(w => w.id === alert.workorderId) ?? matches[0];
+});
+function showLinkedOrder(id: string) {
+  drawerOpen.value = false;
+  workorderFilter.value = "all";
+  keyword.value = id;
+  void router.replace({ path: "/operations", query: { tab: "workorders", q: id } });
+}
 
 const pendingRequestCount = computed(() => requests.value.filter((r) => r.status === "pending").length);
 const navTabs = computed(() => [
@@ -600,21 +651,21 @@ const createButtonLabel = computed(() => {
 });
 
 const drawerTitle = computed(() => createButtonLabel.value);
+const submitLabel = computed(() => ({
+  workorders: "创建工单", notices: "发布通报", requests: "提交申请",
+})[tab.value]);
 
 const searchPlaceholder = computed(() => {
-  if (tab.value === "workorders") return "搜索工单编号、设备或标题…";
+  if (tab.value === "workorders") return "工单号、告警号、设备或标题";
   if (tab.value === "notices") return "搜索通报标题、正文或发布人…";
   return "搜索申请人、角色、设备组或原因…";
 });
 
 const tabGuide = computed(() => {
-  if (tab.value === "workorders") {
-    return "支持人工建单与 AI 诊断提案建单双通道协同；具备对应设备「检修派单与通报」权限可流转工单状态。";
-  }
   if (tab.value === "notices") {
-    return "用于班组交接重点事项与异常复核同步；组级通报仅对拥有该设备组资产权限的成员可见，全车间通报对全员可见。";
+    return "组内通报仅对有该组设备查看权限的成员可见。全车间通报对全员可见。";
   }
-  return "跨班组排查异常时，可按设备组或单台设备发起角色协查申请；管理员批准后，RBAC 授权与格 CP-ABE 属性权限版本同步生效。";
+  return "可按设备组或单台设备申请协查权限，管理员批准后生效。";
 });
 
 function matchesKeyword(parts: Array<string | undefined>): boolean {
@@ -626,8 +677,8 @@ function matchesKeyword(parts: Array<string | undefined>): boolean {
 const filteredWorkorders = computed(() =>
   workorders.value.filter((item) => {
     if (workorderFilter.value !== "all" && item.status !== workorderFilter.value) return false;
-    return matchesKeyword([item.id, item.title, item.summary, item.deviceCode, deviceLabel(item.deviceCode || ""), item.groupName]);
-  }),
+    return matchesKeyword([item.id, item.alertId && visibleAlertStates.value.has(item.alertId) ? item.alertId : undefined, item.title, item.summary, item.deviceCode, deviceLabel(item.deviceCode || ""), item.groupName]);
+  }).sort((a, b) => Number(a.status === "closed") - Number(b.status === "closed")),
 );
 
 const filteredNotices = computed(() =>
@@ -664,9 +715,11 @@ function nextWorkorderTransitions(status: string): Array<{ status: WorkorderStat
 }
 
 function switchTab(next: OpsTab) {
+  if (tab.value === next) return;
   tab.value = next;
+  keyword.value = "";
   if (route.query.tab !== next) {
-    void router.replace({ path: "/operations", query: { ...route.query, tab: next } });
+    void router.replace({ path: "/operations", query: { ...route.query, tab: next, q: undefined } });
   }
 }
 
@@ -681,7 +734,7 @@ watch(
 watch(
   () => route.query.q,
   (next) => {
-    if (typeof next === "string" && next !== keyword.value) keyword.value = next;
+    keyword.value = typeof next === "string" ? next : "";
   },
 );
 
@@ -776,18 +829,18 @@ async function submitForm() {
         formError.value = "请选择目标设备并填写工单标题与检修要求";
         return;
       }
-      const checklist = workorderForm.checklistText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .slice(0, 12);
+      if (checklist.value.length > maxSteps) return;
+      if (workorderForm.alertId && !deviceAlerts.value.some(item => item.id === workorderForm.alertId)) {
+        formError.value = "关联告警已不可用，请重新选择设备或告警。";
+        return;
+      }
       await createWorkorder({
         deviceCode: workorderForm.deviceCode,
         ...(workorderForm.alertId ? { alertId: workorderForm.alertId } : {}),
         title: workorderForm.title,
         summary: workorderForm.summary,
         priority: workorderForm.priority,
-        ...(checklist.length ? { checklist } : {}),
+        ...(checklist.value.length ? { checklist: checklist.value } : {}),
       });
       ElMessage.success("检修工单已创建");
     } else if (tab.value === "notices") {
@@ -898,14 +951,6 @@ onUnmounted(() => {
   padding-bottom: 16px;
 }
 
-.ops-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-  flex: none;
-}
 
 .admin-switch {
   display: inline-flex;
@@ -944,7 +989,7 @@ onUnmounted(() => {
 .admin-switch button:hover {
   color: var(--ink);
 }
-.admin-switch button[aria-selected="true"] {
+.admin-switch button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 660;
@@ -1008,11 +1053,7 @@ onUnmounted(() => {
 
 .ops-guide {
   margin: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 9px;
-  background: var(--surface);
+  padding: 0 2px;
   color: var(--muted);
   font-size: 13.5px;
   line-height: 1.55;
@@ -1028,7 +1069,6 @@ onUnmounted(() => {
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--surface);
-  box-shadow: var(--elevation);
 }
 
 .ops-error {
@@ -1041,9 +1081,6 @@ onUnmounted(() => {
   font-size: 14px;
 }
 
-.empty-block {
-  padding: 28px 16px;
-}
 
 .card-stream {
   display: flex;
@@ -1064,6 +1101,7 @@ onUnmounted(() => {
 
 .ops-card-main {
   flex: 1;
+  overflow-wrap: anywhere;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1096,6 +1134,33 @@ onUnmounted(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.workorder-detail summary {
+  cursor: pointer;
+  display: flex; align-items: center; gap: 14px;
+  list-style: none;
+}
+.workorder-detail summary::-webkit-details-marker { display: none; }
+.workorder-preview {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workorder-detail[open] .workorder-preview { display: none; }
+.workorder-detail .ops-card-summary { margin: 6px 0; max-width: 78ch; }
+.workorder-detail .detail-toggle { flex: none; }
+.detail-toggle {
+  display: inline-block;
+  padding: 5px 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.workorder-detail:not([open]) .when-open,
+.workorder-detail[open] .when-closed { display: none; }
+.workorder-detail summary:hover .detail-toggle { text-decoration: underline; }
 
 .checklist-row {
   margin: 2px 0 0;
@@ -1184,6 +1249,27 @@ onUnmounted(() => {
   color: var(--muted);
 }
 
+.linked-order-note .link-btn {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 4px 0;
+  font: inherit;
+  font-weight: 600;
+}
+.linked-order-note .link-btn:hover { text-decoration: underline; }
+.linked-order-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 13px;
+}
 .creator-form {
   display: flex;
   flex-direction: column;
@@ -1197,26 +1283,27 @@ onUnmounted(() => {
   font-weight: 560;
   color: var(--ink);
 }
-.form-error {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--danger-soft);
-  color: var(--status-critical);
-  font-size: 13.5px;
-}
-.drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
 
+.checklist-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.checklist-label small { color: var(--muted); font-size: 12px; font-weight: 450; }
+.field-block .over-limit { color: var(--status-critical); }
 @media (max-width: 760px) {
+  .ops-toolbar { width: 100%; }
+  .ops-filter { flex: 1 1 110px; }
+  .admin-switch button { padding-inline: 6px; }
   .ops-card {
     flex-direction: column;
+    align-items: stretch;
+    padding: 15px;
+    gap: 12px;
   }
+  .ops-card-main { flex: none; }
+  .ops-card-head { gap: 8px; }
+  .ops-card-title { order: 1; flex-basis: 100%; line-height: 1.5; }
+  .ops-card-actions { justify-content: flex-end; }
+  .ops-card-actions:empty, .workorder-preview { display: none; }
+  .ops-card-meta { gap: 6px 12px; line-height: 1.5; }
+  .scope-pill { height: auto; min-height: 24px; }
   .ops-search {
     width: 100%;
   }

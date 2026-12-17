@@ -148,7 +148,7 @@
         </nav>
 
         <select v-if="incidents.length" class="incident-select" aria-label="定位告警时刻" value="" @change="jumpIncident">
-          <option value="">{{ incidents.length }} 告警</option>
+          <option value="">{{ incidents.length }} 条可定位告警</option>
           <option v-for="a in incidents" :key="a.id" :value="a.id">
             {{ formatDate(a.occurredAt).slice(5) }} · {{ a.deviceName }}
           </option>
@@ -173,7 +173,7 @@ import { useRoute, useRouter } from "vue-router";
 import { deviceAllows, getHistory, permission, type Overview, type Point } from "../../api/thesis";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import { formatDate, formatValue, statusText } from "../thesis/format";
-import { evaluatePointStatus, isMetricBreached, thresholdLabel } from "../thesis/metrics";
+import { sampleStatus, isMetricBreached, thresholdLabel } from "../thesis/metrics";
 import WorkshopMap from "./WorkshopMap.vue";
 
 const route = useRoute(),
@@ -254,7 +254,9 @@ const point = computed(() => {
   return sampleFor(current);
 });
 const readingState = computed(() =>
-  device.value && point.value ? evaluatePointStatus(device.value.metrics, point.value.values) : "missing",
+  device.value && point.value && Object.values(point.value.values).some(Number.isFinite)
+    ? sampleStatus(device.value, Date.parse(point.value.time), point.value.values, props.overview.alerts)
+    : "missing",
 );
 const pastAlerts = computed(() =>
   timestamp.value === undefined ? props.overview.alerts : props.overview.alerts.filter((a) => Date.parse(a.occurredAt) <= timestamp.value),
@@ -270,7 +272,7 @@ const framed = computed(() =>
       ...d,
       updatedAt: sample?.time ?? "",
       latest: sample?.values ?? {},
-      status: evaluatePointStatus(d.metrics, sample?.values),
+      status: sample ? sampleStatus(d, Date.parse(sample.time), sample.values, props.overview.alerts) : d.status,
     };
   }),
 );
@@ -808,6 +810,7 @@ watch(
 @media (max-width: 1040px) {
   .atlas {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(340px, 1fr) auto auto;
     gap: 10px;
     padding: 12px;
@@ -847,5 +850,9 @@ watch(
 @media (max-width: 720px) {
   .stage-pills { display: none; }
   .measurements { grid-template-columns: 1fr; }
+  .time-dock { padding: 8px 10px; }
+  .dock-row { gap: 7px; flex-wrap: wrap; }
+  .trace { min-width: 54px; }
+  .incident-select { max-width: 108px; min-width: 0; }
 }
 </style>

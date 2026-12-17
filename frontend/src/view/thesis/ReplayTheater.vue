@@ -113,13 +113,13 @@
               :class="[frameStatus(slot.code), { selected: selectedCode === slot.code }]"
               tabindex="0"
               role="button"
-              :aria-label="`${deviceMap[slot.code]?.name}，${statusText[frameStatus(slot.code)]}`"
+              :aria-label="`${deviceMap[slot.code]?.name}，${frameLabels[frameStatus(slot.code)]}`"
               :aria-pressed="selectedCode === slot.code"
               @click="selectedCode = slot.code"
               @keydown.enter.prevent="selectedCode = slot.code"
               @keydown.space.prevent="selectedCode = slot.code"
             >
-              <title>{{ slot.code }} · {{ statusText[frameStatus(slot.code)] }}</title>
+              <title>{{ slot.code }} · {{ frameLabels[frameStatus(slot.code)] }}</title>
               <rect :x="slot.x" :y="slot.y" :width="slot.w" :height="slot.h" rx="9" class="twin-card" />
               <text :x="slot.x + 10" :y="slot.y + slot.h / 2 - 5" class="t-name">{{ deviceMap[slot.code]?.name }}</text>
               <text :x="slot.x + 10" :y="slot.y + slot.h / 2 + 17" class="t-val">{{ framePrimaryText(slot.code) }}</text>
@@ -187,7 +187,7 @@
             相关系数 <strong class="mono">{{ windowCorrelation > 0 ? `+${windowCorrelation}` : windowCorrelation }}</strong>
           </span>
           <RouterLink class="scope-link" :to="{ path: '/dataCenter', query: { code:leftChannel.device.code, metric:leftChannel.metric.key, compare:rightChannelId || undefined, from:timeline[windowBounds.start], to:timeline[windowBounds.end], at:currentTime } }">
-            数据中心 <el-icon><ArrowRight /></el-icon>
+            数据趋势 <el-icon><ArrowRight /></el-icon>
           </RouterLink>
         </div>
       </aside>
@@ -255,11 +255,12 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ArrowRight, DArrowLeft, DArrowRight, MagicStick, VideoPause, VideoPlay } from "@element-plus/icons-vue";
 import type { EChartsOption, LineSeriesOption } from "echarts";
+import { replayBounds, sampleLine } from "./sampleLine";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { deviceAllows, errorMessage, getHistory, getOverview, getRecentTelemetry, permission } from "../../api/thesis";
 import type { Alert, Device, DeviceStatus, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue, statusText } from "./format";
-import { evaluatePointStatus, isMetricBreached, pearsonCorrelation, thresholdLabel } from "./metrics";
+import { sampleStatus, isMetricBreached, pearsonCorrelation, thresholdLabel } from "./metrics";
 
 interface ChannelOption {
   id: string;
@@ -329,14 +330,19 @@ function frameValue(code: string, metricKey: string): number | undefined {
   return framePoint(code)?.values[metricKey];
 }
 
-function frameStatus(code: string): DeviceStatus {
+const frameLabels = { ...statusText, missing: "无采样" };
+function frameStatus(code: string): DeviceStatus | "missing" {
   const device = deviceMap.value[code];
-  if (!device) return "normal";
-  return evaluatePointStatus(device.metrics, framePoint(code)?.values);
+  const sample = framePoint(code);
+  if (!device || !sample || !Object.values(sample.values).some(Number.isFinite)) return "missing";
+  return sampleStatus(device, Date.parse(sample.time), sample.values, alerts.value);
 }
 
 const currentAnomalyCount = computed(() =>
-  devices.value.filter((d) => frameStatus(d.code) !== "normal").length,
+  devices.value.filter((d) => {
+    const status = frameStatus(d.code);
+    return status === "critical" || status === "warning";
+  }).length,
 );
 
 function formatMetricVal(value: number | undefined): string {
@@ -408,15 +414,8 @@ const focusReading = computed(() => {
   };
 });
 
-const windowBounds = computed(() => {
-  const total = timeline.value.length;
-  if (!total) return { start: 0, end: 0 };
-  const halfFrames = Math.round((windowHours.value * 60 / (overview.value?.sampleMinutes || 5)) / 2);
-  let start = Math.max(0, frameIndex.value - halfFrames);
-  let end = Math.min(total - 1, start + halfFrames * 2);
-  start = Math.max(0, end - halfFrames * 2);
-  return { start, end };
-});
+const timestamps = computed(() => timeline.value.map(time => Date.parse(time)));
+const windowBounds = computed(() => replayBounds(timestamps.value, frameIndex.value, windowHours.value));
 
 const windowCorrelation = computed(() => {
   const left = leftChannel.value;
@@ -436,7 +435,7 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
   const right = rightChannel.value;
   const { start, end } = windowBounds.value;
   const leftSlice = (historyByCode.value[left.device.code] ?? []).slice(start, end + 1);
-  const leftData = leftSlice.map((p) => [Date.parse(p.time), p.values[left.metric.key]]);
+  const leftLine = sampleLine(leftSlice, left.metric.key);
   const cursorTime = Date.parse(currentTime.value);
   const mainColor = "#3b6284";
   const compareColor = "#c57438";
@@ -446,7 +445,7 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
     {
       name: `${left.device.code} ${left.metric.name}`,
       type: "line",
-      showSymbol: false,
+      ...leftLine.symbols,
       lineStyle: { width: 2.3, color: mainColor },
       itemStyle: { color: mainColor },
       areaStyle: {
@@ -483,7 +482,8 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
           ? [{ name: "当前读数", coord: [cursorTime, leftNow.value] }]
           : [],
       },
-      data: leftData,
+      data: leftLine.data,
+      connectNulls: false,
     },
   ];
 
@@ -501,6 +501,7 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
 
   if (right) {
     const rightSlice = (historyByCode.value[right.device.code] ?? []).slice(start, end + 1);
+    const rightLine = sampleLine(rightSlice, right.metric.key);
     yAxes.push({
       type: "value",
       name: right.metric.unit,
@@ -515,10 +516,11 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
       name: `${right.device.code} ${right.metric.name}`,
       type: "line",
       yAxisIndex: 1,
-      showSymbol: false,
+      ...rightLine.symbols,
       lineStyle: { width: 2, color: compareColor },
       itemStyle: { color: compareColor },
-      data: rightSlice.map((p) => [Date.parse(p.time), p.values[right.metric.key]]),
+      data: rightLine.data,
+      connectNulls: false,
     });
   }
 
@@ -536,10 +538,10 @@ const scopeOption = computed<EChartsOption | undefined>(() => {
         const first = list[0]?.value;
         const ts = Array.isArray(first) && typeof first[0] === "number" ? first[0] : undefined;
         if (ts === undefined) return "";
-        const lines = list.map((item, idx) => {
+        const lines = list.map((item) => {
           const val = item.value;
-          const unit = idx === 0 ? left.metric.unit : right?.metric.unit ?? "";
-          return Array.isArray(val) && typeof val[1] === "number" ? `${item.seriesName}: ${formatValue(val[1])} ${unit}` : "";
+          const unit = item.seriesIndex === 0 ? left.metric.unit : right?.metric.unit ?? "";
+          return Array.isArray(val) && typeof val[1] === "number" && Number.isFinite(val[1]) ? `${item.seriesName}: ${formatValue(val[1])} ${unit}` : "";
         }).filter(Boolean);
         return [formatDate(ts), ...lines].join("\n");
       },
@@ -682,7 +684,6 @@ async function loadAll(force = false, fresh?: Overview) {
     const demo = route.query.mode === "demo";
     const recent = !!result.liveEnd && !demo && !queryAlert && ![from, to, at].some(Number.isFinite);
     latestMode.value = recent;
-    sourceLabel.value = recent ? "最近 24 小时采样" : "历史回放";
     const twelveHours = 12 * 60 * 60 * 1000;
     const availableStart = Date.parse(result.start);
     const availableEnd = Date.parse(result.end);
@@ -708,6 +709,8 @@ async function loadAll(force = false, fresh?: Overview) {
       error.value = "该时段没有可回放的采样。";
       return;
     }
+    sourceLabel.value = (recent ? "最近采样 " : "历史回放 ") +
+      formatTick(times[0]) + (times.length > 1 ? " 至 " + formatTick(times[times.length - 1]) : "");
     historyByCode.value = Object.fromEntries(loaded.map(([code, points]) => {
       const each = new Map(points.map(point => [Date.parse(point.time), point]));
       return [code, times.map(time => each.get(time) ?? { time: new Date(time).toISOString(), values: {} })];
@@ -879,7 +882,10 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   grid-auto-rows: minmax(min-content, 1fr);
-  gap: 14px;
+  gap: 1px;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--border);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -889,8 +895,6 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
   background: var(--surface);
 }
 .stage-bar, .scope-head {
@@ -943,6 +947,7 @@ onUnmounted(() => {
 .t-name { fill: var(--ink); font-size: 15.5px; font-weight: 650; }
 .t-val { fill: var(--accent); font: 650 16px ui-monospace, monospace; }
 .t-status { fill: var(--status-normal); }
+.twin-node.missing .t-status { fill: var(--muted); }
 .twin-node.warning .t-status { fill: var(--status-warning); }
 .twin-node.critical .t-status { fill: var(--status-critical); }
 .twin-node.warning .t-val { fill: var(--heat); }

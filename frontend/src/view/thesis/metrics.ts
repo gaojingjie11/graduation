@@ -1,4 +1,4 @@
-import type { DeviceStatus, Metric, Point } from "../../api/thesis";
+import type { Alert, Device, DeviceStatus, Metric, Point } from "../../api/thesis";
 
 export function thresholdLabel(direction: Metric["direction"]): string {
   if (direction === "above") return "上限";
@@ -9,6 +9,13 @@ export function thresholdLabel(direction: Metric["direction"]): string {
 export function isMetricBreached(metric: Pick<Metric, "threshold" | "direction">, value: number | undefined): boolean {
   if (metric.threshold === undefined || value === undefined || !Number.isFinite(value)) return false;
   return metric.direction === "above" ? value > metric.threshold : metric.direction === "below" && value < metric.threshold;
+}
+
+// Keep the map pin, side rail and trend link on the same reading.
+export function featuredMetric(device: Device): Metric | undefined {
+  return device.metrics.find(item => isMetricBreached(item, device.latest[item.key]))
+    ?? device.metrics.find(item => Number.isFinite(device.latest[item.key]))
+    ?? device.metrics[0];
 }
 
 /**
@@ -22,6 +29,18 @@ export function thresholdSafetyScore(metric: Metric, value: number | undefined):
     return Number(((metric.threshold - value) / span).toFixed(3));
   }
   return Number(((value - metric.threshold) / span).toFixed(3));
+}
+
+// 同时刻优先使用服务端的设备快照或对应测点告警，历史帧不能继承其他时刻的状态。
+export function sampleStatus(device: Device, at: number, values: Point["values"], alerts: Alert[]): DeviceStatus {
+  if (Number.isFinite(at) && at === Date.parse(device.updatedAt)) return device.status;
+  let severity: DeviceStatus | undefined;
+  for (const alert of alerts) {
+    if (alert.deviceCode !== device.code || Date.parse(alert.occurredAt) !== at || !Number.isFinite(values[alert.metric])) continue;
+    if (alert.severity === "critical") return "critical";
+    severity = alert.severity;
+  }
+  return severity ?? evaluatePointStatus(device.metrics, values);
 }
 
 export function evaluatePointStatus(metrics: Metric[], values: Record<string, number> | undefined): DeviceStatus {

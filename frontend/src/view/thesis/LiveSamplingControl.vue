@@ -76,10 +76,8 @@ onUnmounted(() => clearInterval(timer));
 .sampling-control {
   justify-content: space-between;
   gap: 8px 14px;
-  padding: 9px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface);
+  padding: 0 2px;
+  color: var(--muted);
   font-size: 14px;
 }
 .sampling-control.compact {

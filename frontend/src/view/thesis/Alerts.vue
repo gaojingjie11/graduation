@@ -1,34 +1,36 @@
 <template>
   <div class="incident-grid" :class="{ 'show-detail': detailOpen }" aria-label="告警">
-    <section class="incident-list" aria-label="告警记录" v-loading="listBusy">
+    <section class="incident-list" aria-label="告警记录" :aria-busy="listBusy">
       <div class="incident-filters-bar">
         <header class="incident-inbox-head">
-          <h1>告警通知</h1>
+          <h1>告警记录</h1>
+          <el-select v-model="disposition" class="disposition-filter" aria-label="告警处理状态">
+            <el-option label="未关闭" value="active" />
+            <el-option label="已关闭" value="resolved" />
+            <el-option label="全部状态" value="all" />
+          </el-select>
           <RouterLink to="/profile#alert-email">通知设置</RouterLink>
         </header>
+        <el-input v-model="query" :prefix-icon="Search" clearable placeholder="设备、告警编号或标题" aria-label="搜索告警" />
         <div class="incident-filters" role="group" aria-label="告警等级">
           <button v-for="filter in filters" :key="filter.key" :ref="filter.key === '' ? captureFilter : undefined"
             type="button" :aria-pressed="severity === filter.key" @click="selectSeverity(filter.key)">
-            {{ filter.label }} <span class="mono">{{ counts[filter.key] }}</span>
+            {{ filter.label }} <span class="mono">{{ listError || (listBusy && !alerts.length) ? '—' : counts[filter.key] }}</span>
           </button>
         </div>
-        <el-select v-model="disposition" class="disposition-filter" aria-label="告警处理状态">
-          <el-option label="待处理" value="active" />
-          <el-option label="已关闭" value="resolved" />
-          <el-option label="全部状态" value="all" />
-        </el-select>
         <LiveSamplingControl v-if="hasPermission(permission.manage)" compact />
       </div>
-      <div v-if="listError" class="incident-message" role="alert">
-        {{ listError }} <button type="button" @click="loadAlerts(true)">重试</button>
-      </div>
-      <p v-else-if="!listBusy && !filtered.length" class="incident-message">暂无符合条件的告警。</p>
+      <WorkspaceState v-if="listError" error :title="listError" @action="loadAlerts(true)" />
+      <WorkspaceState v-else-if="listBusy && !alerts.length" busy title="正在读取告警记录" />
+      <WorkspaceState v-else-if="!filtered.length" :filtered="hasFilters"
+        :title="hasFilters ? '没有匹配的告警' : '暂无未关闭告警'" action-label="重置筛选"
+        @action="query = ''; severity = ''; disposition = 'active'" />
       <ul v-else ref="listElement" class="alert-list">
         <li v-for="item in filtered" :key="item.id">
           <RouterLink :to="'/alerts/' + encodeURIComponent(item.id)" class="alert-row"
             :aria-current="item.id === effectiveID ? 'true' : undefined" @click="openDetail">
             <i class="incident-dot" :class="item.severity" aria-hidden="true" />
-            <span><strong>{{ item.title }}</strong><small>{{ item.deviceName }} · {{ formatTick(Date.parse(item.occurredAt)) }} · {{ alertState(item) }}</small></span>
+            <span><strong>{{ item.title }}</strong><small>{{ item.deviceCode }} · {{ formatTick(Date.parse(item.occurredAt)) }} · {{ alertState(item) }}</small></span>
             <span class="event-value mono" :class="item.severity">
               <template v-if="item.value !== undefined">{{ formatValue(item.value) }} <small>{{ item.unit }}</small></template>
               <template v-else><small>阈值</small> {{ formatValue(item.threshold) }} <small>{{ item.unit }}</small></template>
@@ -38,37 +40,39 @@
       </ul>
     </section>
 
-    <section class="incident-details" aria-label="告警详情" v-loading="detailBusy">
+    <section class="incident-details" aria-label="告警详情" :aria-busy="detailBusy">
       <button type="button" class="incident-back" @click="detailOpen = false"><el-icon><Back /></el-icon>告警记录</button>
-      <div v-if="detailError" class="incident-message" role="alert">{{ detailError }} <button type="button" @click="retry++">重试</button></div>
-      <p v-else-if="!detail && !detailBusy" class="incident-message">请选择告警。</p>
+      <WorkspaceState v-if="detailBusy" busy title="正在读取告警详情" />
+      <WorkspaceState v-else-if="detailError" error :title="detailError" @action="retry++" />
+      <p v-else-if="!detail && !listBusy && !listError && filtered.length" class="incident-message">请选择告警。</p>
       <template v-if="detail">
         <header class="event-head">
           <div>
             <div class="event-status">
               <span class="event-severity" :class="detail.severity"><i class="incident-dot" :class="detail.severity" aria-hidden="true" />{{ detail.severity === "critical" ? "严重" : "预警" }}</span>
               <span>{{ alertState(detail) }}</span>
+              <span class="mono">{{ detail.id }}</span>
+              <button type="button" class="copy-link" @click="copyAlertLink(detail.id)">复制链接</button>
             </div>
             <h2 ref="detailHeading" tabindex="-1">{{ detail.title }}</h2>
-            <p class="event-meta">{{ detail.deviceName }} <time :datetime="detail.occurredAt">{{ formatDate(detail.occurredAt) }}</time></p>
+            <p class="event-meta">{{ detail.deviceName }} · {{ detail.deviceCode }} <time :datetime="detail.occurredAt">{{ formatDate(detail.occurredAt) }}</time></p>
           </div>
           <div class="event-actions">
-            <button type="button" @click="copyAlertLink(detail.id)">复制告警链接</button>
-            <RouterLink v-if="canReadHistory" :to="{ path: '/replay', query: { alert: detail.id } }">回放</RouterLink>
-            <RouterLink v-if="canReadHistory" :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">详细趋势</RouterLink>
             <RouterLink
               v-if="detail.workorderId && canReadWorkorder"
+              class="linked-order"
               :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }"
-            >查看工单</RouterLink>
+            >查看工单 {{ detail.workorderId }}</RouterLink>
             <RouterLink
               v-if="canCreateWorkorder"
               :to="{ path: '/operations', query: { tab: 'workorders', create: '1', device: detail.deviceCode, alert: detail.id, title: detail.title } }"
-            >创建工单</RouterLink>
+            >{{ detail.workorderId && canReadWorkorder ? "另建工单" : "创建工单" }}</RouterLink>
             <button v-if="canCloseAlert && detail.dispositionStatus !== 'resolved'" type="button"
               :disabled="closing" @click="confirmCloseAlert(detail)">关闭告警</button>
             <RouterLink v-if="agentTarget" class="analysis-action" :to="agentTarget">AI 分析</RouterLink>
           </div>
         </header>
+        <WorkspaceState v-if="devicesFailed" compact error title="设备权限核对失败，部分操作暂不可用" @action="loadDevices(true)" />
         <div class="event-trigger">
           <div>
             <span class="event-label">触发读数</span>
@@ -81,21 +85,20 @@
           </dl>
         </div>
         <section v-if="canReadHistory" class="event-chart" aria-label="越限过程">
-          <header><h3>越限过程</h3><span>触发前后各 3 小时</span></header>
+          <header>
+            <h3>越限过程</h3>
+            <span>{{ eventWindow }}</span>
+            <RouterLink :to="{ path: '/replay', query: { alert: detail.id } }">回放</RouterLink>
+            <RouterLink :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">详细趋势</RouterLink>
+          </header>
+          <p v-if="eventNote" class="event-coverage">{{ eventNote }}</p>
           <ChartCanvas v-if="chart" class="incident-plot" :option="chart" :label="detail.deviceName + '告警趋势'" />
-          <p v-else-if="chartBusy" class="incident-message" role="status">正在读取采样…</p>
-          <div v-else-if="chartError" class="incident-message" role="alert">{{ chartError }} <button type="button" @click="chartRetry++">重试</button></div>
-          <p v-else class="incident-message">该时段没有采样。</p>
+          <WorkspaceState v-else-if="chartBusy" busy title="正在读取采样" />
+          <WorkspaceState v-else-if="chartError" error :title="chartError" @action="chartRetry++" />
+          <WorkspaceState v-else title="该时段没有采样" />
         </section>
         <section class="event-note" aria-label="现场核查">
           <h3>现场核查</h3><p>{{ detail.action }}</p>
-          <p class="event-disposition">
-            {{ alertState(detail) }}<template v-if="detail.workorderId && canReadWorkorder"> · 关联工单
-              <RouterLink class="disposition-link mono" :to="{ path: '/operations', query: { tab: 'workorders', q: detail.workorderId } }">
-                {{ detail.workorderId }}
-              </RouterLink>
-            </template>
-          </p>
           <p v-if="detail.dispositionStatus === 'resolved' && detail.dispositionNote">关闭原因　{{ detail.dispositionNote }}</p>
         </section>
       </template>
@@ -104,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { Back } from "@element-plus/icons-vue";
+import { Back, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import "element-plus/es/components/message-box/style/css";
 import type { EChartsOption } from "echarts";
@@ -113,14 +116,13 @@ import { useRoute, useRouter } from "vue-router";
 import { deviceAllows, errorMessage, getAlert, getAlerts, getDevices, getHistory, hasPermission, permission, type Alert, type Device, type Point } from "../../api/thesis";
 import { closeAlert } from "../../api/thesis/actions";
 import LiveSamplingControl from "./LiveSamplingControl.vue";
+import WorkspaceState from "./WorkspaceState.vue";
+import { sampleLine } from "./sampleLine";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
-import { formatDate, formatTick, formatValue } from "./format";
+import { alertState, formatDate, formatTick, formatValue } from "./format";
 import { thresholdLabel } from "./metrics";
 
-function alertState(item:Alert) {
-  return item.dispositionStatus === "resolved" ? "已关闭" : "待处理";
-}
 type Filter = "" | Alert["severity"];
 const filters: { key: Filter; label: string }[] = [{ key: "", label: "全部" }, { key: "critical", label: "严重" }, { key: "warning", label: "预警" }];
 const route = useRoute();
@@ -129,6 +131,7 @@ const alerts = ref<Alert[]>([]);
 const detail = ref<Alert>();
 const devices = ref<Device[]>([]);
 const devicesPending = ref(true);
+const devicesFailed = ref(false);
 const eventDevice = computed(() => devices.value.find(device => device.code === detail.value?.deviceCode));
 const canReadHistory = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.telemetry));
 const canCreateWorkorder = computed(() => !!eventDevice.value && deviceAllows(eventDevice.value, permission.workorders));
@@ -160,6 +163,7 @@ const triggerReading = computed(() => {
 });
 const triggerReadingState = computed(() => {
   if (devicesPending.value) return "正在核对采样权限…";
+  if (devicesFailed.value) return "触发采样暂不可用";
   if (!canReadHistory.value) return "触发采样需要该设备的历史采样权限";
   if (chartBusy.value) return "正在读取触发采样…";
   if (chartError.value) return "触发采样暂不可用";
@@ -174,9 +178,15 @@ function captureFilter(element: Element | ComponentPublicInstance | null) {
   firstFilter = element instanceof HTMLButtonElement ? element : undefined;
 }
 
-const byDisposition = computed(() => alerts.value.filter((item) =>
-  disposition.value === "all" || (item.dispositionStatus === "resolved") === (disposition.value === "resolved"),
-));
+const query = ref("");
+const hasFilters = computed(() => Boolean(query.value.trim() || severity.value || disposition.value !== "active"));
+const byDisposition = computed(() => {
+  const term = query.value.trim().toLowerCase();
+  return alerts.value.filter(item => {
+    if (disposition.value !== "all" && (item.dispositionStatus === "resolved") !== (disposition.value === "resolved")) return false;
+    return !term || [item.id, item.deviceCode, item.deviceName, item.title].some(text => text.toLowerCase().includes(term));
+  });
+});
 const counts = computed(() => ({
   "": byDisposition.value.length,
   critical: byDisposition.value.filter((item) => item.severity === "critical").length,
@@ -186,7 +196,6 @@ const filtered = computed(() => byDisposition.value.filter((item) => !severity.v
 const effectiveID = computed(() => selectedID.value || filtered.value[0]?.id || "");
 function selectSeverity(value: Filter) {
   severity.value = value;
-  if (selectedID.value && !filtered.value.some((item) => item.id === selectedID.value)) void router.replace("/alerts");
 }
 function openDetail(event: MouseEvent) {
   if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) detailOpen.value = true;
@@ -250,6 +259,19 @@ async function confirmCloseAlert(event: Alert) {
   }
 }
 
+async function loadDevices(force = false) {
+  devicesPending.value = true;
+  devicesFailed.value = false;
+  try {
+    devices.value = await getDevices(force);
+  } catch {
+    devices.value = [];
+    devicesFailed.value = true;
+  } finally {
+    devicesPending.value = false;
+  }
+}
+
 async function loadAlerts(force: boolean | "poll" = false) {
   listBusy.value = true;
   listError.value = "";
@@ -298,12 +320,27 @@ watch([detail, chartRetry, canReadHistory], async ([event, retryCount, permitted
   }
 });
 
+const eventLine = computed(() => sampleLine(points.value, detail.value?.metric ?? ""));
+const eventWindow = computed(() => {
+  const rows = eventLine.value.samples;
+  if (!rows.length) return "";
+  return rows.length === 1 ? formatDate(rows[0][0]) : formatTick(rows[0][0]) + " 至 " + formatTick(rows[rows.length - 1][0]);
+});
+const eventNote = computed(() => {
+  const { samples, gaps } = eventLine.value;
+  if (!detail.value || !samples.length) return "";
+  const trigger = Date.parse(detail.value.occurredAt);
+  const notes = [];
+  if (samples[0][0] >= trigger) notes.push("缺少告警前采样");
+  if (samples[samples.length - 1][0] <= trigger) notes.push("告警后暂无采样，恢复情况待核实");
+  if (gaps.length) notes.push("窗口内采样中断 " + gaps.length + " 段");
+  return notes.join(" · ");
+});
+
 const chart = computed<EChartsOption | undefined>(() => {
   const event = detail.value;
   if (!event) return;
-  const rows = points.value.flatMap((point): [number, number][] =>
-    Number.isFinite(point.values[event.metric]) ? [[Date.parse(point.time), point.values[event.metric]]] : [],
-  );
+  const rows = eventLine.value.samples;
   if (!rows.length) return;
   const occurredAt = Date.parse(event.occurredAt);
   const trigger = triggerReading.value;
@@ -328,7 +365,7 @@ const chart = computed<EChartsOption | undefined>(() => {
       formatter: (items) => {
         const first = Array.isArray(items) ? items[0] : items;
         const val = first?.value;
-        if (!Array.isArray(val) || typeof val[0] !== "number" || typeof val[1] !== "number") return "";
+        if (!Array.isArray(val) || typeof val[0] !== "number" || typeof val[1] !== "number" || !Number.isFinite(val[1])) return "";
         return `${formatDate(val[0])}\n${formatValue(val[1])} ${event.unit}`;
       },
     },
@@ -336,8 +373,9 @@ const chart = computed<EChartsOption | undefined>(() => {
     yAxis: { type: "value", scale: true, name: event.unit, nameTextStyle: { color: "#6e7d8f" }, axisLabel: { color: "#6e7d8f", formatter: formatValue }, splitLine: { lineStyle: { color: "#e8eef5", type: "dashed" } } },
     series: [{
       type: "line",
-      data: rows,
-      showSymbol: false,
+      data: eventLine.value.data,
+      connectNulls: false,
+      ...eventLine.value.symbols,
       lineStyle: { width: 2.2 },
       areaStyle: {
         color: {
@@ -360,7 +398,8 @@ const chart = computed<EChartsOption | undefined>(() => {
 function refreshAlerts() {
   if (!listBusy.value && !document.hidden) void loadAlerts(true);
 }
-watch(disposition, () => {
+watch([disposition, query, severity], () => {
+  if (listElement.value) listElement.value.scrollTop = 0;
   if (selectedID.value && !filtered.value.some((item) => item.id === selectedID.value)) void router.replace("/alerts");
 });
 watch(alerts, (list) => {
@@ -378,9 +417,7 @@ onMounted(() => {
   }, 30_000);
   window.addEventListener("thesis-business-updated", refreshAlerts);
   window.addEventListener("thesis-sampling-updated", refreshAlerts);
-  void getDevices().then(items => { devices.value = items; }).catch(() => { devices.value = []; }).finally(() => {
-    devicesPending.value = false;
-  });
+  void loadDevices();
 });
 onUnmounted(() => {
   clearInterval(alertTimer);
@@ -390,7 +427,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.disposition-filter { width: 116px; }
+.disposition-filter { width: 105px; margin-right: auto; }
 .incident-grid {
   display: grid;
   grid-template-columns: minmax(295px, .66fr) minmax(380px, 1.34fr);
@@ -400,7 +437,7 @@ onUnmounted(() => {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
-  box-shadow: var(--specular-card), var(--elevation);
+  box-shadow: none;
   overflow: hidden;
 }
 .incident-list, .incident-details { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
@@ -411,12 +448,15 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-raised) 68%, var(--surface));
 }
-.incident-inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.incident-filters + .sampling-control { margin-top: 10px; }
+.incident-inbox-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .incident-inbox-head h1 { margin: 0; font-size: 17px; }
-.incident-inbox-head a { color: var(--accent); font-size: 14px; }
+.incident-inbox-head a { color: var(--accent); font-size: 13px; }
 .incident-inbox-head a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .incident-filters {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 10px;
   align-items: center;
   gap: 3px;
   padding: 3px;
@@ -429,7 +469,8 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   height: 30px;
-  padding: 0 11px;
+  justify-content: center;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -446,15 +487,15 @@ onUnmounted(() => {
   font-weight: 640;
 }
 .incident-filters button span { font-size: 12px; opacity: 0.85; }
-.alert-list { overflow: auto; flex: 1; min-height: 0; padding: 4px 0; margin: 0; list-style: none; }
+.alert-list { overflow: auto; flex: 1; min-height: 88px; padding: 6px; margin: 0; list-style: none; }
 .alert-row {
-  display: grid; grid-template-columns: 7px minmax(0, 1fr) max-content; align-items: start; gap: 9px; padding: 12px 16px;
-  border-bottom: 1px solid var(--border); border-left: 2px solid transparent; color: var(--ink);
+  display: grid; grid-template-columns: 7px minmax(0, 1fr) max-content; align-items: start; gap: 8px; padding: 13px 10px;
+  border-radius: 10px; margin-block: 2px; color: var(--ink);
 }
 .alert-row:hover { background: var(--surface-raised); }
-.alert-row[aria-current] { background: var(--accent-soft); border-left-color: var(--accent); }
-.alert-row strong { display: block; color: var(--ink); font-size: 13px; line-height: 1.4; font-weight: 620; }
-.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.alert-row[aria-current] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.alert-row strong { display: block; color: var(--ink); font-size: 14px; line-height: 1.4; font-weight: 620; }
+.alert-row small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
 .incident-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--status-warning); }
 .alert-row .incident-dot { margin-top: 6px; }
 .incident-dot.critical { background: var(--status-critical); }
@@ -462,7 +503,7 @@ onUnmounted(() => {
 .event-value small { display: inline; font-weight: 450; }
 .event-value.critical, .event-trigger strong.critical { color: var(--status-critical); }
 .event-value.warning, .event-trigger strong.warning { color: var(--status-warning); }
-.incident-details { display: flex; flex-direction: column; padding: clamp(14px, 2.8vw, 35px); }
+.incident-details { display: flex; flex-direction: column; padding: clamp(14px, 2vw, 26px); }
 .event-head { display: flex; align-items: start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .event-status, .event-meta { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; color: var(--muted); font-size: 13.5px; }
 .event-status { margin-bottom: 7px; }
@@ -477,6 +518,7 @@ onUnmounted(() => {
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 .event-actions button { cursor: pointer; }
+.event-actions .linked-order { color: var(--accent); background: var(--accent-soft); font-weight: 650; }
 .event-actions a:hover, .event-actions button:hover, .incident-back:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .event-actions .analysis-action { color: #ffffff; border-color: transparent; background: var(--active-grad); box-shadow: var(--active-shadow); }
 .event-actions .analysis-action:hover { color: #ffffff; opacity: 0.94; background: var(--active-grad); }
@@ -490,21 +532,25 @@ onUnmounted(() => {
 .event-chart {
   flex: 1; display: flex; flex-direction: column; min-height: 200px; margin-top: 7px; padding-top: 11px; border-top: 1px solid var(--border);
 }
-.event-chart header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.event-coverage { font-size: 13px; line-height: 1.5; margin: 6px 0 0; color: var(--muted); }
+.event-chart header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.event-chart header span { margin-right: auto; }
+.event-chart header a, .copy-link { font: inherit; font-size: 13px; color: var(--accent); }
+.copy-link { cursor: pointer; background: none; padding: 0; border: 0; }
+.event-chart header a:hover, .copy-link:hover { text-decoration: underline; }
 .event-chart h3, .event-note h3 { font-size: 13px; font-weight: 650; }
 .event-chart header span { color: var(--muted); font-size: 13px; }
 .event-chart .incident-plot { flex: 1; height: auto; min-height: 155px; }
 .event-note { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding-top: 12px; border-top: 1px solid var(--border); }
 .event-note h3 { flex: none; }
 .event-note p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
-.disposition-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
-.disposition-link:hover { color: var(--accent-hover); }
 .incident-message { padding: 16px; color: var(--muted); font-size: 14px; }
 .incident-message button { border: 0; background: none; color: var(--accent); cursor: pointer; margin-left: 8px; }
 .incident-back { display: none; }
 @media (max-width: 900px) {
   .incident-grid { display: flex; }
   .incident-list, .incident-details { width: 100%; }
+  .alert-list { min-height: 110px; }
   .incident-list { border-right: 0; }
   .incident-details, .show-detail .incident-list { display: none; }
   .show-detail .incident-details { display: flex; }

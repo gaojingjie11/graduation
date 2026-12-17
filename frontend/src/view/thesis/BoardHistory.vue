@@ -4,7 +4,10 @@
       <div>
         <h2 id="board-history-title">时序明细</h2>
         <span v-if="mode === 'matrix'">{{ filteredMatrixRows.length }} 个采样时刻 · {{ matrixColumns.length }} 台设备同刻对齐</span>
-        <span v-else>{{ selectedDevices.length }} 台设备</span>
+        <span v-else-if="!deviceCode">{{ selectedDevices.length }} 台设备</span>
+        <button v-else-if="selectedDevices.length" type="button" class="board-button" @click="emit('locate', deviceCode)">
+          产线定位
+        </button>
       </div>
 
       <div class="history-filters">
@@ -97,7 +100,7 @@
                   v-for="col in matrixColumns"
                   :key="col.device.code"
                   class="number mono"
-                  :class="cellClass(col, row.cells[col.device.code])"
+                  :class="cellClass(col, row.iso, row.cells[col.device.code])"
                 >
                   {{ formatCell(row.cells[col.device.code]) }}
                 </td>
@@ -121,7 +124,9 @@
 
     <!-- Mode 2: Per-Device Table + Sparkline Cards -->
     <template v-else>
-      <p v-if="!selectedDevices.length" class="board-empty">当前范围内没有采样设备。</p>
+      <p v-if="!selectedDevices.length" class="board-empty">
+        {{ deviceCode ? "当前设备无可查看的时序，请重新选择设备。" : "当前范围内没有采样设备。" }}
+      </p>
       <div
         v-else
         :key="`${deviceCode}-${days}-${page}`"
@@ -151,13 +156,16 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { deviceAllows, errorMessage, getHistory, permission, type Device, type Metric, type Overview } from "../../api/thesis";
 import BoardHistoryCard from "./BoardHistoryCard.vue";
 import { formatDate, formatValue } from "./format";
-import { evaluatePointStatus, isMetricBreached } from "./metrics";
+import { sampleStatus, isMetricBreached } from "./metrics";
 
 const props = defineProps<{ overview: Overview }>();
-const emit = defineEmits<{ locate: [code: string] }>();
+const emit = defineEmits<{ locate: [code: string]; focus: [code: string] }>();
+const route = useRoute();
+const router = useRouter();
 
 const dayOptions = [
   { days: 1, label: "24 小时" },
@@ -165,9 +173,18 @@ const dayOptions = [
   { days: 7, label: "7 天" },
 ] as const;
 
-const mode = ref<"matrix" | "cards">("matrix");
+// A direct link opens the scoped card before the matrix watcher can fetch other devices.
+const mode = computed({
+  get: () => route.query.device === undefined ? "matrix" : "cards",
+  set: (value: string) => {
+    void router.replace({ query: { ...route.query, device: value === "cards" ? "" : undefined } });
+  },
+});
 const onlyBreachedRows = ref(false);
-const deviceCode = ref("");
+const deviceCode = computed({
+  get: () => typeof route.query.device === "string" ? route.query.device : "",
+  set: (device: string) => { void router.replace({ query: { ...route.query, device } }); },
+});
 const days = ref<number>(1);
 const page = ref(1);
 const perPage = 4;
@@ -231,9 +248,9 @@ function formatCell(val: number | undefined): string {
   return val === undefined || !Number.isFinite(val) ? "—" : formatValue(val);
 }
 
-function cellClass(col: MatrixColumn, val: number | undefined): string {
+function cellClass(col: MatrixColumn, iso: string, val: number | undefined): string {
   if (val === undefined || !isMetricBreached(col.metric, val)) return "";
-  const status = evaluatePointStatus([col.metric], { [col.metric.key]: val });
+  const status = sampleStatus(col.device, Date.parse(iso), { [col.metric.key]: val }, props.overview.alerts);
   return status === "critical" ? "breach-crit" : "breach";
 }
 
@@ -292,7 +309,9 @@ watch(
 
 watch(deviceCode, () => {
   page.value = 1;
-});
+  if (deviceCode.value && selectedDevices.value.length) emit("focus", deviceCode.value);
+}, { immediate: true });
+watch(pageCount, count => { page.value = Math.min(page.value, count); });
 watch(page, () => {
   if (grid.value) grid.value.scrollTop = 0;
 });

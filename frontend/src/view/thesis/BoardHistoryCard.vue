@@ -85,6 +85,7 @@
 import type { EChartsOption } from "echarts";
 import { computed, ref, shallowRef, watch } from "vue";
 import { errorMessage, getHistory, type Device, type Point } from "../../api/thesis";
+import { sampleLine } from "./sampleLine";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import { workbenchTheme } from "../../utils/workbenchTheme";
@@ -144,11 +145,7 @@ watch(pageRows, (rows) => {
 const chart = computed<EChartsOption | undefined>(() => {
   const current = metric.value;
   if (!current) return;
-  const rows = [...points.value].reverse().flatMap((point): [number, number][] => {
-    const value = point.values[current.key];
-    const time = Date.parse(point.time);
-    return Number.isFinite(time) && Number.isFinite(value) ? [[time, value]] : [];
-  });
+  const { data, samples: rows, gaps, symbols } = sampleLine([...points.value].reverse(), current.key);
   if (!rows.length) return;
   const values = rows.map(([, v]) => v);
   if (current.threshold !== undefined) values.push(current.threshold);
@@ -197,9 +194,10 @@ const chart = computed<EChartsOption | undefined>(() => {
     series: [
       {
         type: "line",
-        data: rows,
-        showSymbol: false,
-        sampling: "lttb",
+        data,
+        connectNulls: false,
+        ...symbols,
+        sampling: gaps.length ? undefined : "lttb",
         lineStyle: { width: 1.8 },
         areaStyle: {
           color: {

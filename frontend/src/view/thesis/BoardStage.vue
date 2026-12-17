@@ -1,5 +1,5 @@
 <template>
-  <section class="board-stage" :class="{ 'single-rail': rails.length === 1 }" aria-label="三维巡检">
+  <section class="board-stage" :class="{ 'single-rail': rails.length === 1, 'rails-hidden': !showDevices }" aria-label="三维巡检">
     <div class="stage-map-wrap">
       <WorkshopMap
         ref="workshop"
@@ -11,78 +11,74 @@
         immersive
         hide-controls
         @select="emit('select', $event)"
+        @preview="previewCode = $event"
       />
       <div class="stage-stamp">
         <span>{{ frameTime === undefined ? "末次工况" : "采样回放" }}</span>
         <time v-if="frameISO" class="mono" :datetime="frameISO">{{ formatTick(Date.parse(frameISO)) }}</time>
       </div>
-      <div class="stage-camera" role="group" aria-label="产线镜头">
-        <button type="button" class="board-button" :aria-pressed="camera === 'line'" @click="setCamera('line')">全景</button>
+      <div v-if="workshop?.mode === '3d'" class="stage-camera" role="group" aria-label="产线镜头">
+        <button type="button" class="board-button" :aria-pressed="camera === 'line'" @click="setCamera('line')">{{ snapshots.length <= 4 ? "适配" : "全景" }}</button>
+        <button v-if="snapshots.length <= 4" type="button" class="board-button" :aria-pressed="camera === 'wide'" @click="setCamera('wide')">全景</button>
         <button type="button" class="board-button" :aria-pressed="camera === 'top'" @click="setCamera('top')">俯视</button>
         <button type="button" class="board-button" :aria-pressed="camera === 'device'" :disabled="!code" @click="setCamera('device')">近景</button>
-        <button type="button" class="board-button" :aria-pressed="hallShown" title="显示或隐藏厂房屋架" @click="toggleHall">屋架</button>
+        <button type="button" class="board-button hall-toggle" :aria-pressed="hallShown" title="显示或隐藏厂房屋架" @click="toggleHall">屋架</button>
+        <button type="button" class="board-button" :aria-pressed="workshop.allLabels"
+          title="关闭时只标注选中、悬停和越限设备" @click="workshop.allLabels = !workshop.allLabels">全部标注</button>
+        <button type="button" class="board-button" :aria-pressed="workshop.motion"
+          title="工艺动画仅作示意，动作速度和节拍不代表现场实测" @click="workshop.motion = !workshop.motion">工艺动画</button>
       </div>
     </div>
 
     <section
       v-for="rail in rails"
+      v-show="showDevices"
       :key="rail.side"
       class="stage-rail"
       :class="'rail-' + rail.side"
       :aria-label="rail.label"
     >
-      <div
-        v-for="(device, idx) in rail.devices"
+      <button
+        v-for="({ device, metric, status }, idx) in rail.devices"
         :key="device.code"
+        type="button"
         class="stage-asset"
-        :class="[
-          device.updatedAt ? 'is-' + device.status : '',
-          { 'is-selected': code === device.code },
-        ]"
+        :class="['is-' + status, { 'is-preview': previewCode === device.code }]"
         :style="{ '--item-idx': idx }"
+        :aria-pressed="code === device.code"
+        :title="device.code + ' · ' + device.name"
+        @pointerenter="$event.pointerType !== 'touch' && workshop?.preview(device.code)"
+        @pointerleave="workshop?.preview('')"
+        @focus="($event.target as HTMLElement).matches(':focus-visible') && workshop?.preview(device.code)"
+        @blur="workshop?.preview('')"
+        @click="emit('select', device.code)"
       >
-        <button
-          type="button"
-          class="stage-asset-pick"
-          :aria-pressed="code === device.code"
-          @click="pickStation(device.code)"
-        >
-          <span class="stage-asset-top">
-            <code>{{ device.code }}</code>
-            <span v-if="device.updatedAt" class="signal" :class="device.status">{{ statusText[device.status] }}</span>
-            <span v-else class="stage-no-sample">无采样</span>
-          </span>
+        <span class="stage-asset-top">
           <strong>{{ device.name }}</strong>
-          <small v-if="frameTime !== undefined && !deviceAllows(device, permission.telemetry)" class="stage-no-sample">末次工况</small>
-          <span class="stage-metrics">
-            <span v-for="metric in device.metrics" :key="metric.key" class="stage-metric">
-              <span class="stage-metric-label">{{ metric.name }}</span>
-              <span
-                class="stage-metric-value mono"
-                :class="{
-                  breach: isMetricBreached(metric, device.latest[metric.key]) && device.status !== 'critical',
-                  'breach-crit': isMetricBreached(metric, device.latest[metric.key]) && device.status === 'critical',
-                }"
-              >
-                <AnimatedNumber
-                  v-if="Number.isFinite(device.latest[metric.key])"
-                  :value="device.latest[metric.key]"
-                  :duration="playing ? 200 : 300"
-                  :delay="(rail.side === 'right' ? 220 : 180) + idx * 26"
-                  :decimals="2"
-                />
-                <template v-else>—</template>
-                <small>{{ metric.unit }}</small>
-              </span>
-            </span>
+          <span v-if="status !== 'missing'" class="signal" :class="status">
+            <span :class="{ 'visually-hidden': status === 'normal' }">{{ statusText[status] }}</span>
           </span>
-        </button>
-      </div>
+        </span>
+        <span v-if="metric && status !== 'missing'" class="stage-metric">
+          <span class="stage-metric-label">{{ metric.name }}</span>
+          <span class="stage-metric-value mono" :class="{ 'is-breached': isMetricBreached(metric, device.latest[metric.key]) }">
+            {{ formatValue(device.latest[metric.key]) }}<small>{{ metric.unit }}</small>
+          </span>
+        </span>
+        <span v-else class="stage-no-sample">
+          {{ frameTime !== undefined && !deviceAllows(device, permission.telemetry) ? "无回放权限" : "无采样" }}
+        </span>
+      </button>
     </section>
 
     <section class="stage-brief" aria-label="产线摘要">
       <div class="stage-health">
-        <h2>设备状态</h2>
+        <div class="stage-health-title">
+          <h2>设备状态</h2>
+          <button v-if="nextBreach" type="button" :title="'定位 ' + nextBreach.name" @click="locate(nextBreach.code)">
+            {{ breaches.length > 1 ? "下一台越限" : "定位越限" }} <el-icon><Aim /></el-icon>
+          </button>
+        </div>
         <div class="stage-health-bar" aria-hidden="true">
           <span v-for="state in health" :key="state.key" :class="state.key" :style="{ flexGrow: state.count }" />
         </div>
@@ -109,17 +105,27 @@
       </nav>
 
       <div v-if="hasPermission(permission.alarms)" class="stage-incident">
-        <h2>未关闭告警</h2>
+        <div class="stage-incident-title">
+          <h2>{{ latestAlert?.deviceCode === code ? code : '全线' }} · 未关闭告警</h2>
+          <button v-if="latestAlert" type="button" :aria-label="'定位告警设备 ' + latestAlert.deviceName"
+            @click="locate(latestAlert.deviceCode)">定位 <el-icon><Aim /></el-icon></button>
+        </div>
         <RouterLink v-if="latestAlert" :to="`/alerts/${encodeURIComponent(latestAlert.id)}`" class="stage-incident-link">
           <span class="signal" :class="latestAlert.severity">{{ latestAlert.title }}</span>
           <el-icon><ArrowRight /></el-icon>
         </RouterLink>
-        <time v-if="latestAlert" class="mono" :datetime="latestAlert.occurredAt">{{ formatTick(Date.parse(latestAlert.occurredAt)) }} · {{ latestAlert.deviceName }}</time>
+        <time v-if="latestAlert" class="mono" :datetime="latestAlert.occurredAt">
+          {{ formatTick(Date.parse(latestAlert.occurredAt)) }} · {{ latestAlert.deviceName }}
+        </time>
         <p v-else>该采样时刻前暂无未关闭告警</p>
       </div>
     </section>
 
     <footer class="stage-footer">
+      <button type="button" class="board-button stage-list-toggle" :aria-expanded="showDevices" @click="showDevices = !showDevices">
+        <el-icon><component :is="showDevices ? Fold : Expand" /></el-icon>
+        {{ showDevices ? "收起列表" : "展开列表" }}
+      </button>
       <div v-if="replayDevices.length" class="stage-player">
         <button type="button" class="board-button" :disabled="loading" :aria-pressed="playing" @click="togglePlayback">
           <el-icon><component :is="playing ? VideoPause : VideoPlay" /></el-icon>
@@ -138,24 +144,36 @@
         <button v-if="frame !== undefined" type="button" class="stage-latest" @click="restoreLatest">回到末次</button>
         <span v-if="failure" class="stage-player-error" role="status">{{ failure }}</span>
       </div>
-      <div v-if="activeDevice" class="stage-links">
-        <span class="active-station-hint">{{ activeDevice.name }}</span>
-        <RouterLink :to="`/device/${encodeURIComponent(activeDevice.code)}`">设备档案</RouterLink>
-        <RouterLink v-if="deviceAllows(activeDevice, permission.telemetry)" :to="historyLink">查看趋势</RouterLink>
+      <div v-if="activeDevice" class="stage-links" :class="{ 'is-critical': activeDevice.status === 'critical' }">
+        <strong class="active-station-hint">{{ activeDevice.code }} · {{ activeDevice.name }}</strong>
+        <span v-for="metric in activeDevice.metrics" :key="metric.key" class="stage-reading">
+          {{ metric.name }}
+          <b v-if="Number.isFinite(activeDevice.latest[metric.key])" class="mono" :class="{ 'is-breached': isMetricBreached(metric, activeDevice.latest[metric.key]) }">
+            {{ formatValue(activeDevice.latest[metric.key]) }} {{ metric.unit }}
+          </b>
+          <b v-else>—</b>
+          <span v-if="isMetricBreached(metric, activeDevice.latest[metric.key])" class="stage-limit">
+            {{ thresholdLabel(metric.direction) }} {{ formatValue(metric.threshold) }} {{ metric.unit }}
+          </span>
+        </span>
+        <RouterLink v-if="deviceAllows(activeDevice, pagePermission('/device'))"
+          :to="`/device/${encodeURIComponent(activeDevice.code)}`">设备档案</RouterLink>
+        <RouterLink v-if="deviceAllows(activeDevice, permission.telemetry) && deviceAllows(activeDevice, pagePermission('/dataCenter'))"
+          :to="historyLink">查看趋势</RouterLink>
       </div>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, VideoPause, VideoPlay } from "@element-plus/icons-vue";
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { deviceAllows, getHistory, hasPermission, permission, type Alert, type Device, type Overview } from "../../api/thesis";
+import { Aim, ArrowRight, Expand, Fold, VideoPause, VideoPlay } from "@element-plus/icons-vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { deviceAllows, getHistory, hasPermission, pagePermission, permission, type Alert, type Device, type Overview } from "../../api/thesis";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import WorkshopMap from "../homePage/WorkshopMap.vue";
 import type { CameraView } from "../homePage/steelScene";
-import { formatTick, statusText } from "./format";
-import { evaluatePointStatus, isMetricBreached } from "./metrics";
+import { formatTick, formatValue, statusText } from "./format";
+import { featuredMetric, sampleStatus, isMetricBreached, thresholdLabel } from "./metrics";
 
 const props = defineProps<{ overview: Overview; code: string; touring?: boolean }>();
 const emit = defineEmits<{ select: [code: string] }>();
@@ -181,30 +199,50 @@ const snapshots = computed<Device[]>(() => {
   const time = frameTime.value;
   if (time === undefined) return props.overview.devices;
   return props.overview.devices.map((device) => {
-    if (!deviceAllows(device, permission.telemetry) || !records.value.has(device.code)) return device;
-    const data = records.value.get(device.code)?.get(time);
+    // A missing frame must never inherit a reading from a later batch.
+    const data = deviceAllows(device, permission.telemetry) ? records.value.get(device.code)?.get(time) : undefined;
     return {
       ...device,
       latest: data ?? {},
       updatedAt: data ? frameISO.value : "",
-      status: evaluatePointStatus(device.metrics, data),
+      status: data ? sampleStatus(device, time, data, props.overview.alerts) : device.status,
     };
   });
 });
+const showDevices = ref(true);
+const previewCode = ref("");
+watch(showDevices, () => workshop.value?.preview(""));
+const stations = computed(() => snapshots.value.map(device => {
+  const metric = featuredMetric(device);
+  const status = device.updatedAt && metric && Number.isFinite(device.latest[metric.key])
+    ? device.status : "missing" as const;
+  return { device, metric, status };
+}));
 const rails = computed(() => {
-  const split = Math.ceil(snapshots.value.length / 2);
+  const items = stations.value;
+  const split = Math.ceil(items.length / 2);
   return [
-    { side: "left", label: "产线左侧设备", devices: snapshots.value.slice(0, split) },
-    { side: "right", label: "产线右侧设备", devices: snapshots.value.slice(split) },
+    { side: "left", label: "产线左侧设备", devices: items.slice(0, split) },
+    { side: "right", label: "产线右侧设备", devices: items.slice(split) },
   ].filter((rail) => rail.devices.length);
 });
 const activeDevice = computed(() => snapshots.value.find((device) => device.code === props.code));
+const breaches = computed(() => stations.value
+  .filter(item => item.status === "critical" || item.status === "warning")
+  .map(item => item.device)
+  .sort((a, b) => Number(b.status === "critical") - Number(a.status === "critical")));
+const nextBreach = computed(() => {
+  const list = breaches.value;
+  if (!list.length) return;
+  const current = camera.value === "device" ? list.findIndex(device => device.code === props.code) : -1;
+  return list[(current + 1) % list.length];
+});
 const health = computed(() => {
   const counts = { normal: 0, warning: 0, critical: 0, missing: 0 };
-  for (const device of snapshots.value) counts[device.updatedAt ? device.status : "missing"]++;
+  for (const item of stations.value) counts[item.status]++;
   return (["normal", "warning", "critical", "missing"] as const)
     .filter((key) => counts[key])
-    .map((key) => ({ key, count: counts[key], label: key === "missing" ? "无采样" : statusText[key] }));
+    .map((key) => ({ key, count: counts[key], label: key === "missing" ? "无读数" : statusText[key] }));
 });
 const areas = computed(() => {
   const firstDeviceByArea = new Map<string, string>();
@@ -216,24 +254,29 @@ const areas = computed(() => {
 const latestAlert = computed(() => {
   const cutoff = frameTime.value ?? Date.parse(props.overview.end);
   let latest: Alert | undefined;
-  let latestTime = -Infinity;
+  let selected: Alert | undefined;
   for (const alert of props.overview.alerts) {
     const time = Date.parse(alert.occurredAt);
-    if (time <= cutoff && time > latestTime) {
-      latest = alert;
-      latestTime = time;
-    }
+    if (alert.dispositionStatus === "resolved" || !(time <= cutoff)) continue;
+    if (!latest || time > Date.parse(latest.occurredAt)) latest = alert;
+    if (alert.deviceCode === props.code && (!selected || time > Date.parse(selected.occurredAt))) selected = alert;
   }
-  return latest;
+  return selected ?? latest;
 });
-const historyLink = computed(() => ({
-  path: "/dataCenter",
-  query: {
-    code: props.code,
-    metric: activeDevice.value?.metrics[0]?.key,
-    at: frameISO.value,
-  },
-}));
+const historyLink = computed(() => {
+  const device = activeDevice.value;
+  const metric = device && featuredMetric(device);
+  // Carry the displayed replay window. A live snapshot opens the last 12 hours
+  // ending at this device's reading, even when another station has newer data.
+  const times = timeline.value;
+  const replay = frameTime.value !== undefined;
+  const at = replay ? frameISO.value : device?.updatedAt || props.overview.end;
+  const end = replay ? times[times.length - 1] : Date.parse(at);
+  const start = replay ? times[0] : Math.max(Date.parse(props.overview.start), end - 12 * 3_600_000);
+  const bounds = Number.isFinite(start) && Number.isFinite(end) && start <= end
+    ? { from: new Date(start).toISOString(), to: new Date(end).toISOString() } : {};
+  return { path: "/dataCenter", query: { code: props.code, metric: metric?.key, at, ...bounds } };
+});
 
 function setCamera(next: CameraView) {
   camera.value = next;
@@ -245,13 +288,15 @@ function toggleHall() {
   workshop.value?.setHall(hallShown.value);
 }
 
-function pickStation(nextCode: string) {
-  emit("select", nextCode);
+async function locate(code: string) {
+  emit("select", code);
+  // Let selection and any tour cancellation reach the map before flying in.
+  await nextTick();
+  if (props.code === code && workshop.value?.mode === "3d") setCamera("device");
 }
 
 function focusArea(area: string, firstCode: string) {
-  emit("select", activeDevice.value?.area === area ? props.code : firstCode);
-  setCamera("device");
+  void locate(activeDevice.value?.area === area ? props.code : firstCode);
 }
 
 // Smoothly engage station close-up fly-through when Auto-Tour starts, pull back to overview when stopped
