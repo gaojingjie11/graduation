@@ -40,7 +40,8 @@ function sendJSON(response: ServerResponse, data: unknown, status = 200) {
 
 function trace(scenario: Scenario) {
   return { scenario, controller: new AbortController(), modelRequests: [] as string[], gatewayCalls: [] as string[],
-    payloads: [] as string[], issues: [] as string[], replies: 0, catalogReads: 0, revoked: false };
+    payloads: [] as string[], issues: [] as string[], replies: 0, catalogReads: 0, revoked: false,
+    activeTask: undefined as Task | undefined, beforeRevocation: undefined as Task['evidence'] | undefined };
 }
 
 type Trace = ReturnType<typeof trace>;
@@ -55,6 +56,8 @@ async function provider(request: IncomingMessage, response: ServerResponse, log:
   response.flushHeaders();
   if (payload.model === primary && log.scenario.fault === 'no-output') return;
   if (log.scenario.fault === 'revoked') {
+    // Check the actual sampling statistics before the runtime discards restricted output.
+    log.beforeRevocation = structuredClone(log.activeTask?.evidence);
     log.revoked = true;
     return;
   }
@@ -153,7 +156,11 @@ function check(log: Trace, task: Task, lastDraft: string) {
   if (task.events.filter(event => event.type === 'model_switch').length !== (scenario.switches ?? 0)) issues.push('备用切换次数不符');
   if (scenario.fault === 'no-output' && (task.model !== backup || task.requestedModel !== primary)) issues.push('备用模型接管记录不符');
   if (scenario.fault === 'stream-drop' && lastDraft) issues.push('未核验草稿在终态仍可显示');
-  if (scenario.fault === 'revoked' && !task.error.includes('账号或授权已变更')) issues.push('撤权后未按权限变化中止');
+  if (scenario.fault === 'revoked') {
+    if (!task.error.includes('账号或授权已变更')) issues.push('撤权后未按权限变化中止');
+    if (task.evidence.length || task.events.length || task.proposals?.length || task.navigation?.length ||
+        task.context || task.result || lastDraft) issues.push('撤权后仍保留受限内容');
+  }
   if (scenario.scope === 'diagnostic' && log.payloads.some(payload => /1300|1250|1240/.test(payload))) issues.push('受限原始数值进入模型上下文');
   if (scenario.previous && !log.payloads[0]?.includes('H1E2')) issues.push('追问未携带原会话证据');
   if (scenario.id === 'citation-repair' && !log.payloads[1]?.includes('不存在的证据编号')) issues.push('模型未收到错误引用修正信息');
@@ -164,7 +171,8 @@ function check(log: Trace, task: Task, lastDraft: string) {
     const sparse = scenario.id==='sparse-comparison';
     if (data?.alignedSamples !== (sparse ? 3 : 10) || data.correlation !== (sparse ? null : -1) || data.breachLeadMinutes !== 5) issues.push('实际对齐统计与固定数据真值不符');
   } else if (scenario.tools.includes('RHF-01/history')) {
-    const data = task.evidence.find(e => e.tool === 'query_metric_history')?.data as
+    const records = scenario.fault === 'revoked' ? log.beforeRevocation : task.evidence;
+    const data = records?.find(e => e.tool === 'query_metric_history')?.data as
       { sampleCount: number; maximum: number; firstBreach?: { time: string } } | undefined;
     if (data?.sampleCount !== 3 || data.maximum !== 1300 ||
         Date.parse(data.firstBreach?.time ?? '') !== Date.parse(timestamp('05'))) issues.push('实际采样统计与固定数据真值不符');
@@ -205,6 +213,7 @@ async function main() {
         conversationId: previous?.conversationId ?? `fixture-${scenario.id}-${iteration}`, turn: previous ? 2 : 1,
         prompt: scenario.prompt, deviceCode: '', reasoningLevel: 'low', status: 'running', model: primary,
         createdAt: now, updatedAt: now, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 } };
+      log.activeTask = task;
       const at = performance.now();
       let firstDraftMs: number | null = null;
       let lastDraft = '';
