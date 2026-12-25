@@ -27,7 +27,7 @@ test('fixed entry points and queries take precedence over model classification',
 test('a focus context permits semantic input without inferring device scope from an attachment', () => {
   assert.equal(selectTaskRoute(task('这阵子起伏大吗',{deviceCode:'RHF-02'}),live).kind,'semantic');
   assert.equal(selectTaskRoute(task('交班时都交代啥了'),live).kind,'semantic');
-  assert.equal(selectTaskRoute(task('你好！'),live).kind,'planner');
+  assert.equal(selectTaskRoute(task('你好！'),live).kind,'conversation');
   assert.equal(selectTaskRoute(task('你看看这个设备'+snapshot.replace('（RHF-02）','（IDF-01）')),live).kind,'planner');
   assert.equal(selectTaskRoute(task('看看 IDF-01'+snapshot),live).kind,'planner');
   assert.equal(selectTaskRoute(task('最近有哪些告警？'),{...live,readingArchive:true}).kind,'planner');
@@ -89,4 +89,11 @@ test('maintenance review requires one device and a recent read without additiona
     '查看 RHF-02 的工单和告警并参考规程','查看工单并核查规程']) {
     assert.notEqual(selectTaskRoute(task(question),live).kind,'maintenance_review',question);
   }
+});
+
+
+test('the same-window two-device request includes navigation without requiring the user to ask for point counts',()=>{
+  const q='对比 RHF-01 的均热段温度和 IDF-01 的转速在 2026-11-08 14:20 至 15:20 的趋势，说明哪台先越限；有权限时给我同一窗口的趋势入口。只读。';
+  assert.equal(selectTaskRoute(task(q),live).kind,'comparison_trend');
+  assert.notEqual(selectTaskRoute(task(q+'再说说可能的根因。'),live).kind,'comparison_trend');
 });

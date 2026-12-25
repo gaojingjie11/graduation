@@ -340,3 +340,50 @@ test('maintenance handoff uses actual interval durations for ten-minute data', (
   assert.equal(evidence.durationBand,'brief');
   assert.equal(evidence.recovery,'unknown');
 });
+
+test('separate procedure requests cover both named devices even when the instruction follows a comma',()=>{
+  const q=task('二号炉温度冲上去，一号风机反馈对不上，各自按规程怎么查？');
+  assert.deepEqual(explicitKnowledgeDevices(q),['RHF-02','IDF-01']);
+  assert.deepEqual(explicitKnowledgeDevices(task('查二号炉的采样，只查一号风机的规程，按规程核查一号风机。')),['IDF-01']);
+});
+
+test('unavailable control signals do not imply gaps in complete sample windows',()=>{
+  const value={...series('RHF-02','temperature'),coverage:{gapCount:0,missingMinutes:0}};
+  const t=task('查看 RHF-02 的温度',record('E2','query_metric_history',value));
+  const issues=(text:string)=>completionIssues(t,text).some(issue=>issue.includes('均无缺测'));
+  assert.ok(issues('当前数据也缺测、时窗内无缺测 [E2]。'));
+  assert.ok(!issues('控制命令未提供，温度时窗内无缺测 [E2]。'));
+  assert.ok(!issues('若采样有缺测，请核对记录 [E2]。'));
+});
+
+test('separate procedure answers cover both devices and cite the right chapters',()=>{
+  const manual=record('E2','search_knowledge',{deviceCodes:['IDF-01','RHF-02'],
+    chunks:[{id:'fan',title:'一号风机指令反馈'},{id:'heat',title:'二号炉温度检查'}],
+    applicability:[
+      {deviceCode:'IDF-01',status:'专项匹配',chapterIds:['fan']},
+      {deviceCode:'RHF-02',status:'仅供参考',chapterIds:['heat']},
+    ]});
+  const t=task('二号炉和一号风机分别按规程怎么查？',manual);
+  const check=(text:string)=>completionIssues(t,text);
+  assert.ok(check('一号风机核对驱动反馈 [E2]。').some(s=>s.includes('RHF-02')));
+  assert.ok(check('一号风机核对驱动反馈，二号炉已有专项规程 [E2]。').some(s=>s.includes('仅供参考')));
+  assert.ok(check('一号风机按《一号风机指令反馈》查驱动，二号炉参考《不存在的阀位手册》[E2]。').some(s=>s.includes('标题')));
+  assert.ok(check('一号风机按《一号风机指令反馈》[E1] 核查，二号炉参考温度检查 [E2]。').some(s=>s.includes('编号')));
+  assert.deepEqual(check('一号风机核对驱动反馈，二号炉参考温度检查 [E2]。'),[]);
+  assert.deepEqual(check('按规程 [E2] 核查。\n**IDF-01** 查驱动。\n**RHF-02** 仅参考温度。'),[]);
+  const partial=task(t.prompt,record('E2','search_knowledge',{...manual.data as object,
+    applicability:[{deviceCode:'RHF-02',status:'未找到适用章节',chapterIds:[]}]}));
+  assert.ok(completionIssues(partial,'一号风机查驱动，二号炉核对阀位 [E2]。').some(s=>s.includes('缺口')));
+  assert.deepEqual(completionIssues(partial,'一号风机查驱动，二号炉未找到适用章节 [E2]。'),[]);
+});
+
+test('historical observations cannot establish a current fault or definite cause',()=>{
+  const t=task('帮我分析这条告警',record('E2','query_alarms',{alerts:[{deviceCode:'RHF-02'}]}));
+  assert.ok(completionIssues(t,'历史告警说明二号炉现在仍然故障 [E2]。').some(s=>s.includes('现场状态')));
+  assert.ok(completionIssues(t,'两台设备都有越限，而且目前都尚未恢复到限值以内 [E2]。').some(s=>s.includes('末次观测')));
+  assert.deepEqual(completionIssues(t,'截至当前采样窗口末端尚未恢复 [E2]。'),[]);
+  assert.ok(completionIssues(t,'根因已确认是风机损坏 [E2]。').some(s=>s.includes('根因')));
+  assert.deepEqual(completionIssues(t,'无法确认当前仍在故障，根因待核实 [E2]。'),[]);
+  assert.deepEqual(completionIssues(t,'告警目前仍待处理，末次采样时仍越限 [E2]。'),[]);
+  assert.deepEqual(completionIssues(t,'若现场仍在故障，请按规程上报 [E2]。'),[]);
+});

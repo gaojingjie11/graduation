@@ -28,11 +28,15 @@ go run ./cmd/abe-slice -python python -out /tmp/rhf01-2026-11-08.json
 - 固定种子实验每档 10 个独立 Setup，各跑单属性、AND、OR、混合策略 25 次。均匀主体向量在四个模数档位均为 0/100，三元主体向量在 `n=256, q=2²⁴` 为 100/100，最大噪声 488,754，门槛 4,194,304。逐条数据见 [参数筛选记录](experiments/2026-12-02-parameter-screen.json)。
 - 实际信封使用系统随机源。双主体测试将各自不满足策略的两个独立私钥分量组合，验证属性并集虽能满足策略，但混合分量无法恢复原 DEK。该结果是特定实验的观察，密码学安全性仍取决于完整证明、参数分析及实现审计。
 
+在线运行采用 `rcr_short_ternary_n256_q24`，其中环维度 `n=256`、环向量维度 `m=26`、模数 `q=2²⁴`，主体绑定向量的各系数独立等概率取 −1、0、1。该配置与原论文第 6.3 节的均匀主体向量采样存在差异。原论文第 2.1 节和第 6.5 节引理 2 使用素数模数条件，第 2 页算法 1 使用二幂模数。三元采样、二幂模数、具体维度及高斯采样近似对理论正确性和安全性证明的影响仍需与导师进一步确认。现有数据用于报告工程配置的正确性和性能实验结果，具体安全强度尚待评估。
+
+默认在线公参属性全集包含 74 项（3 项主体类型、10 项设备采样读取、30 项设备普通规程、30 项对应数值规程、1 项通用基础规程）。旧版在线兼容范围包含 21 项，早期固定对照实验使用独立的受限属性范围。签发属性私钥时按主体和用途选择实际获授权的属性子集。
+
 Agent 明文基线在任务文档中持久化 `timingBreakdown`。从创建任务到生成终态快照计时，对重叠区间按存储、解密、MCP、模型顺序只记入一个阶段。MCP 项包含子进程握手及 RPC 往返，其他应用开销计入 `otherMs`。未命中密文切片的任务两项解密字段为零。命中切片时用网关实际计时划分 MCP 往返。终态落库与客户端网络延迟在此口径之外。
 
 ## Phase 2A 密码微基准
 
-已验证 macOS arm64、CPython 3.12.12、Charm v0.63（1ff5c05）、PBC 1.0.0、GMP 6.3.0。SS512 作为双线性对历史性能基线。两套引擎在同一个 Python 进程中轮换测量。
+已验证 macOS arm64、CPython 3.12.12、Charm v0.63（1ff5c05）、PBC 1.0.0、GMP 6.3.0。SS512 作为双线性对历史性能基线。两套引擎在同一个 Python 进程中轮换测量。结果对应各自的实验参数，格方案与配对方案的具体安全强度尚待统一评估。
 
 1. 安装 GMP、PBC 1.0.0 和 OpenSSL 3。另建 Python 3.12 虚拟环境，安装本项目的 `benchmark` 可选依赖。
 2. 检出 [Charm v0.63](https://github.com/JHUISI/charm/tree/v0.63)。按上游 Darwin 构建要求提供库路径。使用独立配置构建时，先在该临时源码目录将 `config.dist.py` 复制到 `charm/config.py`，再以 PBC、GMP、OpenSSL 的头文件路径和库路径构建安装。用 `otool -L` 校对 pairing 扩展所链接的 PBC。
@@ -43,7 +47,7 @@ python -m rcr.screen --dimensions --seed 20261203 > /tmp/dimension-screen.json
 python -m rcr.benchmark --pbc-version 1.0.0 --out /tmp/phase2a
 ```
 
-[q=2²⁴ 筛选](experiments/2026-12-03-dimension-screen.json)中四档各 100 次恢复完整 DEK，最大噪声分别为 118112、264578、493381、1031991，均低于 4194304。微基准 20 组各热身 10 次、记录 100 次，2000 个记录均通过外层 AES-GCM 认证。每档报告阶段均值、P50、P95，密钥和密文的二进制长度，以及 BSW07 的 HKDF/AES 包裹开销。格密文长度含全部分块和策略，配对体积采用 Charm 群元素序列化加 MessagePack。结果见 [JSON](experiments/2026-12-03-microbench.json) 和 [CSV](experiments/2026-12-03-microbench.csv)。
+[q=2²⁴ 筛选](experiments/2026-12-03-dimension-screen.json)中四档各 100 次恢复完整 DEK，最大噪声分别为 118112、264578、493381、1031991，均低于 4194304。微基准 20 组各热身 10 次、记录 100 次，2000 个记录均通过外层 AES-GCM 认证。每档报告阶段均值、P50、P95，密钥和密文的二进制长度，以及 BSW07 适配层的 HKDF 与 AES 密钥加密、解密开销。格密文长度含全部分块和策略，配对体积采用 Charm 群元素序列化加 MessagePack。结果见 [JSON](experiments/2026-12-03-microbench.json) 和 [CSV](experiments/2026-12-03-microbench.csv)。
 
 ## Phase 2C 智能体端到端对照
 
@@ -80,7 +84,36 @@ uv pip install --python .venv-bsw07/bin/python -e '.[server,benchmark]'
 .venv-bsw07/bin/python -m rcr.evaluation --gateway /tmp/industrial-thesis-evaluation --repeats 30
 ```
 
-启动后输入本地管理员会话令牌。账号同时需要对应设备的采样、告警和 L2 规程访问能力。脚本交替比较两种方案，逐次核对访问审计中的方案和资源。遇到没有取得指定密文证据的回答，会记录为失败样本。按浏览器页面 `/audit-bench` 所用路径写出 JSON 与 CSV。首次签发统计使用确实发生签发的样本。密码占比计算为 ABE 解密与业务 AES 解密耗时之和除以任务总耗时。脚本退出时停止自己启动的网关与密码进程。百炼等模型服务报欠费时，试验立即停止并保存数据。使用原模型时，传入相同参数并加 `--resume` 可继续未完成的样本。更换模型时使用新的输出文件。
+启动后输入本地管理员会话令牌。账号同时需要对应设备的采样、告警和 L2 规程访问能力。脚本交替比较两种方案，逐次核对访问审计中的方案和资源。遇到没有取得指定密文证据的回答，会记录为失败样本。按浏览器页面 `/audit-bench` 所用路径写出 JSON 与 CSV。首次签发统计使用确实发生签发的样本。密码占比计算为 ABE 解密与业务 AES 解密耗时之和除以任务总耗时。脚本退出时停止自己启动的网关与密码进程。
+
+模型供应商计费或额度限制（`provider_billing`、`provider_quota`）单独计入 `providerFailures`。这些请求仍保留在原始 `trials` 记录中，对应的正式试验槽位可以重试。供应商限制触发时，脚本保存数据并停止。使用同一 Agent 构建、原模型和相同参数时，可通过 `--resume` 继续未完成的槽位，并保留已记录的实验环境字段。变更模型或 Agent 构建时应使用独立的输出文件，并记录实际运行的版本与配置。
+
+历史端到端实验的 Agent 版本均为 `6bc5dfa`。每种模型包含三种查询场景、两种加密方案，每组计划完成 30 个正式试验槽位。
+
+| 模型 | 正式试验通过数 | 供应商异常请求数 | 原始请求数 |
+| --- | ---: | ---: | ---: |
+| qwen-flash | 180/180 | 82 | 262 |
+| qwen4-35b-a3b | 178/180 | 2 | 182 |
+
+Qwen4 单设备 BSW07 组共有 32 次请求，30 个正式槽位通过，另外 2 次为额度限制。正式槽位通过率为 100%，按全部请求计算的成功率为 93.75%。成功样本总耗时 P50 为 3,311.311 ms。两批数据仅对应记录中的实验版本。
+
+可以直接利用历史 JSON 原始记录重新计算各组统计，无需调用模型或覆盖原有实验文件。从 `crypto-service` 目录运行：
+
+```sh
+.venv/bin/python - <<'PY'
+import json
+from pathlib import Path
+from rcr.evaluation import summarize
+
+for name in ("phase2c-online", "phase2c-qwen4-35b-a3b"):
+    report = json.loads(Path(f"experiments/{name}.json").read_text())
+    groups = summarize(report["trials"])
+    assert groups == report["groups"]
+    print(name, "统计一致")
+PY
+```
+
+原始记录及汇总见 [qwen-flash](experiments/phase2c-online.json) 与 [Qwen4](experiments/phase2c-qwen4-35b-a3b.json)。
 
 对于 BSW07，在线审计中的 ABE 算法阶段仅计配对解密。其它 ABE 服务耗时还包括 HKDF、密钥解密与本地传输。微基准单独列出适配层耗时。
 

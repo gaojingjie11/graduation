@@ -46,6 +46,7 @@ type accountStore interface {
 type api struct {
 	live           *thesis.LiveSampling
 	mail           *thesis.AlertEmail
+	mobileSMS      *thesis.MobileSMS
 	sessions       *thesis.LoginSessions
 	telemetryCache *thesis.LiveReadCache
 	vault          vaultReader
@@ -60,6 +61,7 @@ type api struct {
 type EngineServices struct {
 	Sampling       *thesis.LiveSampling
 	Mail           *thesis.AlertEmail
+	MobileSMS      *thesis.MobileSMS
 	Sessions       *thesis.LoginSessions
 	TelemetryCache *thesis.LiveReadCache
 }
@@ -86,6 +88,7 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	if len(services) != 0 {
 		a.live, a.mail, a.sessions = services[0].Sampling, services[0].Mail, services[0].Sessions
 		a.telemetryCache = services[0].TelemetryCache
+		a.mobileSMS = services[0].MobileSMS
 	}
 	if lab, ok := vault.(interface{ EvaluationScheme() string }); ok {
 		a.evaluation = lab.EvaluationScheme()
@@ -112,11 +115,20 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	routes.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	routes.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
 	routes.POST("/login", a.login)
+	if a.evaluation == "" {
+		routes.POST("/login/sms/code", a.sendLoginSMS)
+		routes.POST("/login/sms", a.loginSMS)
+		routes.POST("/registration", a.registerAccount)
+	}
 	routes.POST("/agent/delegate", a.requireSession, requirePermission(thesis.UseAnalysis), a.exchangeDelegation)
 	secure := routes.Group("", rejectDelegation, a.requireSession)
 	secure.GET("/session", a.session)
 	secure.DELETE("/session", a.logout)
 	secure.GET("/profile", a.profile)
+	if a.evaluation == "" {
+		secure.POST("/profile/mobile/code", a.sendBindingSMS)
+		secure.PUT("/profile/mobile", a.bindMobile)
+	}
 	secure.PUT("/profile/name", a.updatePersonalName)
 	a.registerAlertEmail(secure)
 	secure.GET("/audit-bench/results", requireCapability(thesis.ViewAudit, thesis.ManageAccess), auditBenchResults)
@@ -128,6 +140,7 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	secure.GET("/profile/avatar", a.profileAvatar)
 	secure.PUT("/profile/avatar", a.updateProfileAvatar)
 	secure.PUT("/session/personal-password", a.updatePersonalPassword)
+	secure.GET("/line-preview", requirePermission(thesis.ViewLinePreview), a.linePreview)
 	secure.GET("/overview", requirePermission(thesis.ReadAssets), a.overview)
 	secure.GET("/devices", requirePermission(thesis.ReadAssets), a.devices)
 	secure.GET("/devices/:code/history", a.history)
@@ -225,12 +238,14 @@ func (a *api) session(c *gin.Context) {
 	user := currentAccount(c)
 	access := currentAccess(c)
 	scope := ""
+	legacy := ""
 	if slices.Contains(access.Permissions, thesis.UseAnalysis) {
 		scope = access.AgentScope()
-	}
-	legacy := ""
-	if scope != "" && access.CanReadLegacyAgent() {
-		legacy = access.LegacyAgentScope()
+		if access.CanReadLegacyAgent() {
+			legacy = access.LegacyAgentScope()
+		}
+	} else if slices.Contains(access.Permissions, thesis.UseGeneralChat) {
+		scope = thesis.GeneralChatScope
 	}
 	ok(c, gin.H{"username": user.Username, "name": user.Name,
 		"permissions": access.Permissions, "accessRevision": access.Revision, "agentScope": scope, "granularAccess": access.Granular,
@@ -293,6 +308,8 @@ func (a *api) profile(c *gin.Context) {
 	}
 	var catalog []thesis.AccessPermission
 	grants := []thesis.ProfileGrant{}
+	var mobileMasked string
+	var mobileVerified bool
 	if store, exists := a.accounts.(profileReader); exists {
 		details, err := store.Profile(c.Request.Context(), user.Username)
 		if err != nil {
@@ -301,6 +318,7 @@ func (a *api) profile(c *gin.Context) {
 		}
 		catalog = details.Permissions
 		grants = details.Grants
+		mobileMasked, mobileVerified = details.MobileMasked, details.MobileVerified
 		for i := range grants {
 			if grants[i].DeviceCode != "" {
 				grants[i].DeviceName = deviceNames[grants[i].DeviceCode]
@@ -311,12 +329,24 @@ func (a *api) profile(c *gin.Context) {
 		"username":             user.Username,
 		"name":                 user.Name,
 		"createdAt":            user.CreatedAt,
+		"mobileMasked":         mobileMasked,
+		"mobileVerified":       mobileVerified,
 		"permissions":          access.Permissions,
 		"permissionCatalog":    catalog,
 		"grants":               grants,
 		"devices":              a.visibleDevices(access, false),
 		"totalPlatformDevices": len(a.dataset.Devices),
 	})
+}
+
+// linePreview exposes only the static model catalog. It cannot return live
+// readings, sensor definitions, alarm state, timestamps, or device capabilities.
+func (a *api) linePreview(c *gin.Context) {
+	devices := make([]gin.H, 0, len(a.dataset.Devices))
+	for _, device := range a.dataset.Devices {
+		devices = append(devices, gin.H{"code": device.Code, "name": device.Name, "type": device.Type, "area": device.Area})
+	}
+	ok(c, gin.H{"workshop": thesis.Workshop, "devices": devices})
 }
 
 func (a *api) overview(c *gin.Context) {

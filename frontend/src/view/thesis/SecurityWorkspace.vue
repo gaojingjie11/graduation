@@ -186,6 +186,7 @@
             </label>
             <el-select
               id="sec-key-select"
+              popper-class="key-record-picker"
               filterable
               v-model="selectedKeyId"
               class="checker-select"
@@ -198,8 +199,12 @@
                 v-for="key in comparableKeys"
                 :key="key.keyId"
                 :value="key.keyId"
-                :label="`${key.name} · ${actorLabel(key.actor)} · 版本 ${key.revision} · ${date.format(new Date(key.issuedAt))}`"
-              />
+                :label="`${keyScopeLabel(key.attributes)} · ${key.username} · ${key.name} · ${actorLabel(key.actor)} · 版本 ${key.revision} · ${date.format(new Date(key.issuedAt))}`"
+                class="key-choice"
+              >
+                <span class="choice-title">{{ keyScopeLabel(key.attributes) }} · {{ actorLabel(key.actor) }}</span>
+                <span class="choice-meta">{{ key.username }} · 版本 {{ key.revision }} · {{ date.format(new Date(key.issuedAt)) }}</span>
+              </el-option>
             </el-select>
           </div>
         </div>
@@ -878,6 +883,7 @@ onMounted(load);
   gap: 14px;
 }
 .checker-step {
+  min-width: 0;
   display: grid;
   gap: 7px;
 }
@@ -1193,4 +1199,13 @@ onMounted(load);
     grid-template-columns: 1fr;
   }
 }
+</style>
+
+<style>
+.key-record-picker .el-select-dropdown__item.key-choice {
+  height: auto; min-height: 54px; padding-block: 7px; line-height: 1.5;
+  white-space: normal; max-width: min(480px, calc(100vw - 36px)); overflow-wrap: anywhere;
+}
+.key-record-picker .choice-title { display: block; font-weight: 600; font-size: 13px; }
+.key-record-picker .choice-meta { display: block; font-size: 12px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
 </style>

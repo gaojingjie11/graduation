@@ -1,0 +1,49 @@
+model,account,scenario,turn,prompt,task_status,passed,duration_ms,model_requests,recorded_input_tokens,recorded_output_tokens,authorized_manual_reads
+deepseek-v4.1-flash-1017,admin,1,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,4895,1,638,437,7
+deepseek-v4.1-flash-1017,admin,1,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,13,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,3,查看 IDF-01 的工单,completed,1,37,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,4,那 RHF-02 呢？,completed,1,35,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,5,我能分析哪些设备？,completed,1,34,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,6,有哪些待审批的协查申请？,completed,1,44,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,33,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,25,0,0,0,0
+deepseek-v4.1-flash-1017,admin,1,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,52,0,0,0,0
+deepseek-v4.1-flash-1017,admin,2,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,4422,1,1058,483,13
+deepseek-v4.1-flash-1017,admin,3,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,3287,1,11,449,7
+deepseek-v4.1-flash-1017,admin,4,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,3328,1,59,427,7
+deepseek-v4.1-flash-1017,viewer,1,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,5534,1,62,450,7
+deepseek-v4.1-flash-1017,viewer,1,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,19,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,3,查看 IDF-01 的工单,completed,1,34,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,4,那 RHF-02 呢？,completed,1,45,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,5,我能分析哪些设备？,completed,1,33,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,6,有哪些待审批的协查申请？,completed,1,50,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,30,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,11,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,1,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,22,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,2,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,26,0,0,0,0
+deepseek-v4.1-flash-1017,viewer,3,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,467,0,0,0,4
+deepseek-v4.1-flash-1017,viewer,4,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,3561,1,635,427,7
+deepseek-v4.1-flash-1214,admin,1,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,6665,1,62,595,7
+deepseek-v4.1-flash-1214,admin,1,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,21,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,3,查看 IDF-01 的工单,completed,1,55,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,4,那 RHF-02 呢？,completed,1,33,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,5,我能分析哪些设备？,completed,1,28,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,6,有哪些待审批的协查申请？,completed,1,32,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,22,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,10,0,0,0,0
+deepseek-v4.1-flash-1214,admin,1,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,20,0,0,0,0
+deepseek-v4.1-flash-1214,admin,2,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,5047,1,1058,597,13
+deepseek-v4.1-flash-1214,admin,3,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,3265,1,11,384,7
+deepseek-v4.1-flash-1214,admin,4,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,2953,1,59,299,7
+deepseek-v4.1-flash-1214,viewer,1,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,4126,1,638,348,7
+deepseek-v4.1-flash-1214,viewer,1,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,11,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,3,查看 IDF-01 的工单,completed,1,28,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,4,那 RHF-02 呢？,completed,1,25,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,5,我能分析哪些设备？,completed,1,28,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,6,有哪些待审批的协查申请？,completed,1,29,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,24,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,11,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,1,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,22,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,2,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,36,0,0,0,0
+deepseek-v4.1-flash-1214,viewer,3,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,530,0,0,0,4
+deepseek-v4.1-flash-1214,viewer,4,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,4332,1,635,527,7

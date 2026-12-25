@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS credential_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legacy_agent_scope TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mobile TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mobile_verified_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS users_verified_mobile_unique ON users (mobile) WHERE mobile_verified_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_mobile_idx ON users (mobile) WHERE mobile IS NOT NULL;
 CREATE TABLE IF NOT EXISTS asset_groups (
 	id TEXT PRIMARY KEY, name TEXT NOT NULL
 );
@@ -151,7 +155,17 @@ func (a *Accounts) InitializeAccess(ctx context.Context, devices []Device) error
 			}
 		}
 		if version < 13 {
-			return migrateOperationsLifecycle(ctx, tx)
+			if err := migrateOperationsLifecycle(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 14 {
+			if err := migrateBasicUser(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 15 {
+			return migrateVaultKeyPurpose(ctx, tx)
 		}
 		return nil
 	})

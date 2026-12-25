@@ -1,9 +1,17 @@
 import { HttpError, type Device, type Session } from './industrial.js';
+import type { Task } from './store.js';
 
 export const taskAccessCheckMs = 3000;
 
 export class TaskAccessError extends Error {
   constructor(message = '账号或授权已变更，任务已停止') { super(message); }
+}
+
+export function discardRestrictedOutput(task: Task, reason: unknown) {
+  if (!(reason instanceof TaskAccessError)) return;
+  Object.assign(task, {
+    result: '', evidence: [], events: [], proposals: undefined, navigation: undefined, context: undefined,
+  });
 }
 
 export function resolveTurnDeviceCode(requested: string | undefined, saved: string, devices: Device[]): string {
@@ -18,7 +26,8 @@ export function resolveTurnDeviceCode(requested: string | undefined, saved: stri
 }
 
 export function matchesTaskScope(session: Session, scope: string): boolean {
-  return session.agentScope === scope && session.permissions.includes('analysis.use');
+  return session.agentScope === scope &&
+    (session.permissions.includes('analysis.use') || session.permissions.includes('analysis.chat'));
 }
 
 // A task owns the check until it finishes, even when it has no browser clients.
@@ -30,6 +39,10 @@ export function watchTaskAccess(
 ) {
   let pending: Promise<void> | undefined;
   async function verify() {
+    controller.signal.throwIfAborted();
+    // An older in-flight lookup may predate the evidence we are about to publish.
+    // Waiters can still share the first lookup started after they arrived.
+    if (pending) await pending;
     controller.signal.throwIfAborted();
     return pending ??= (async () => {
       try {
@@ -44,7 +57,7 @@ export function watchTaskAccess(
     })().finally(() => { pending = undefined; });
   }
 
-  const timer = setInterval(() => { void verify().catch(() => {}); }, interval);
+  const timer = setInterval(() => { if (!pending) void verify().catch(() => {}); }, interval);
   const stop = () => {
     clearInterval(timer);
     controller.signal.removeEventListener('abort', stop);

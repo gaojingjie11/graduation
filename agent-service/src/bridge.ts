@@ -7,7 +7,7 @@ import { serviceRoot } from './config.js';
 import type { DelegatedAccess } from './delegation.js';
 
 export class McpBridge {
-  private client = new Client({ name: 'industrial-pi-agent', version: '0.1.0' });
+  private client = new Client({ name: 'industrial-agent-core', version: '0.1.0' });
   private transport: StdioClientTransport;
   constructor(gateway: string, credentials: DelegatedAccess) {
     const source = import.meta.url.endsWith('.ts');
@@ -22,9 +22,12 @@ export class McpBridge {
     // Drain immediately, including startup diagnostics. Raw stderr can contain credentials.
     this.transport.stderr?.on('data', () => {});
   }
-  async connect() {
-    await this.client.connect(this.transport);
-    return (await this.client.listTools()).tools.map((tool) => tool.name);
+  async connect(signal?: AbortSignal) {
+    const budget = AbortSignal.timeout(10000);
+    const options = { signal: signal ? AbortSignal.any([signal,budget]) : budget };
+    options.signal.throwIfAborted();
+    await this.client.connect(this.transport, options);
+    return (await this.client.listTools(undefined, options)).tools.map((tool) => tool.name);
   }
   async call(name: string, args: Record<string, unknown>, signal?: AbortSignal, onVaultTrace?: (trace: VaultTrace) => void): Promise<unknown> {
     const result = await this.client.callTool({ name, arguments: args }, undefined, { signal, timeout: 20000 })

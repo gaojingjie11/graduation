@@ -40,7 +40,7 @@
       </ul>
     </section>
 
-    <section class="incident-details" aria-label="告警详情" :aria-busy="detailBusy">
+    <section ref="detailElement" class="incident-details" aria-label="告警详情" :aria-busy="detailBusy">
       <button type="button" class="incident-back" @click="detailOpen = false"><el-icon><Back /></el-icon>告警记录</button>
       <WorkspaceState v-if="detailBusy" busy title="正在读取告警详情" />
       <WorkspaceState v-else-if="detailError" error :title="detailError" @action="retry++" />
@@ -50,7 +50,7 @@
           <div>
             <div class="event-status">
               <span class="event-severity" :class="detail.severity"><i class="incident-dot" :class="detail.severity" aria-hidden="true" />{{ detail.severity === "critical" ? "严重" : "预警" }}</span>
-              <span>{{ alertState(detail) }}</span>
+              <span class="event-disposition" :class="detail.dispositionStatus">{{ alertState(detail) }}</span>
               <span class="mono">{{ detail.id }}</span>
               <button type="button" class="copy-link" @click="copyAlertLink(detail.id)">复制链接</button>
             </div>
@@ -82,12 +82,20 @@
           <dl>
             <div><dt>{{ thresholdLabel(detail.direction) }}</dt><dd class="mono">{{ formatValue(detail.threshold) }} {{ detail.unit }}</dd></div>
             <div v-if="triggerReading !== undefined"><dt>{{ detail.direction === "above" ? "超出" : "偏低" }}</dt><dd class="mono">{{ formatValue(Math.abs(triggerReading - detail.threshold)) }} {{ detail.unit }}</dd></div>
+            <div v-if="windowReading">
+              <dt>窗口末值 · {{ formatTick(windowReading.at) }}</dt>
+              <dd class="mono">{{ formatValue(windowReading.value) }} {{ detail.unit }}
+                <span :class="windowReading.breached ? 'still-breached' : 'within-limit'">
+                  {{ windowReading.breached ? '仍越限' : '已回到阈值内' }}
+                </span>
+              </dd>
+            </div>
           </dl>
         </div>
         <section v-if="canReadHistory" class="event-chart" aria-label="越限过程">
           <header>
             <h3>越限过程</h3>
-            <span>{{ eventWindow }}</span>
+            <span>{{ eventWindow }}{{ eventWindow ? "（UTC+8）" : "" }}</span>
             <RouterLink :to="{ path: '/replay', query: { alert: detail.id } }">回放</RouterLink>
             <RouterLink :to="{ path: '/dataCenter', query: { code: detail.deviceCode, alert: detail.id } }">详细趋势</RouterLink>
           </header>
@@ -117,11 +125,12 @@ import { deviceAllows, errorMessage, getAlert, getAlerts, getDevices, getHistory
 import { closeAlert } from "../../api/thesis/actions";
 import LiveSamplingControl from "./LiveSamplingControl.vue";
 import WorkspaceState from "./WorkspaceState.vue";
+import { usePageReturn } from "./usePageReturn";
 import { sampleLine } from "./sampleLine";
 import ChartCanvas from "../../compoents/AsyncDataEcharts/ChartCanvas.vue";
 import { thresholdVisualMap } from "../../compoents/AsyncDataEcharts/thresholdVisualMap";
 import { alertState, formatDate, formatTick, formatValue } from "./format";
-import { thresholdLabel } from "./metrics";
+import { isMetricBreached, thresholdLabel } from "./metrics";
 
 type Filter = "" | Alert["severity"];
 const filters: { key: Filter; label: string }[] = [{ key: "", label: "全部" }, { key: "critical", label: "严重" }, { key: "warning", label: "预警" }];
@@ -179,6 +188,19 @@ function captureFilter(element: Element | ComponentPublicInstance | null) {
 }
 
 const query = ref("");
+const detailElement = ref<HTMLElement>();
+let listPosition = 0;
+const saved = usePageReturn(() => ({
+  query: query.value, severity: severity.value, disposition: disposition.value,
+  open: detailOpen.value, selected: effectiveID.value,
+  listTop: listElement.value?.clientHeight ? listElement.value.scrollTop : listPosition, detailTop: detailElement.value?.scrollTop ?? 0,
+}));
+if (saved) {
+  query.value = saved.query;
+  severity.value = saved.severity;
+  disposition.value = saved.disposition;
+  detailOpen.value = saved.open;
+}
 const hasFilters = computed(() => Boolean(query.value.trim() || severity.value || disposition.value !== "active"));
 const byDisposition = computed(() => {
   const term = query.value.trim().toLowerCase();
@@ -193,18 +215,36 @@ const counts = computed(() => ({
   warning: byDisposition.value.filter((item) => item.severity === "warning").length,
 }));
 const filtered = computed(() => byDisposition.value.filter((item) => !severity.value || item.severity === severity.value));
-const effectiveID = computed(() => selectedID.value || filtered.value[0]?.id || "");
+const restoredID = ref<string>();
+restoredID.value = saved?.selected;
+const effectiveID = computed<string>(() => selectedID.value ||
+  (restoredID.value && filtered.value.some(item => item.id === restoredID.value) ? restoredID.value : filtered.value[0]?.id) || "");
+if (saved) {
+  listPosition = saved.listTop;
+  const stopDetail = watch([detail, devicesPending, chartBusy], ([item, pending, busy]) => {
+    if (!item || pending || busy) return;
+    if (detailElement.value && item.id === saved.selected) detailElement.value.scrollTop = saved.detailTop;
+    stopDetail();
+  }, { flush: "post" });
+}
+watch([listElement, detailOpen], ([list, open]) => {
+  if (!list) return;
+  if (open && !list.clientHeight) return;
+  if (listPosition) list.scrollTop = listPosition;
+  listPosition = 0;
+}, { flush: "post" });
 function selectSeverity(value: Filter) {
   severity.value = value;
 }
 function openDetail(event: MouseEvent) {
+  if (listElement.value) listPosition = listElement.value.scrollTop;
   if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) detailOpen.value = true;
 }
-watch(selectedID, (id) => { detailOpen.value = Boolean(id); });
+watch(selectedID, (id) => { restoredID.value = undefined; detailOpen.value = Boolean(id); });
 watch([detailOpen, detail], ([open], [wasOpen]) => {
   if (!window.matchMedia("(max-width: 900px)").matches) return;
   if (open) detailHeading.value?.focus();
-  else if (wasOpen) (listElement.value?.querySelector<HTMLElement>("[aria-current]") ?? firstFilter)?.focus();
+  else if (wasOpen) (listElement.value?.querySelector<HTMLElement>("[aria-current]") ?? firstFilter)?.focus({ preventScroll: true });
 }, { flush: "post" });
 
 async function copyAlertLink(id: string) {
@@ -239,6 +279,8 @@ async function confirmCloseAlert(event: Alert) {
     const { value } = await ElMessageBox.prompt("请填写现场核实后的关闭原因。", "关闭告警", {
       confirmButtonText: "确认关闭",
       cancelButtonText: "取消",
+      inputType: "textarea",
+      inputPlaceholder: "例如：已现场核实运行指标恢复正常，相关工单处理完成",
       inputValidator: (value: string) => {
         if (!value?.trim()) return "请填写关闭原因";
         return new TextEncoder().encode(value).length <= 3000 || "关闭原因过长";
@@ -321,6 +363,13 @@ watch([detail, chartRetry, canReadHistory], async ([event, retryCount, permitted
 });
 
 const eventLine = computed(() => sampleLine(points.value, detail.value?.metric ?? ""));
+const windowReading = computed(() => {
+  const event = detail.value;
+  const series = eventLine.value.samples;
+  const last = series[series.length - 1];
+  if (!event || !canReadHistory.value || chartBusy.value || !last || last[0] <= Date.parse(event.occurredAt)) return;
+  return { at: last[0], value: last[1], breached: isMetricBreached(event, last[1]) };
+});
 const eventWindow = computed(() => {
   const rows = eventLine.value.samples;
   if (!rows.length) return "";
@@ -355,7 +404,7 @@ const chart = computed<EChartsOption | undefined>(() => {
       normal: "#3b6284",
       breached: color,
     }),
-    grid: { top: 24, right: 20, left: 8, bottom: 8, containLabel: true },
+    grid: { top: 34, right: 20, left: 8, bottom: 8, containLabel: true },
     tooltip: {
       trigger: "axis",
       renderMode: "richText",
@@ -370,7 +419,7 @@ const chart = computed<EChartsOption | undefined>(() => {
       },
     },
     xAxis: { type: "time", splitNumber: 4, axisLabel: { formatter: formatTick, hideOverlap: true, color: "#6e7d8f" }, axisLine: { lineStyle: { color: "#dfe5ec" } } },
-    yAxis: { type: "value", scale: true, name: event.unit, nameTextStyle: { color: "#6e7d8f" }, axisLabel: { color: "#6e7d8f", formatter: formatValue }, splitLine: { lineStyle: { color: "#e8eef5", type: "dashed" } } },
+    yAxis: { type: "value", scale: true, name: event.unit, nameTextStyle: { color: "#6e7d8f" }, axisLabel: { color: "#6e7d8f", formatter: formatValue }, splitLine: { lineStyle: { color: "#e5ecf5", type: "dashed" } } },
     series: [{
       type: "line",
       data: eventLine.value.data,
@@ -399,6 +448,8 @@ function refreshAlerts() {
   if (!listBusy.value && !document.hidden) void loadAlerts(true);
 }
 watch([disposition, query, severity], () => {
+  restoredID.value = undefined;
+  listPosition = 0;
   if (listElement.value) listElement.value.scrollTop = 0;
   if (selectedID.value && !filtered.value.some((item) => item.id === selectedID.value)) void router.replace("/alerts");
 });
@@ -507,6 +558,12 @@ onUnmounted(() => {
 .event-head { display: flex; align-items: start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .event-status, .event-meta { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; color: var(--muted); font-size: 13.5px; }
 .event-status { margin-bottom: 7px; }
+.event-disposition { border-left: 1px solid var(--border-strong); padding-left: 10px; font-weight: 600; color: var(--ink); }
+.event-disposition.investigating { color: var(--accent); }
+.event-disposition.resolved { color: var(--muted); }
+.event-trigger .within-limit { color: var(--status-normal); }
+.event-trigger .still-breached { color: var(--status-critical); }
+.event-trigger dd span { margin-left: 4px; font-size: 12px; }
 .event-meta { margin: 6px 0 0; }
 .event-severity { display: inline-flex; align-items: center; gap: 6px; font-weight: 640; color: var(--status-warning); }
 .event-severity.critical { color: var(--status-critical); }
@@ -527,7 +584,7 @@ onUnmounted(() => {
 .event-trigger strong small { color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; }
 .trigger-reading-state { margin: 6px 0 1px; font-size: 14px; color: var(--muted); }
 .event-label, .event-trigger dt { color: var(--muted); font-size: 13px; }
-.event-trigger dl { display: flex; gap: 18px; margin: 0; padding-bottom: 2px; }
+.event-trigger dl { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 0; padding-bottom: 2px; }
 .event-trigger dd { margin: 3px 0 0; font-size: 13px; font-weight: 620; }
 .event-chart {
   flex: 1; display: flex; flex-direction: column; min-height: 200px; margin-top: 7px; padding-top: 11px; border-top: 1px solid var(--border);

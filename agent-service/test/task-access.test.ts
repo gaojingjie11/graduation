@@ -56,3 +56,23 @@ test('turn device focus switches freely across authorized devices and falls back
   assert.throws(() => resolveTurnDeviceCode('CLP-01', '', devices), /无权分析该设备/);
   assert.throws(() => resolveTurnDeviceCode('RM-01', '', devices), /无权分析该设备/);
 });
+
+test('a verification after a tool read cannot reuse a lookup started before the read', async () => {
+  const controller = new AbortController();
+  let release!: (session: Session) => void;
+  const old = new Promise<Session>(resolve => { release = resolve; });
+  let first = true;
+  const task = watchTaskAccess(async () => {
+    if (first) { first = false; return old; }
+    return { ...authorized, agentScope: 'revoked' };
+  }, authorized.agentScope, controller);
+  try {
+    const earlier = task.verify();
+    const afterTool = task.verify();
+    release(authorized);
+    await earlier;
+    await assert.rejects(afterTool, TaskAccessError);
+  } finally {
+    task.stop();
+  }
+});

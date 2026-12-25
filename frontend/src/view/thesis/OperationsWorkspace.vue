@@ -1,5 +1,5 @@
 <template>
-  <section class="ops-page" aria-label="运维协同工作台" v-loading="loading" element-loading-text="正在读取协同记录" :aria-busy="loading">
+  <section ref="opsPage" class="ops-page" aria-label="运维协同工作台" v-loading="loading" element-loading-text="正在读取协同记录" :aria-busy="loading">
     <header class="workspace-toolbar">
       <div class="workspace-tabs" role="group" aria-label="运维协同模块">
         <button
@@ -88,64 +88,73 @@
         <WorkspaceState v-if="!loading && !filteredWorkorders.length" :filtered="hasFilters" @action="clearFilters"
           :title="hasFilters ? '没有匹配的检修工单' : '暂无检修工单'" />
         <div v-else class="card-stream">
-          <article v-for="item in filteredWorkorders" :key="item.id" class="ops-card">
-            <div class="ops-card-main">
-              <div class="ops-card-head">
-                <span class="pill priority" :class="item.priority || 'medium'">
-                  {{ priorityLabels[item.priority || "medium"] }}
-                </span>
-                <strong class="ops-card-title">{{ item.title }}</strong>
-                <span class="mono ops-id">{{ item.id }}</span>
-                <span class="pill state" :class="item.status || 'open'">
-                  {{ statusLabels[item.status || "open"] }}
-                </span>
+          <article v-for="item in filteredWorkorders" :key="item.id" class="ops-card workorder-card">
+            <div class="workorder-row">
+              <div class="ops-card-main">
+                <div class="workorder-heading">
+                  <span class="pill state" :class="item.status || 'open'">{{ statusLabels[item.status || "open"] }}</span>
+                  <h3 class="ops-card-title">{{ item.title }}</h3>
+                </div>
+                <div class="ops-card-meta workorder-meta">
+                  <span class="mono">{{ item.id }}</span>
+                  <span v-if="item.deviceCode">{{ deviceLabel(item.deviceCode) }}</span>
+                  <span v-if="(item.status === 'open' || item.status === 'in_progress') && (item.priority === 'urgent' || item.priority === 'high')"
+                    class="order-priority" :class="item.priority">{{ priorityLabels[item.priority] }}优先级</span>
+                </div>
               </div>
-
-              <div class="ops-card-meta">
-                <RouterLink v-if="item.deviceCode" :to="`/device/${encodeURIComponent(item.deviceCode)}`" class="meta-link">
-                  {{ deviceLabel(item.deviceCode) }}
-                </RouterLink>
-                <span v-if="item.groupId">{{ groupLabel(item.groupId, item.groupName) }}</span>
-                <RouterLink v-if="item.alertId && visibleAlertStates.has(item.alertId)" :to="`/alerts/${encodeURIComponent(item.alertId)}`" class="meta-link mono">
-                  告警 {{ item.alertId }} · {{ visibleAlertStates.get(item.alertId) }}
-                </RouterLink>
-                <span v-if="item.createdBy">发起人 {{ item.createdBy }}</span>
-                <time v-if="item.updatedAt || item.createdAt" class="mono">
-                  更新于 {{ formatTime(item.updatedAt || item.createdAt) }}
-                </time>
+              <div class="ops-card-actions">
+                <button type="button" class="sys-btn order-detail-btn"
+                  :aria-expanded="expandedOrder === item.id"
+                  :aria-controls="expandedOrder === item.id ? 'order-detail-' + item.id : undefined"
+                  @click="expandedOrder = expandedOrder === item.id ? '' : item.id">
+                  {{ expandedOrder === item.id ? "收起详情" : "查看详情" }}
+                  <el-icon aria-hidden="true"><ArrowDown /></el-icon>
+                </button>
+                <template v-if="item.deviceCode && canManageDeviceWorkorder(item.deviceCode)">
+                  <button v-for="next in nextWorkorderTransitions(item.status || 'open')" :key="next.status"
+                    type="button" class="sys-btn" :class="{ primary: next.primary }"
+                    :disabled="actingId === item.id" @click="transitionWorkorder(item, next.status)">
+                    {{ next.label }}
+                  </button>
+                </template>
               </div>
-
-              <details v-if="item.summary || item.checklist?.length || item.completionNote" class="workorder-detail">
-                <summary>
-                  <span class="detail-toggle">
-                    <span class="when-closed">展开详情</span><span class="when-open">收起详情</span>
-                    <template v-if="item.checklist?.length"> · {{ item.checklist.length }} 项核查</template>
-                  </span>
-                  <span class="workorder-preview">{{ item.completionNote || item.summary }}</span>
-                </summary>
-                <p v-if="item.completionNote" class="ops-card-summary"><strong>处理结果</strong>　{{ item.completionNote }}</p>
-                <p v-if="item.summary" class="ops-card-summary">{{ item.summary }}</p>
-                <ol v-if="item.checklist?.length" class="checklist-row" aria-label="核查清单">
-                  <li v-for="(step, idx) in item.checklist" :key="idx">
-                    <span class="mono">{{ idx + 1 }}.</span> {{ step }}
-                  </li>
+            </div>
+            <section v-if="expandedOrder === item.id" :id="'order-detail-' + item.id" class="workorder-detail" aria-label="检修工单详情">
+              <dl class="workorder-facts">
+                <div><dt>优先级</dt><dd>{{ priorityLabels[item.priority || "medium"] }}</dd></div>
+                <div v-if="item.deviceCode"><dt>设备</dt><dd>
+                  <RouterLink :to="`/device/${encodeURIComponent(item.deviceCode)}`" class="meta-link">{{ deviceLabel(item.deviceCode) }}</RouterLink>
+                </dd></div>
+                <div v-if="item.groupId"><dt>负责组</dt><dd>{{ groupLabel(item.groupId, item.groupName) }}</dd></div>
+                <div v-if="item.createdBy"><dt>发起人</dt><dd>{{ item.createdBy }}</dd></div>
+                <div v-if="item.updatedAt || item.createdAt"><dt>更新时间</dt><dd>
+                  <time class="mono">{{ formatTime(item.updatedAt || item.createdAt) }}</time>
+                </dd></div>
+                <div v-if="item.alertId && visibleAlertStates.has(item.alertId)"><dt>关联告警</dt><dd>
+                  <RouterLink :to="`/alerts/${encodeURIComponent(item.alertId)}`" class="meta-link mono">
+                    {{ item.alertId }} · {{ visibleAlertStates.get(item.alertId) }}
+                  </RouterLink>
+                </dd></div>
+              </dl>
+              <div v-if="item.summary">
+                <h4>工单说明</h4>
+                <p class="ops-card-summary">{{ item.summary }}</p>
+              </div>
+              <div v-if="item.checklist?.length">
+                <h4>核查清单 <span class="mono">{{ item.checklist.length }} 项</span></h4>
+                <ol class="checklist-row" aria-label="核查清单">
+                  <li v-for="(step, index) in item.checklist" :key="index">{{ step }}</li>
                 </ol>
-              </details>
-            </div>
-
-            <div v-if="item.deviceCode && canManageDeviceWorkorder(item.deviceCode)" class="ops-card-actions">
-              <button
-                v-for="next in nextWorkorderTransitions(item.status || 'open')"
-                :key="next.status"
-                type="button"
-                class="sys-btn"
-                :class="{ primary: next.primary }"
-                :disabled="actingId === item.id"
-                @click="transitionWorkorder(item, next.status)"
-              >
-                {{ next.label }}
-              </button>
-            </div>
+              </div>
+              <div v-if="item.completionNote">
+                <h4>处理结果</h4>
+                <p class="ops-card-summary">{{ item.completionNote }}</p>
+              </div>
+              <RouterLink v-if="item.deviceCode && analyzableOrders.has(item.deviceCode)" class="meta-link order-analysis-link"
+                :to="{ path: '/agent', query: { device: item.deviceCode, draft: '1', origin: 'order',
+                  ctxLabel: item.deviceCode + ' · ' + item.id, ctxSpec: '设备 ' + item.deviceCode + '，检修工单编号 ' + item.id,
+                  prompt: '查一下这张工单的处理状态和已有处理记录。' } }">AI 分析<el-icon aria-hidden="true"><ArrowRight /></el-icon></RouterLink>
+            </section>
           </article>
         </div>
       </div>
@@ -441,11 +450,13 @@
 </template>
 
 <script setup lang="ts">
+import { canReadOrders } from "./agentSuggestions";
+import { usePageReturn } from "./usePageReturn";
 import WorkspaceState from "./WorkspaceState.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/message/style/css";
-import { Plus, Refresh, Search } from "@element-plus/icons-vue";
+import { ArrowDown, ArrowRight, Plus, Refresh, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -495,6 +506,25 @@ const workorderFilter = ref<"all" | WorkorderStatus>("all");
 const noticeFilter = ref<"all" | NoticeSeverity>("all");
 const requestFilter = ref<"all" | "pending" | "approved" | "rejected">("all");
 
+const expandedOrder = ref("");
+const opsPage = ref<HTMLElement>();
+const previousList = usePageReturn(() => ({
+  keyword: keyword.value, orders: workorderFilter.value, notices: noticeFilter.value,
+  requests: requestFilter.value, top: opsPage.value?.scrollTop ?? 0,
+  expanded: expandedOrder.value,
+}));
+if (previousList) {
+  keyword.value = previousList.keyword;
+  workorderFilter.value = previousList.orders;
+  noticeFilter.value = previousList.notices;
+  requestFilter.value = previousList.requests;
+  expandedOrder.value = previousList.expanded;
+  const stop = watch(loading, busy => {
+    if (busy || error.value || !opsPage.value) return;
+    opsPage.value.scrollTop = previousList.top;
+    stop();
+  }, { flush: "post" });
+}
 const filters = { workorders: workorderFilter, notices: noticeFilter, requests: requestFilter };
 const hasFilters = computed(() => !!keyword.value || filters[tab.value].value !== "all");
 function clearFilters() {
@@ -570,6 +600,8 @@ const canReadWorkorders = computed(() => !granular.value || hasPermission(permis
 const canReadNotices = computed(() => !granular.value || hasPermission(permission.noticeRead) || hasPermission(permission.noticePublish) || isAdmin.value);
 const canRequest = computed(() => !granular.value || hasPermission(permission.accessRequest) || isAdmin.value);
 const isAdmin = computed(() => hasPermission(permission.manage));
+const analyzableOrders = computed(() => new Set(devices.value
+  .filter(d => deviceAllows(d, permission.analysis) && canReadOrders(d)).map(d => d.code)));
 const manageableDevices = computed(() =>
   devices.value.filter((d) => deviceAllows(d, permission.workorders)),
 );
@@ -891,6 +923,8 @@ async function transitionWorkorder(item: BusinessRecord, nextStatus: WorkorderSt
       const { value } = await ElMessageBox.prompt("请简要填写处理结果。", "完成工单", {
         confirmButtonText: "确认完成",
         cancelButtonText: "取消",
+        inputType: "textarea",
+        inputPlaceholder: "例如：已核查现场执行器与传感器反馈并复位，运行参数恢复正常",
         inputValidator: (value: string) => {
           if (!value?.trim()) return "请填写处理结果";
           return new TextEncoder().encode(value).length <= 3000 || "处理结果过长";
@@ -1019,9 +1053,9 @@ onUnmounted(() => {
   justify-content: center;
   gap: 6px;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -1135,50 +1169,33 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-.workorder-detail summary {
-  cursor: pointer;
-  display: flex; align-items: center; gap: 14px;
-  list-style: none;
-}
-.workorder-detail summary::-webkit-details-marker { display: none; }
-.workorder-preview {
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.workorder-detail[open] .workorder-preview { display: none; }
-.workorder-detail .ops-card-summary { margin: 6px 0; max-width: 78ch; }
-.workorder-detail .detail-toggle { flex: none; }
-.detail-toggle {
-  display: inline-block;
-  padding: 5px 0;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-}
-.workorder-detail:not([open]) .when-open,
-.workorder-detail[open] .when-closed { display: none; }
-.workorder-detail summary:hover .detail-toggle { text-decoration: underline; }
-
-.checklist-row {
-  margin: 2px 0 0;
-  padding: 8px 12px;
-  list-style: none;
+.workorder-card { display: block; padding-block: 14px; }
+.workorder-row { display: flex; align-items: center; gap: 12px 18px; }
+.workorder-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.workorder-heading h3 { margin: 0; line-height: 1.45; }
+.workorder-meta { line-height: 1.4; }
+.workorder-card .order-detail-btn { color: var(--ink); box-shadow: none; }
+.order-detail-btn[aria-expanded="true"] .el-icon { transform: rotate(180deg); }
+.workorder-detail {
   display: grid;
-  gap: 5px;
-  border-radius: 8px;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   border: 1px solid var(--border);
-  font-size: 13.5px;
-  color: var(--ink);
+  font-size: 13px;
 }
-.checklist-row li span {
-  color: var(--accent);
-  font-weight: 600;
-  margin-right: 4px;
-}
+.workorder-detail h4 { margin: 0 0 5px; color: var(--ink); font-size: 13px; font-weight: 650; }
+.workorder-detail h4 span { margin-left: 4px; color: var(--muted); font-weight: 500; }
+.workorder-detail .ops-card-summary { max-width: 82ch; }
+.workorder-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
+.workorder-facts div { min-width: 84px; }
+.workorder-facts dt { margin-bottom: 3px; color: var(--muted); }
+.workorder-facts dd { margin: 0; overflow-wrap: anywhere; }
+.order-analysis-link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; }
+.checklist-row { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 6px; line-height: 1.6; }
+.checklist-row li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .ops-card-meta {
   display: flex;
@@ -1217,14 +1234,14 @@ onUnmounted(() => {
   background: var(--surface-raised);
   color: var(--ink);
 }
-.pill.priority.urgent,
+.order-priority.urgent { color: var(--status-critical); font-weight: 650; }
+.order-priority.high { color: var(--heat); font-weight: 600; }
 .pill.severity.important,
 .pill.state.rejected {
   color: var(--status-critical);
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--status-critical) 32%, var(--border));
 }
-.pill.priority.high,
 .pill.severity.warning,
 .pill.state.pending,
 .pill.state.open {
@@ -1301,7 +1318,11 @@ onUnmounted(() => {
   .ops-card-head { gap: 8px; }
   .ops-card-title { order: 1; flex-basis: 100%; line-height: 1.5; }
   .ops-card-actions { justify-content: flex-end; }
-  .ops-card-actions:empty, .workorder-preview { display: none; }
+  .ops-card-actions:empty { display: none; }
+  .workorder-row { flex-direction: column; align-items: stretch; }
+  .workorder-row .ops-card-actions { justify-content: flex-start; }
+  .workorder-heading h3 { flex: 1 1 170px; order: 0; }
+  .workorder-detail { padding: 12px; }
   .ops-card-meta { gap: 6px 12px; line-height: 1.5; }
   .scope-pill { height: auto; min-height: 24px; }
   .ops-search {

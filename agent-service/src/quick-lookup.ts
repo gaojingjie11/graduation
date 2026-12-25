@@ -2,7 +2,7 @@ import type { Device } from './industrial.js';
 import { deviceMentions } from './evidence-policy.js';
 
 export type RecordKind = 'workorders' | 'notices';
-export type QuickLookup = 'alarms' | 'devices' | RecordKind;
+export type QuickLookup = 'alarms' | 'devices' | 'device_access' | 'access_requests' | 'pending_requests' | RecordKind;
 
 const recent = String.raw`(?:最近|近期|近来)(?:有(?:没有|哪些|什么|啥)?|的)?`;
 const attention = String.raw`(?:值得(?:我)?关注的?|(?:我)?需要留意的?)`;
@@ -13,8 +13,11 @@ const analysisDevices = /^(?:我(?:现在)?(?:能|可以)分析(?:哪些|哪几�
 export function quickLookup(prompt: string): QuickLookup | undefined {
   const question = prompt.replace(/[\s，。？！、,.?!]+/g, '')
     .replace(/^(?:请)?(?:(?:你)?帮我)?(?:查一下|查查|看一下|看看)?/u, '');
-  if (recentAlarms.test(question)) return 'alarms';
+  if (recentAlarms.test(question) || /^(?:系统)?(?:最近|近期)(?:系统)?(?:有(?:没有|什么|哪些)|的)(?:报警|告警|警告|警报)(?:的)?(?:呢|呀|吗|么)?$/u.test(question)) return 'alarms';
   if (analysisDevices.test(question)) return 'devices';
+  if (/^(?:我|当前账号)(?:现在)?(?:能|可以)(?:查看|管理|管|查)(?:哪些|哪几台)设备$/u.test(question)) return 'device_access';
+  if (/^(?:当前|现在|还有|有)?(?:有哪些|有没有|哪些|什么|啥)?(?:待审批|等我审批|待我审批|待审核)的?(?:协查|权限)申请[吗呢]?$|^(?:协查|权限)申请(?:还有|有)?哪些待审批的?$/u.test(question)) return 'pending_requests';
+  if (/^(?:查询|查看|列出|最近的?|有哪些|有什么)?(?:协查|权限)申请(?:有哪些|进度|列表)?$/u.test(question)) return 'access_requests';
   const record = recentRecords.exec(question)?.[1];
   if (record) return record.endsWith('工单') ? 'workorders' : 'notices';
 }
@@ -85,16 +88,21 @@ export function recentRecordsSummary(kind: RecordKind, records: Record<string, u
   return (deviceCode ? deviceCode + ' 最近 ' : '最近 ') + lines.length + ' 条可见' + label + '（UTC+8） [' + reference + ']\n\n' + lines.join('\n');
 }
 
-export function accessRequestsSummary(records: Record<string, unknown>[], reference: string) {
+export function accessRequestsSummary(records: Record<string, unknown>[], reference: string, pendingOnly = false) {
+  if (pendingOnly) {
+    records = records.filter(item => item.status === 'pending');
+    if (!records.length) return '当前可见的协查申请中没有待审批项 [' + reference + ']。';
+  }
   if (!records.length) return `当前可见的协查申请为 0 条 [${reference}]。`;
   const statuses: Partial<Record<string,string>> = {pending:'待审批',approved:'已批准',rejected:'已拒绝'};
   const lines = records.slice(0,3).map(item=>{
-    const scope = [plain(item.deviceCode,32), plain(item.groupName,60), plain(item.roleName,60)].filter(Boolean).join(' · ');
+    const scope = [plain(item.requester,60), plain(item.deviceCode,32), plain(item.groupName,60), plain(item.roleName,60)].filter(Boolean).join(' · ');
     const reason = plain(item.reason,120);
     const status = statuses[String(item.status)] ?? '状态待核对';
-    return `- ${plain(item.id,32)} · ${scope ? scope+' · ' : ''}${status}${reason ? '。'+reason : ''}`;
+    return `- ${plain(item.id,40)} · ${scope ? scope+' · ' : ''}${status}${reason ? '。'+reason : ''}`;
   });
-  return `最近 ${lines.length} 条可见协查申请 [${reference}]\n\n` + lines.join('\n');
+  const label = pendingOnly ? '待审批的协查申请' : '可见协查申请';
+  return `${label}（列出 ${lines.length} 条） [${reference}]\n\n` + lines.join('\n');
 }
 
 export function analysisDevicesSummary(devices: Device[], reference: string, includeHistoryAccess = false) {
@@ -106,4 +114,15 @@ export function analysisDevicesSummary(devices: Device[], reference: string, inc
     return name + (device.permissions?.includes('telemetry.read') ? ' · 有历史采样读取权限' : ' · 无历史采样读取权限');
   });
   return '你可以分析这 ' + allowed.length + ' 台设备 [' + reference + ']\n\n- ' + names.join('\n- ');
+}
+
+export function deviceAccessSummary(devices: Device[], reference: string) {
+  const scopes = [
+    ['analysis.use', 'AI 分析'], ['telemetry.read', '历史采样'], ['workorder.read', '查看工单'], ['workorder.manage', '创建与处理工单'],
+  ];
+  const rows = scopes.map(([permission, label]) => {
+    const codes = devices.filter(device => device.permissions?.includes(permission)).map(device => plain(device.code, 32));
+    return '- ' + label + ' · ' + (codes.join('、') || '无');
+  });
+  return '当前分析目录内的设备权限 [' + reference + ']\n\n' + rows.join('\n');
 }

@@ -34,7 +34,7 @@
             </div>
           </div>
           <div v-show="advancedFilters" id="audit-advanced-filters" class="audit-filter-fields advanced-filters">
-            <el-select v-model="draft.actor" aria-label="访问主体" placeholder="全部主体" clearable>
+            <el-select v-model="draft.actor" aria-label="执行主体" placeholder="全部主体" clearable>
               <el-option v-for="actor in actors" :key="actor" :value="actor" :label="actorLabel(actor)" />
             </el-select>
             <el-select v-model="draft.scheme" aria-label="加密方案" placeholder="全部方案" clearable>
@@ -58,8 +58,8 @@
           <el-table-column type="expand">
             <template #default="{ row }">
               <dl class="audit-detail">
-                <div><dt>访问账号</dt><dd>{{ row.username }}</dd></div>
-                <div v-if="compact"><dt>访问主体</dt><dd>{{ row.name }} · {{ actorLabel(row.actor) }}</dd></div>
+                <div><dt>发起账号</dt><dd>{{ accountLabel(row) }}</dd></div>
+                <div><dt>执行主体</dt><dd>{{ executionLabel(row) }}</dd></div>
                 <div v-if="compact"><dt>网关耗时</dt><dd>{{ ms(row.handlerMs) }}</dd></div>
                 <div v-if="compact && resourceDetail(row)"><dt>资源明细</dt><dd>{{ resourceDetail(row) }}</dd></div>
                 <div><dt>加密方案</dt><dd>{{ schemeLabel(row.scheme) }}</dd></div>
@@ -84,27 +84,34 @@
                 <strong>{{ resourceLabel(row) }}</strong>
                 <span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span>
               </div>
-              <time class="ledger-secondary mono" :datetime="row.createdAt">{{ auditDay.format(new Date(row.createdAt)) }} {{ auditTime.format(new Date(row.createdAt)) }} · {{ row.name }}</time>
+              <div class="ledger-summary">
+                <span>{{ row.username }}</span>
+                <span>{{ executionLabel(row) }}</span>
+              </div>
+              <time class="ledger-secondary mono" :datetime="row.createdAt">{{ auditDay.format(new Date(row.createdAt)) }} {{ auditTime.format(new Date(row.createdAt)) }}</time>
             </template>
           </el-table-column>
           <template v-else>
-          <el-table-column label="时间（UTC+8）" min-width="137">
+          <el-table-column label="时间（UTC+8）" min-width="130">
             <template #default="{ row }">
               <time class="mono" :datetime="row.createdAt">{{ auditTime.format(new Date(row.createdAt)) }}</time>
               <span class="ledger-secondary mono">{{ auditDay.format(new Date(row.createdAt)) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="资源" min-width="180">
+          <el-table-column label="资源" min-width="154">
             <template #default="{ row }">
               <strong>{{ resourceLabel(row) }}</strong>
               <span v-if="resourceDetail(row)" class="ledger-secondary">{{ resourceDetail(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="访问主体" min-width="112">
-            <template #default="{ row }"><strong>{{ row.name }}</strong><span class="ledger-secondary">{{ actorLabel(row.actor) }}</span></template>
+          <el-table-column label="发起账号" min-width="164" show-overflow-tooltip>
+            <template #default="{ row }"><strong>{{ accountLabel(row) }}</strong></template>
           </el-table-column>
-          <el-table-column label="判定" min-width="143"><template #default="{ row }"><span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
-          <el-table-column label="网关耗时" min-width="109" align="right"><template #default="{ row }"><span class="mono">{{ ms(row.handlerMs) }}</span></template></el-table-column>
+          <el-table-column label="执行主体" min-width="121" show-overflow-tooltip>
+            <template #default="{ row }"><strong>{{ executionLabel(row) }}</strong></template>
+          </el-table-column>
+          <el-table-column label="判定" min-width="105"><template #default="{ row }"><span class="audit-verdict" :class="row.decision === 'ALLOW' ? 'allowed' : 'denied'">{{ decisionLabel(row.decision) }}</span></template></el-table-column>
+          <el-table-column label="网关耗时" min-width="94" align="right"><template #default="{ row }"><span class="mono">{{ ms(row.handlerMs) }}</span></template></el-table-column>
           </template>
         </el-table>
       </div>
@@ -292,6 +299,12 @@ const auditTime = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCy
 const actors = ["human", "data", "maintenance"];
 const schemes = ["lattice_rcr_cpabe", "pairing_bsw07"];
 const decisions = ["ALLOW", "DENY_POLICY", "DENY_COLLUSION", "DENY_GCM_AUTH", "DENY_CRYPTO_UNAVAILABLE", "DENY_STORAGE_UNAVAILABLE"];
+function accountLabel(row: VaultAuditEntry) {
+  return row.name && row.name !== row.username ? `${row.username}（${row.name}）` : row.username;
+}
+function executionLabel(row: VaultAuditEntry) {
+  return (row.isSandbox ? "沙箱 · " : "") + actorLabel(row.actor);
+}
 const ms = (time: number) => `${time.toFixed(2)} ms`;
 const hasStageTiming = (row: VaultAuditEntry) =>
   row.timing.storageMs > 0 || row.timing.keyIssueMs > 0 || row.timing.abeAlgoMs > 0 || row.timing.abeRpcMs > 0 || row.timing.aesDecMs > 0;

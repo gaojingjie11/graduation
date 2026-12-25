@@ -43,6 +43,7 @@
             {{ formatDate(linkedWindow.from) }} 至 {{ formatDate(linkedWindow.to) }}（UTC+8）
           </span>
           <div class="data-actions">
+            <button v-if="returnLabel" type="button" class="return-analysis" @click="router.back()">{{ returnLabel }}</button>
             <RouterLink class="twin-link" :to="`/device/${encodeURIComponent(device.code)}`">
               <el-icon><Monitor /></el-icon>档案
             </RouterLink>
@@ -167,6 +168,7 @@ import type { Device, Metric, Overview, Point } from "../../api/thesis";
 import { formatDate, formatTick, formatValue } from "../thesis/format";
 import SampleDiagnostics from "../thesis/SampleDiagnostics.vue";
 import WorkspaceState from "../thesis/WorkspaceState.vue";
+import { usePageReturn } from "../thesis/usePageReturn";
 import { useLedgerLayout } from "../thesis/useLedgerLayout";
 import { alignCorrelation, isMetricBreached } from "../thesis/metrics";
 
@@ -179,6 +181,9 @@ interface CrossChannel {
 
 const route = useRoute();
 const router = useRouter();
+const previousPath = String(router.options.history.state.back || "").split("?")[0];
+const returnLabel = previousPath === "/agent" ? "返回分析依据"
+  : previousPath === "/alerts" || previousPath.startsWith("/alerts/") ? "返回告警" : "";
 const overview = ref<Overview>();
 const catalogBusy = ref(false);
 const catalogError = ref("");
@@ -322,7 +327,8 @@ const analysisTarget = computed(() => {
   return {
     path: "/agent",
     query: {
-      ...(!cmp || cmp.device.code === selected.code ? { device: selected.code } : {}),
+      origin: "trend",
+      ...(!cmp || cmp.device.code === selected.code ? { device: selected.code } : { pair: [selected.code, cmp.device.code] }),
       ctxLabel: cmp
         ? `${selected.code} ${channel.name} × ${cmp.device.code} ${cmp.metric.name}`
         : `${selected.code} · ${channel.name} · ${spanLabel}`,
@@ -335,6 +341,12 @@ const analysisTarget = computed(() => {
   };
 });
 
+let saved = usePageReturn(() => ({
+  code: code.value, metric: metricKey.value, compare: compareChannelId.value,
+  sameType: compareSameType.value, view: activeView.value, kind: windowKind.value,
+  dates: queriedDates.value, breached: onlyBreached.value, size: recordSize.value, page: recordPage.value,
+}));
+let pendingPage = 0;
 watch([device, focusedAlert, () => route.fullPath], ([current, alert]) => {
   metricKey.value = current?.metrics.find(m => m.key === route.query.metric)?.key ?? alert?.metric ?? current?.metrics[0]?.key ?? "";
   windowKind.value = linkedWindow.value ? "selection" : alert ? "incident" : "all";
@@ -344,6 +356,20 @@ watch([device, focusedAlert, () => route.fullPath], ([current, alert]) => {
   timeLineVal.value = null;
   queriedDates.value = null;
   if (alert) activeView.value = "trend";
+  pendingPage = 0;
+  if (!current || !saved) return;
+  const prior = saved;
+  saved = undefined;
+  if (prior.code !== current.code || !current.metrics.some(m => m.key === prior.metric)) return;
+  metricKey.value = prior.metric;
+  compareSameType.value = prior.sameType;
+  compareChannelId.value = crossChannelOptions.value.find(o => o.id === prior.compare)?.id ?? "";
+  if (prior.kind !== "incident" || alert) windowKind.value = prior.kind;
+  timeLineVal.value = queriedDates.value = prior.dates;
+  onlyBreached.value = prior.breached;
+  activeView.value = prior.view;
+  recordSize.value = prior.size;
+  pendingPage = prior.page;
 }, { immediate: true });
 
 // Each device has its own cancellation and retry lifecycle. A failed comparison
@@ -376,7 +402,12 @@ const { rows: points, busy: historyBusy, error: historyError } =
 const { rows: otherPoints, busy: comparisonBusy, error: comparisonError } =
   useHistorySeries(() => comparisonCode.value !== device.value?.code ? comparisonCode.value : undefined, () => compareRetry.value);
 const comparisonPoints = computed(() => comparisonCode.value === device.value?.code ? points.value : otherPoints.value);
-watch(points, () => { recordPage.value = 1; });
+watch(points, (rows) => {
+  if (pendingPage && historyBusy.value && !rows.length) return;
+  const last = Math.max(1, Math.ceil(filteredPoints.value.length / recordSize.value));
+  recordPage.value = Math.min(last, pendingPage || 1);
+  pendingPage = 0;
+});
 
 const primaryLine = computed(() => sampleLine(points.value, metric.value?.key ?? ""));
 const comparisonLine = computed(() => sampleLine(comparisonPoints.value, activeCompare.value?.metric.key ?? ""));
@@ -426,7 +457,9 @@ const option = computed<EChartsOption | undefined>(() => {
   }
   const focus = typeof route.query.at === 'string' ? Date.parse(route.query.at) : NaN;
   if (Number.isFinite(focus) && range.value && focus >= Date.parse(range.value.from) && focus <= Date.parse(range.value.to)) {
-    marks.push({name:'焦点时刻', xAxis:focus, label:{formatter:'焦点时刻'}});
+    marks.push({ name: '焦点时刻', xAxis: focus, label: {
+      formatter: formatTick(focus), position: focus === Date.parse(range.value.from) ? 'insideEndBottom' as const : 'insideEndTop' as const,
+    } });
   }
   const eventTime = event?.metric === channel.key ? Date.parse(event.occurredAt) : undefined;
   const trigger = points.value.find((point) => Date.parse(point.time) === eventTime);
@@ -544,7 +577,10 @@ const option = computed<EChartsOption | undefined>(() => {
         },
       },
     },
-    xAxis: { type: "time", axisLabel: { formatter: formatTick, hideOverlap: true, color: "#5a6a82" }, axisLine: { lineStyle: { color: "#ced9e8" } } },
+    xAxis: { type: "time", splitNumber: compact.value ? 3 : 6, axisLabel: {
+      formatter: (ms: number) => compact.value && range.value && formatDate(range.value.from).slice(0, 10) === formatDate(range.value.to).slice(0, 10)
+        ? formatTick(ms).slice(-5) : formatTick(ms),
+      hideOverlap: true, color: "#5a6a82" }, axisLine: { lineStyle: { color: "#ced9e8" } } },
     yAxis: yAxes,
     dataZoom: [
       { type: "inside" },
@@ -652,6 +688,10 @@ onMounted(loadCatalog);
 .filter-field.cross-field { flex: 1 1 260px; max-width: 340px; margin-inline-start: auto; }
 .filter-field :deep(.el-select) { min-width: 0; width: 100%; }
 .compare-switch { margin-inline-start: auto; }
+.window-row :deep(.el-radio-button:not(.is-active) .el-radio-button__inner) {
+  color: var(--muted); background: var(--surface); border-color: var(--border-strong);
+}
+.window-row :deep(.el-radio-button:not(.is-active):hover .el-radio-button__inner) { color: var(--accent); }
 .range-picker.el-range-editor { flex: 0 1 220px; min-width: min(202px, 100%); }
 .scope-line {
   display: flex;
@@ -694,11 +734,17 @@ onMounted(loadCatalog);
 .gap-notice { flex-wrap: wrap; margin-inline-start: auto; display: flex; gap: 7px; font-size: 12px; align-items: baseline; color: var(--muted); }
 .gap-notice dd { margin: 0; font-variant-numeric: tabular-nums; }
 .gap-notice dt { font-weight: 600; color: var(--ink); }
+.return-analysis {
+  border: 0; background: transparent; padding: 5px; color: var(--accent); cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 560; white-space: nowrap;
+}
+.return-analysis:hover { text-decoration: underline; }
 .sample-summary { display: flex; flex: none; flex-wrap: wrap; align-items: baseline; gap: 5px 20px; margin: 0; padding: 3px 0 9px; border-bottom: 1px solid var(--border); }
 .sample-stat { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 1px 5px; }
-.sample-stat:first-child dd:not(.compare-value) { font-size: 19px; font-weight: 680; }
+.sample-stat:first-child dd:not(.compare-value) { color: var(--accent); }
+.sample-stat dd { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sample-stat dt { color: var(--muted); font-size: 12px; }
-.sample-stat dd { margin: 0; color: var(--ink); font-size: 13px; font-weight: 620; }
+.sample-stat dd { margin: 0; color: var(--ink); font-size: 15px; font-weight: 620; }
 .sample-stat dd small { color: var(--muted); font-size: 11px; font-weight: 500; }
 .sample-stat .compare-value { color: var(--heat); font-size: 11px; font-weight: 500; }
 .plot { flex: 1 1 auto; min-height: 0; min-width: 0; }

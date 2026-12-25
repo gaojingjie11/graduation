@@ -10,7 +10,7 @@
     <nav ref="navigation" class="side-navigation" aria-label="核心工作区">
       <span ref="indicator" class="nav-indicator" aria-hidden="true" />
       <RouterLink
-        v-if="hasPermission(pagePermission('/homePage'))"
+        v-if="canOpenPage('/homePage')"
         to="/homePage"
         class="nav-item direct-item"
         :class="{ 'is-active': activePath === '/homePage' }"
@@ -87,18 +87,18 @@
         </section>
       </div>
 
-      <div v-if="hasPermission(permission.analysis)" class="agent-divider" role="separator" aria-hidden="true" />
+      <div v-if="canOpenPage('/agent')" class="agent-divider" role="separator" aria-hidden="true" />
 
       <RouterLink
-        v-if="hasPermission(permission.analysis)"
+        v-if="canOpenPage('/agent')"
         to="/agent"
         class="nav-item agent-item"
         :class="{ 'is-active': activePath === '/agent' }"
-        aria-label="AI 分析"
-        :title="collapsed ? 'AI 分析' : undefined"
+        :aria-label="hasPermission(permission.analysis) ? 'AI 分析' : 'AI 对话'"
+        :title="collapsed ? (hasPermission(permission.analysis) ? 'AI 分析' : 'AI 对话') : undefined"
       >
         <span class="icon-slot"><el-icon class="nav-icon"><Cpu /></el-icon></span>
-        <span class="nav-label wide-copy">AI 分析</span>
+        <span class="nav-label wide-copy">{{ hasPermission(permission.analysis) ? "AI 分析" : "AI 对话" }}</span>
       </RouterLink>
     </nav>
 
@@ -161,7 +161,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import type { Component } from "vue";
 import { useRoute } from "vue-router";
 import type { Alert, Device } from "../../../api/thesis";
-import { hasPermission, pagePermission, permission } from "../../../api/thesis";
+import { canOpenPage, hasPermission, pagePermission, permission } from "../../../api/thesis";
 import ProductMark from "../../../compoents/identity/ProductMark.vue";
 
 interface NavChild {

@@ -63,7 +63,7 @@ import "element-plus/es/components/table-column/style/css";
 import "element-plus/es/components/tabs/style/css";
 import "element-plus/es/components/tag/style/css";
 import "element-plus/theme-chalk/dark/css-vars.css";
-import { activeSession, getSession, pagePermission, permission, readToken, type Session } from "./api/thesis";
+import { activeSession, canOpenPage, getSession, permission, readToken, type Session } from "./api/thesis";
 import { clearChunkReloadMarker, recoverFromChunkLoadError } from "./utils/chunkRecovery";
 import "./view/thesis/workbench.css";
 
@@ -105,6 +105,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/login", component: () => import("./view/login.vue") },
+    { path: "/register", component: () => import("./view/login.vue"), meta: { title: "账号注册" } },
     { path: "/change-password", redirect: "/profile" },
     { path: "/visualization", component: () => import("./view/thesis/Visualization.vue"), meta: { title: "可视化大屏" } },
     {
@@ -138,9 +139,14 @@ const legacyDeviceCodes: ReadonlyMap<string, string> = new Map([
 ]);
 
 function evaluateRouteGuard(to: { path: string; fullPath: string; query: Record<string, unknown> }, session: Session) {
-  const required = pagePermission(to.path, session.granularAccess);
-  if (required && !session.permissions.includes(required)) {
-    if (to.path === "/homePage" && session.permissions.includes(permission.manage)) return "/system";
+  if (!canOpenPage(to.path, session)) {
+    if (to.path === "/homePage") {
+      if (session.permissions.includes(permission.manage)) return "/system";
+      // Freshly registered accounts can maintain their identity and request access
+      // before an administrator grants the first device role.
+      if (session.granularAccess && session.permissions.includes(permission.accessRequest) &&
+          !session.permissions.includes(permission.assets)) return "/profile";
+    }
     return { path: "/no-access", query: { next: to.fullPath } };
   }
   if (to.path === "/visualization") {
@@ -151,11 +157,13 @@ function evaluateRouteGuard(to: { path: string; fullPath: string; query: Record<
 }
 
 router.beforeEach(async (to) => {
-  if (to.path === "/login") return readToken() ? "/homePage" : true;
+  if (to.path === "/login" || to.path === "/register") return readToken() ? "/homePage" : true;
   if (!readToken()) return { path: "/login", query: { next: to.fullPath } };
   if (to.path !== "/no-access" || !to.query.unavailable) {
     try {
-      const cached = activeSession.value;
+      // On history returns, finish revalidation before restoring any page state.
+      const returning = window.history.state?.readingId && window.history.state.current === to.fullPath;
+      const cached = returning ? undefined : activeSession.value;
       const session = cached ?? await getSession(true);
       const decision = evaluateRouteGuard(to, session);
       if (cached) {
@@ -200,7 +208,7 @@ const shellTransition = ref<"shell-push" | "shell-pop" | "shell-fade">("shell-fa
 
 function shellKey(path: string): string {
   if (path === "/visualization") return "visualization";
-  if (path === "/login") return "login";
+  if (path === "/login" || path === "/register") return "login";
   return "workspace";
 }
 

@@ -4,9 +4,11 @@ import { benchmarkApi, loadConfig, resolveModelOption, safeError, type Benchmark
 import { HttpError, IndustrialClient, canUseKnowledge } from './industrial.js';
 import { TaskTiming } from './timing.js';
 import { runTask } from './runtime.js';
+import { conversationIntent } from './assistant-help.js';
+import { runGeneralChat } from './general-chat.js';
 import { TaskStore, type Task } from './store.js';
 import { matchesTaskScope, resolveTurnDeviceCode, taskAccessCheckMs, TaskAccessError, watchTaskAccess } from './task-access.js';
-import { isReasoningLevel, reasoningProfiles, supportsThinking, supportsTokenThinkingBudget, thinkingMode, type ReasoningLevel } from './reasoning.js';
+import { isReasoningLevel, reasoningProfiles, supportsThinking, thinkingMode, type ReasoningLevel } from './reasoning.js';
 
 const config = await loadConfig();
 type Running = { task: Task; controller: AbortController; draft: string; done: Promise<void>; clients: Set<ServerResponse> };
@@ -40,17 +42,20 @@ function send(response: ServerResponse, event: string, data: unknown) {
   if (!response.destroyed && !response.writableEnded) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 function publish(entry: Running, event = 'snapshot', data: unknown = snapshot(entry)) {
+  if (entry.controller.signal.reason instanceof TaskAccessError) return;
   for (const response of entry.clients) send(response, event, data);
 }
 function brief(task: Task, draft = '') {
   return { ...task, events: [], evidence: [], actors:[...new Set(task.events.map(event=>event.actor))],
     eventCount: task.events.length, evidenceCount: task.evidence.length, draft };
 }
-async function verifyDevice(api: IndustrialClient, code: string) {
+async function verifyDevice(api: IndustrialClient, code: string, generalChat: boolean) {
+  if (generalChat && code) throw new HttpError(403, '普通对话不具备设备诊断权限');
   if (code.length > 40) throw new HttpError(400, '设备编码过长');
   if (code && !(await api.browserDevices()).some((device) => device.code === code && device.permissions?.includes('analysis.use'))) throw new HttpError(403, '当前账号无权分析该设备');
 }
-async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], reasoningLevel: ReasoningLevel = 'medium', benchmarkScheme?: BenchmarkScheme, requestedDeviceCode?: string, requestedModel?: string, alertId?: string) {
+async function startTask(prompt: string, conversationId: string, owner: string, token: string, api: IndustrialClient, tags: string[], permissions: string[], reasoningLevel: ReasoningLevel = 'medium', benchmarkScheme?: BenchmarkScheme, requestedDeviceCode?: string, requestedModel?: string, alertId?: string) {
+  const generalChat = !permissions.includes('analysis.use');
   if (prompt.length < 2 || prompt.length > 4000) throw new HttpError(400, '问题长度须为 2–4000 个字符');
   const chosenModel = resolveModelOption(config, requestedModel);
   if (!chosenModel) throw new HttpError(400, '不支持的模型选择');
@@ -64,6 +69,9 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
       throw new HttpError(409, '此会话来自旧版授权模型，请新建会话后继续分析');
     }
     if (!conversation) throw new HttpError(404, '未找到该账号的会话');
+    if (generalChat && (requestedDeviceCode || conversation.deviceCode || alertId || benchmarkScheme)) {
+      throw new HttpError(403, '普通对话不具备设备诊断权限');
+    }
     const needLookup = Boolean(requestedDeviceCode || (requestedDeviceCode === undefined && conversation.deviceCode));
     const turnDeviceCode = needLookup
       ? resolveTurnDeviceCode(requestedDeviceCode, conversation.deviceCode, await api.browserDevices())
@@ -78,14 +86,14 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
       ...config,
       mainModel: chosenModel.mainModel,
       workerModel: chosenModel.workerModel,
+      intentModel: chosenModel.workerModel,
       ...(benchmarkScheme ? { industrialApiBaseUrl: benchmarkApi[benchmarkScheme] } : {}),
     };
     const task: Task = { id, owner, conversationId, prompt, deviceCode: turnDeviceCode, status: 'running',
       reasoningLevel: thinking ? reasoningLevel : undefined,
-      thinkingBudget: supportsTokenThinkingBudget(chosenModel.mainModel) ? profile.thinkingBudget : undefined,
-      benchmarkScheme, alertId, model: chosenModel.id, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
+      benchmarkScheme, alertId, model: chosenModel.id, modelRequests: {total:0,thinking:0}, result: '', error: '', events: [], evidence: [], usage: { input: 0, output: 0 }, createdAt: now, updatedAt: now };
     const timing = new TaskTiming();
-    const history = await timing.measure('storageMs', () => store.createTurn(task, tags[0]));
+    const history = await timing.measure('storageMs', () => store.createTurn(task, tags[0], !conversationIntent(task)));
     if (!store.available) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
     const controller = new AbortController();
     const entry: Running = { task, controller, draft: '', done: Promise.resolve(), clients: new Set() };
@@ -93,20 +101,26 @@ async function startTask(prompt: string, conversationId: string, owner: string, 
     const taskAPI = new IndustrialClient(taskConfig.industrialApiBaseUrl, token, controller.signal);
     const access = watchTaskAccess(() => taskAPI.session(), tags[0], controller);
     const closeRevokedStreams = () => {
-      if (!(controller.signal.reason instanceof TaskAccessError)) return;
+      const reason = controller.signal.reason;
+      if (!(reason instanceof TaskAccessError)) return;
       entry.draft = '';
-      for (const client of entry.clients) client.end();
+      for (const client of entry.clients) {
+        send(client,'access_stopped',{ message:reason.message });
+        client.end();
+      }
       entry.clients.clear();
     };
     controller.signal.addEventListener('abort', closeRevokedStreams, { once: true });
     const deadline = Date.now() + profile.timeoutSeconds * 1000;
     const timeout = setTimeout(() => controller.abort(new Error(`任务超过 ${profile.timeoutSeconds} 秒执行时限`)), profile.timeoutSeconds * 1000);
-    entry.done = runTask(task, token, taskConfig, store, controller.signal,
-      (text) => {
+    const updateDraft = (text: string) => {
         if (controller.signal.aborted) return;
         entry.draft = text;
         publish(entry, 'draft', { text });
-      }, history, () => publish(entry), access.verify, deadline, timing)
+      };
+    entry.done = (generalChat
+      ? runGeneralChat(task, taskConfig, store, controller.signal, updateDraft, history, () => publish(entry), access.verify, timing, permissions)
+      : runTask(task, token, taskConfig, store, controller.signal, updateDraft, history, () => publish(entry), access.verify, deadline, timing, permissions))
       .catch(async () => {
         if (controller.signal.reason === databaseInterrupted) {
           task.status = 'interrupted'; task.error = databaseInterrupted.message; task.thinkingActive = false;
@@ -141,15 +155,22 @@ const server = createServer(async (request, response) => {
     const session = await api.session();
     if (!store.available) throw new HttpError(503, '任务数据库暂时不可用，正在尝试恢复连接');
     if (!session.username) throw new HttpError(503, '工业后端需要更新后重启，才能识别任务所属账号');
-    if (!session.permissions?.includes('analysis.use') || !session.agentScope) {
+    const generalChat = !session.permissions?.includes('analysis.use') && session.permissions?.includes('analysis.chat');
+    if ((!session.permissions?.includes('analysis.use') && !generalChat) || !session.agentScope) {
       throw new HttpError(403, '当前账号没有智能分析权限');
     }
     const owner = session.username;
     const tags = [session.agentScope, ...(session.legacyTaskScope ? [session.legacyTaskScope] : []), ...(session.legacyAgentScope ? [''] : [])];
+    const verifyDelivery = async () => {
+      const current = await api.session();
+      if (current.username !== owner || !matchesTaskScope(current, session.agentScope)) {
+        throw new HttpError(403, '账号或授权已变更，请重新打开会话');
+      }
+    };
     if (path === '/api/agent/status' && request.method === 'GET') {
-      json(response, 200, { runtime: 'pi-agent-core 0.87.1', model: config.mainModel.model, workerModel: config.workerModel.model,
-        modelConnection: 'configured', mcp: 'stdio', database: 'PostgreSQL', knowledge: canUseKnowledge(session) ? '热轧运维指引' : '未授权', username: owner,
-        maxToolCalls: 24, taskTimeoutSeconds: 180, supportsThinking: supportsThinking(config.mainModel),
+      json(response, 200, { runtime: 'Agent core', model: config.mainModel.model, workerModel: config.workerModel.model,
+        modelConnection: 'configured', mcp: generalChat ? 'disabled' : 'stdio', database: 'PostgreSQL', knowledge: canUseKnowledge(session) ? '热轧运维指引' : '未授权', username: owner,
+        maxToolCalls: generalChat ? 0 : 24, taskTimeoutSeconds: 180, supportsThinking: supportsThinking(config.mainModel),
         availableModels: config.availableModels.map((item) => ({
           id: item.id,
           label: item.label,
@@ -158,7 +179,7 @@ const server = createServer(async (request, response) => {
           thinkingMode: thinkingMode(item.mainModel),
           isDefault: item.isDefault,
         })),
-        reasoningProfiles: Object.entries(reasoningProfiles).map(([value, item]) => ({ value, ...item })) }); return;
+        reasoningProfiles: Object.entries(reasoningProfiles).map(([value, item]) => ({ value, ...item, toolCalls: generalChat ? 0 : item.toolCalls })) }); return;
     }
     if (path === '/api/agent/conversations/deleted' && request.method === 'GET') { json(response, 200, await store.conversations(owner, tags, true)); return; }
     if (path === '/api/agent/conversations') {
@@ -166,7 +187,7 @@ const server = createServer(async (request, response) => {
       if (request.method === 'POST') {
         const input = await body(request);
         const deviceCode = typeof input.deviceCode === 'string' ? input.deviceCode : '';
-        await verifyDevice(api, deviceCode);
+        await verifyDevice(api, deviceCode, generalChat);
         json(response, 201, await store.createConversation(randomUUID(), owner, deviceCode, session.agentScope)); return;
       }
       throw new HttpError(405, '请求方法不支持');
@@ -207,10 +228,13 @@ const server = createServer(async (request, response) => {
       if (request.method === 'POST' && subroute === '/restore') { json(response, 200, await store.restoreConversation(conversation.id, owner, tags)); return; }
       if (request.method === 'GET' && subroute === '/memory') {
         const memory = await store.memory(conversation.id, owner, tags);
+        await verifyDelivery();
         json(response, 200, memory); return;
       }
       if (request.method === 'GET' && !subroute) {
-        const turns = (await store.turns(conversation.id, owner)).map((task,index) => {
+        const records = await store.turns(conversation.id, owner);
+        await verifyDelivery();
+        const turns = records.map((task,index) => {
           const entry = active.get(task.id);
           if (entry) return terminal(entry.task) ? entry.task : brief(entry.task, entry.draft);
           return {...task,turn:task.turn??index+1};
@@ -227,7 +251,7 @@ const server = createServer(async (request, response) => {
         if (alertId !== undefined && (typeof alertId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(alertId))) {
           throw new HttpError(400, '告警编号格式无效');
         }
-        json(response, 202, await startTask(typeof input.prompt === 'string' ? input.prompt.trim() : '', conversation.id, owner, authorization, api, tags, level, undefined, deviceCode, requestedModel, alertId)); return;
+        json(response, 202, await startTask(typeof input.prompt === 'string' ? input.prompt.trim() : '', conversation.id, owner, authorization, api, tags, session.permissions, level, undefined, deviceCode, requestedModel, alertId)); return;
       }
       throw new HttpError(405, '请求方法不支持');
     }
@@ -240,6 +264,7 @@ const server = createServer(async (request, response) => {
       const scheme = input.benchmarkScheme;
       let evaluation: BenchmarkScheme | undefined;
       if (scheme !== undefined) {
+        if (generalChat) throw new HttpError(403, '普通对话无权运行密码基准');
         if (!session.permissions.includes('access.manage')) throw new HttpError(403, '只有管理员能运行密码基准');
         if (scheme !== 'lattice_rcr_cpabe' && scheme !== 'pairing_bsw07') throw new HttpError(400, '不支持的密码基准方案');
         evaluation = scheme;
@@ -247,15 +272,17 @@ const server = createServer(async (request, response) => {
       const level = input.reasoningLevel ?? 'medium';
       if (!isReasoningLevel(level)) throw new HttpError(400, '思考强度须为 low、medium 或 high');
       const requestedModel = typeof input.model === 'string' ? input.model.trim() || undefined : undefined;
-      await verifyDevice(api, deviceCode);
+      await verifyDevice(api, deviceCode, generalChat);
       const conversation = await store.createConversation(randomUUID(), owner, deviceCode, session.agentScope);
-      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags, level, evaluation, deviceCode, requestedModel)); return;
+      json(response, 202, await startTask(prompt, conversation.id, owner, authorization, api, tags, session.permissions, level, evaluation, deviceCode, requestedModel)); return;
     }
     const match = path.match(new RegExp(`^/api/agent/tasks/(${uuid})(/(?:cancel|stream))?$`));
     if (!match) throw new HttpError(404, '接口不存在');
     const task = await store.find(match[1], owner, tags);
     if (!task) throw new HttpError(404, '未找到该账号的任务');
+    await verifyDelivery();
     const entry = active.get(task.id);
+    if (entry?.controller.signal.reason instanceof TaskAccessError) throw new HttpError(403, '任务因授权变化已停止');
     if (request.method === 'GET' && match[2] === '/stream') {
       request.setTimeout(0);
       response.setTimeout(0);
@@ -269,15 +296,17 @@ const server = createServer(async (request, response) => {
       let heartbeat: ReturnType<typeof setTimeout>;
       const verifyStream = async () => {
         try {
-          const current = await api.session();
-          if (!matchesTaskScope(current, session.agentScope)) {
-            response.end(); return;
-          }
+          await verifyDelivery();
           if (!response.destroyed && !response.writableEnded) {
             response.write(': heartbeat\n\n');
             heartbeat = setTimeout(() => { void verifyStream(); }, taskAccessCheckMs);
           }
-        } catch { response.end(); }
+        } catch (error) {
+          if (error instanceof HttpError && [401,403].includes(error.status)) {
+            send(response,'access_stopped',{ message:'账号或授权已变更，任务已停止' });
+          }
+          response.end();
+        }
       };
       heartbeat = setTimeout(() => { void verifyStream(); }, taskAccessCheckMs);
       response.on('close', () => { clearTimeout(heartbeat); entry.clients.delete(response); });
@@ -299,7 +328,7 @@ const server = createServer(async (request, response) => {
 });
 server.requestTimeout = 20000;
 server.headersTimeout = 10000;
-server.listen(config.port, '127.0.0.1', () => console.log(`Industrial Pi Agent listening at http://127.0.0.1:${config.port}`));
+server.listen(config.port, '127.0.0.1', () => console.log(`Agent core listening at http://127.0.0.1:${config.port}`));
 async function stop() {
   server.close();
   for (const entry of active.values()) entry.controller.abort(new Error('Agent 服务正在停止'));

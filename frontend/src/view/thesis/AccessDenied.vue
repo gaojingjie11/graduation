@@ -21,7 +21,8 @@
         <RouterLink v-else-if="hasPermission(permission.manage)" class="denied-btn primary" to="/system">
           进入系统管理<el-icon><ArrowRight /></el-icon>
         </RouterLink>
-        <RouterLink v-if="!unavailable" :class="['denied-btn', !hasPermission(permission.assets) && !hasPermission(permission.manage) ? 'primary' : '']" to="/operations?tab=requests">
+        <RouterLink v-else class="denied-btn primary" to="/profile">进入个人中心<el-icon><ArrowRight /></el-icon></RouterLink>
+        <RouterLink v-if="!unavailable && hasPermission(permission.accessRequest)" class="denied-btn" to="/operations?tab=requests">
           发起协查申请<el-icon><ArrowRight /></el-icon>
         </RouterLink>
         <button class="denied-btn" type="button" @click="logout">切换账号</button>

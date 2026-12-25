@@ -114,3 +114,95 @@ test('synchronous and lag correlations require enough paired observations, inclu
   assert.ok(completionIssues(single,'转速上升 [E2]').length);
   assert.deepEqual(completionIssues(single,'只有一个观测点，无法判断转速上升还是下降 [E2]'),[]);
 });
+
+test('recent sample plus manual requests anchor to the latest batch unless bounded', () => {
+  const args={deviceCode:'IDF-01',metric:'rpm',...window};
+  const recent=scopedQueryArgs(task('查最近的转速，再按规程核对反馈'),'query_metric_history',args);
+  assert.equal(Date.parse(String(recent.to)),Date.parse(window.to));
+  assert.equal(Date.parse(String(recent.from)),Date.parse(window.to)-86400000);
+  assert.equal(scopedQueryArgs(task('查最近转速，限两小时，按规程核对反馈'),'query_metric_history',args),args);
+});
+
+test('pair planning only collects explicit recent samples and avoids special workflows', async () => {
+  const {manualReadPlan}=await import('../src/evidence-policy.js');
+  const prompt='查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤';
+  const input={prompt,evidence:[]} as unknown as Task;
+  const plan=manualReadPlan(input,false);
+  assert.deepEqual(plan?.codes,['IDF-01','RHF-02']);
+  assert.deepEqual(plan?.metrics,['temperature','rpm']);
+  assert.ok(plan?.mixed);
+  for (const tail of ['，最近两小时','，再查工单','，分析相关性','，打开趋势','，只查一号风机','，应急处理']) {
+    assert.equal(manualReadPlan({...input,prompt:prompt+tail},false),undefined);
+  }
+  assert.equal(manualReadPlan(task(prompt),false),undefined);
+  assert.equal(manualReadPlan({...input,prompt:'一号风机和二号炉分别按规程查什么？'},true)?.mixed,false);
+});
+
+test('recent readings keep independent timestamps and never substitute redacted data', async () => {
+  const {recentReadings}=await import('../src/sampling-summary.js');
+  const row=(code:string,to:string,value:number,id:string)=>({
+    actor:'data',tool:'query_metric_history',title:code+' 转速',id,
+    data:{kind:'history',deviceCode:code,from:window.from,to,lastValue:value,unit:'rpm',breachCount:0},
+  } as Evidence);
+  const a=row('IDF-01',window.to,998,'E3'), b=row('IDF-02',narrow.from,1040,'E4');
+  const text=recentReadings([a,b])!.text;
+  assert.match(text,/IDF-01.*\[E3\].*12-07 08:00，末值 998 rpm/);
+  assert.match(text,/IDF-02.*\[E4\].*12-07 07:50，末值 1040 rpm/);
+  assert.equal(recentReadings([a,{...b,data:{kind:'diagnostic',redacted:true}}]),undefined);
+  assert.equal(recentReadings([a]),undefined);
+  assert.match(recentReadings([a],1)!.text,/末值 998 rpm/);
+  assert.equal(recentReadings([a,b],1),undefined);
+});
+
+test('paired breach order uses the two verified observations from the same window', async () => {
+  const {recentReadings} = await import('../src/sampling-summary.js');
+  const row = (deviceCode: string, id: string, time: string) => ({
+    id, actor: 'data', tool: 'query_metric_history', title: deviceCode,
+    data: { kind: 'history', deviceCode, from: window.from, to: window.to, lastValue: 980,
+      firstBreach: {time}, breachCount: 1 },
+  } as Evidence);
+  const fan = row('IDF-01', 'E3', '2026-12-07T07:40:00+08:00');
+  const furnace = row('RHF-01', 'E4', '2026-12-07T07:50:00+08:00');
+  const result = recentReadings([furnace, fan])!;
+  assert.match(result.text, /IDF-01 先采到越限，随后是 RHF-01.*\[E4\]\[E3\]/);
+  assert.deepEqual(result.observations.map(({deviceCode, evidenceId, state}) => [deviceCode, evidenceId, state]),
+    [['RHF-01','E4','采到越限'], ['IDF-01','E3','采到越限']]);
+  const differentWindow = {...furnace, data: {...furnace.data as object, from: narrow.from}};
+  assert.doesNotMatch(recentReadings([fan, differentWindow])!.text, /先采到越限/);
+});
+
+test('single equipment readings and manual checks require both sources even with semantic routing', async () => {
+  const {manualReadPlan, evidenceRequest} = await import('../src/evidence-policy.js');
+  const {selectTaskRoute} = await import('../src/task-routing.js');
+  const prompt='查一下 RHF-02 最近的均热段温度，结合该设备的规程，分析运行命令与反馈不一致该如何核查。引用依据。';
+  const input={prompt,evidence:[]} as unknown as Task;
+  assert.equal(selectTaskRoute(input,{readingArchive:false,semanticEnabled:true}).kind,'planner');
+  assert.deepEqual(manualReadPlan(input,false),{codes:['RHF-02'],mixed:true,metrics:['temperature'],requested:[{code:'RHF-02',metric:'temperature'}]});
+  assert.deepEqual(evidenceRequest(prompt).metrics,['temperature']);
+  const fan=task('看看一号风机最近的转速，按手册说说反馈不一致怎么核查');
+  assert.equal(requiredEvidenceTool(fan,{text:'',evidence:[]}), 'query_metric_history');
+  assert.ok(completionIssues(fan,'已查规程 [E1]。').some(issue=>issue.includes('IDF-01 rpm')));
+  for (const text of ['只查一号风机最近的转速相关规程','不要查最近的转速，按手册说说一号风机怎么核查',
+    '查一下 RHF-02 最近两小时的炉温，结合规程核查','二号炉运行命令和反馈不一致，规程怎么说？',prompt+'再查工单']) {
+    assert.equal(manualReadPlan({...input,prompt:text},false),undefined);
+  }
+});
+
+test('manual and telemetry grants must cover the same requested device', async () => {
+  const {manualReadPlan,manualReadScope,explicitKnowledgeDevices} = await import('../src/evidence-policy.js');
+  const prompt='查一下 RHF-01 最近的均热段温度，结合该设备的规程，分析运行命令与反馈不一致该如何核查。';
+  assert.deepEqual(explicitKnowledgeDevices(task(prompt)),['RHF-01']);
+  const plan=manualReadPlan({...task('查一号风机和二号风机最近的转速，按规程分别核查'),evidence:[]},false)!;
+  const visible=devices.map(d=>({...d,type:'fan',area:'test'}));
+  const manualOnly={...visible[0],permissions:['knowledge.read']};
+  const separate=manualReadScope(plan,[manualOnly,visible[1]]);
+  assert.deepEqual(separate.codes,[]);
+  assert.deepEqual(separate.denied,plan.codes);
+  const both={...visible[1],permissions:['telemetry.read','knowledge.read']};
+  const partial=manualReadScope(plan,[both]);
+  assert.deepEqual(partial.denied,['IDF-01']);
+  assert.deepEqual(partial.codes,['IDF-02']);
+  assert.deepEqual(manualReadScope({...plan,codes:['IDF-01']},[both]).devices,[]);
+  const crossed=manualReadPlan({...task('查一号风机最近的转速和二号风机的炉温，按规程分别核查'),evidence:[]},false)!;
+  assert.deepEqual(manualReadScope(crossed,[both]).channels,[[]]);
+});

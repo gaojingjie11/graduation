@@ -42,6 +42,10 @@
                 </button>
               </form>
               <p class="identity-account mono">登录账号：{{ profile.username }}</p>
+              <p v-if="profile.mobileMasked" class="identity-account">
+                手机号 <span class="mono">{{ profile.mobileMasked }}</span>
+                <span> · {{ profile.mobileVerified ? "已验证" : "未验证" }}</span>
+              </p>
             </div>
           </div>
 
@@ -60,10 +64,14 @@
               <span>{{ role.scopes.join("、") }}</span>
             </div>
           </div>
-          <p v-else class="empty-grants">当前账号尚未分配角色。</p>
+          <div v-if="!profile.devices?.length" class="empty-grants">
+            <p v-if="hasPermission(permission.linePreview)">当前账号尚未获得设备数据权限，可浏览产线模型及使用普通 AI 对话。</p>
+            <p v-else>当前账号尚未获得设备授权，可验证手机号、管理个人资料及申请设备权限。</p>
+            <RouterLink v-if="hasPermission(permission.accessRequest)" to="/operations?tab=requests" class="manage-link">申请设备权限<el-icon><ArrowRight /></el-icon></RouterLink>
+          </div>
         </div>
 
-        <details v-if="profile.devices.length" class="devices-section">
+        <details v-if="profile.devices?.length" class="devices-section">
           <summary>
             <span>可访问设备 <strong>{{ profile.devices.length }} 台</strong></span>
             <el-icon><ArrowRight /></el-icon>
@@ -87,6 +95,7 @@
       </section>
 
       <aside class="profile-settings">
+        <ProfileMobile :masked="profile.mobileMasked" :verified="profile.mobileVerified" @updated="load" />
         <ProfileAlertEmail />
         <details class="profile-card pwd-card" open>
           <summary>
@@ -183,6 +192,7 @@ import {
   deviceAllows,
   errorMessage,
   getProfile,
+  hasPermission,
   permission,
   updatePersonalName,
   updatePersonalPassword,
@@ -190,6 +200,7 @@ import {
   type UserProfile,
 } from "../../api/thesis";
 import ProfileAlertEmail from "./ProfileAlertEmail.vue";
+import ProfileMobile from "./ProfileMobile.vue";
 import ProfileAvatar from "./ProfileAvatar.vue";
 
 const profile = ref<UserProfile>();
@@ -392,6 +403,7 @@ onMounted(load);
 .edit-name-btn:hover, a.device-tag:hover { color: var(--accent); }
 .name-edit-input { max-width: 180px; }
 .identity-account, .empty-grants { margin: 5px 0 0; color: var(--muted); font-size: 14px; }
+.empty-grants p { margin-block: 0 8px; line-height: 1.65; }
 .roles-section, .devices-section { border-top: 1px solid var(--border); padding-top: 16px; }
 .section-head, .role-row, .scope-group-head { justify-content: space-between; }
 .section-head h2 { margin: 0; font-size: 17px; }

@@ -113,12 +113,23 @@ func main() {
 	}
 	defer sessions.Close()
 	var mail *data.AlertEmail
+	var mobileSMS *data.MobileSMS
 	if *evaluation == "" {
 		verificationKey, keyErr := thesis.LoadEmailVerificationKey()
 		if keyErr != nil {
 			log.Fatal("initialize email verification key failed")
 		}
 		mail = data.NewAlertEmail(accounts, verificationKey)
+		endpoint, smsConfigErr := data.LoadSpugSMSURL()
+		codeKey, smsKeyErr := thesis.LoadRegistrationCodeKey()
+		if smsConfigErr != nil || smsKeyErr != nil {
+			log.Print("Mobile SMS unavailable: check private configuration")
+		} else {
+			mobileSMS, err = data.NewMobileSMS(accounts, sessions, codeKey, endpoint)
+			if err != nil {
+				log.Printf("Mobile SMS unavailable: %v", err)
+			}
+		}
 		if cacheKey, keyErr := thesis.LoadTelemetryCacheKey(); keyErr == nil {
 			telemetryCache, keyErr = data.NewLiveReadCache(cacheKey)
 			if keyErr != nil {
@@ -141,7 +152,7 @@ func main() {
 		cancelRestore()
 	}
 	gin.SetMode(gin.ReleaseMode)
-	engine, err := thesis.NewEngine(accounts, vault, thesis.EngineServices{Sampling: live, Sessions: sessions, Mail: mail, TelemetryCache: telemetryCache})
+	engine, err := thesis.NewEngine(accounts, vault, thesis.EngineServices{Sampling: live, Sessions: sessions, Mail: mail, MobileSMS: mobileSMS, TelemetryCache: telemetryCache})
 	if err != nil {
 		log.Fatalf("initialize replay API: %v", err)
 	}

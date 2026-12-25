@@ -182,7 +182,12 @@ func (a *api) knowledgeSearch(c *gin.Context, actor string) {
 		return
 	}
 	if a.evaluation == "" {
-		a.searchPublishedManuals(c, codes)
+		scope := c.Query("scope")
+		if scope != "" && (actor != "maintenance" || (scope != "equipment" && scope != "individual" && scope != "general")) {
+			fail(c, http.StatusBadRequest, "规程章节范围无效")
+			return
+		}
+		a.searchPublishedManuals(c, codes, scope)
 		return
 	}
 	chunks := make([]thesis.ManualChunk, 0, 4)

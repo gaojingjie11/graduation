@@ -39,8 +39,8 @@ func NewLiveReadCache(key []byte) (*LiveReadCache, error) {
 		client: redis.NewClient(&redis.Options{
 			Addr: addr, Password: os.Getenv("THESIS_TELEMETRY_CACHE_PASSWORD"),
 			DialTimeout: 250 * time.Millisecond, ReadTimeout: 250 * time.Millisecond,
-			WriteTimeout: 250 * time.Millisecond, MaxRetries: -1, PoolSize: 12,
-			ContextTimeoutEnabled: true,
+			WriteTimeout: 250 * time.Millisecond, MaxRetries: 1, PoolSize: 12,
+			ConnMaxIdleTime: 5 * time.Minute, ContextTimeoutEnabled: true,
 		}),
 		sealer: sealer,
 	}, nil

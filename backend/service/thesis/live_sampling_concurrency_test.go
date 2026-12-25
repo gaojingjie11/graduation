@@ -2,6 +2,7 @@ package thesis
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,7 +61,15 @@ func TestLiveSamplingKeepsCommittedSnapshotReadableDuringWrite(t *testing.T) {
 			close(release)
 		}
 	}()
-	vault := &Vault{db: client.Database("sampling_lock_test"), cryptoURL: crypto.URL, http: crypto.Client()}
+	name := fmt.Sprintf("sampling_lock_test_%d", time.Now().UnixNano())
+	vault := &Vault{db: client.Database(name), cryptoURL: crypto.URL, http: crypto.Client()}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := vault.db.Drop(cleanup); err != nil {
+			t.Error("drop temporary sampling database:", err)
+		}
+	})
 	if _, err := vault.db.Collection("live_sampling_settings").InsertOne(ctx, bson.M{"_id": "sampling", "enabled": true}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,3 +1,4 @@
+import type { ManualFit } from './knowledge.js';
 import type { Task, Evidence } from './store.js';
 import type { ConversationContext } from './context.js';
 import type { Overview } from './industrial.js';
@@ -24,12 +25,57 @@ export function rollingDays(prompt = '') {
   return (tens ? digits.indexOf(tens) : 1) * 10 + (ones ? digits.indexOf(ones) : 0);
 }
 
+export function asksPriorLimits(prompt:string) {
+  return /刚才|上一轮|上个回答|前一轮/.test(prompt) &&
+      /不能下结论|无法下结论|不能确定|尚未证实|证据不足|还缺哪些证据|哪些是推测|哪些是假设/.test(prompt) &&
+      !/查|当前|最新|现在|实时|补充|刷新|创建|提交|打开|派工|申请|工单|再看|调取|对比/.test(prompt);
+}
+
+export function explicitlyUsesPriorEvidence(prompt: string) {
+  const clauses = prompt.split(/[，,。；;？！?!\n]+/u).map(text=>text.trim()).filter(Boolean);
+  if (asksPriorLimits(prompt)) return true;
+  const oldOnly = /^(?:请)?(?:只|仅)(?:根据|依据|使用|用|引用)(?:刚才|上[一]?轮|前[一]?轮|已有|原有|前文|历史对话)|^(?:不|不要|无需|不用|别)(?:再查|查新|重新(?:查询|查|取数)|新增(?:查询|数据))/u;
+  return clauses.some(text=>oldOnly.test(text)) &&
+    !clauses.some(text=>!oldOnly.test(text) && /^(?:再|并|顺便|然后|还要|先)?(?:重新查|再查|补查|查看最新|核对当前|查新)/u.test(text));
+}
+export function recentManualRead(prompt:string) {
+  return /最近\s*的?\s*(?:均热段温度|炉温|温度|油温|风机转速|转速|(?:主)?电机电流|电流|烟道静压|出口压力|压力|油压|供水流量|流量|带钢速度|输送速度|轧制力|读数|采样)/.test(prompt) &&
+    !/不要|不用|无需|不查|禁止|先别|只查|仅查|只看|仅看|别查/.test(prompt) &&
+    /规程|手册|SOP/i.test(prompt) && !/小时|分钟|天|周|月|昨日|告警|当时|上次|刚才|之前|回放|班次|历史|工况|\d[:：]|\d{4}-\d{2}|时段|近\d|季度|上班|班前|上一班/.test(prompt);
+}
+
+export function manualReadPlan(task:Task, manualOnly:boolean) {
+  const prompt=task.prompt;
+  const codes=[...new Set(deviceMentions(prompt).map(m=>m.code))];
+  const mixed=recentManualRead(prompt) && (codes.length===1 || /分别|各自|联锁/.test(prompt));
+  if (codes.length < 1 || codes.length > 2 || (!mixed && !(manualOnly && codes.length===2))) return;
+  if (task.evidence.length || task.benchmarkScheme ||
+      needsAlignedComparison(task) || /打开|前往|工单|通报|申请|交接|交班|验收|应急|不要|无需|禁止|先别|只查|仅查|刚才|历史|小时|分钟|天|周|月|班次|上次|工况|[0-9][:：]|回放|对比|告警记录|调整值|设为|相关性|比较|趋势|曲线|先后|联动|点检周期|导航|创建|修改|最新|当下|实时|上一轮/.test(prompt)) return;
+  const metrics = mentionedMetrics(prompt);
+  return {codes,mixed,metrics,requested:mixed ? requestedChannels(task,metrics) : []};
+}
+
+// Scope both reads to the intersection of requested devices and current grants.
+export function manualReadScope(plan:NonNullable<ReturnType<typeof manualReadPlan>>, catalog:Overview['devices']) {
+  const devices = catalog.filter(d=>plan.codes.includes(d.code) &&
+    d.permissions?.some(p=>['knowledge.read','knowledge.l2','knowledge.l3'].includes(p)) &&
+    (!plan.mixed || d.permissions.includes('telemetry.read')));
+  const codes = devices.map(d=>d.code);
+  const denied = plan.codes.filter(code=>!codes.includes(code));
+  const channels = devices.map(d=>d.metrics.filter(m=>plan.requested.some(c=>c.code===d.code && c.metric===m.key)));
+  return {devices,codes,denied,channels};
+}
+
+function mentionedMetrics(prompt: string) {
+  return metrics.filter(([, re]) => [...prompt.matchAll(re)].length).map(([key]) => key);
+}
+
 export function evidenceRequest(prompt = '') {
-  const lookup = /查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
-  const contextOnly = !lookup && /总结|摘要|整理|归纳|复述|解释|刚才.*(?:什么|哪个|哪台|说)|上一轮.*(?:结论|结果)/.test(prompt);
+  const lookup = /最新|现在|当前|实时|重新核对|重新查询|查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
+  const contextOnly = explicitlyUsesPriorEvidence(prompt) || (!lookup && /总结|摘要|整理|归纳|复述|解释|刚才.*(?:什么|哪个|哪台|说)|上一轮.*(?:结论|结果)/.test(prompt));
   const correlation = !contextOnly && /相关系数|相关性|计算.*相关|关联分析/.test(prompt);
-  const history = !contextOnly && (correlation || dayCount.test(prompt) || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));
-  return { contextOnly, correlation, metrics: history ? metrics.filter(([, re]) => [...prompt.matchAll(re)].length).map(([key]) => key) : [],
+  const history = !contextOnly && (correlation || (recentManualRead(prompt) && new Set(deviceMentions(prompt).map(m=>m.code)).size===1) || dayCount.test(prompt) || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));
+  return { contextOnly, correlation, metrics: history ? mentionedMetrics(prompt) : [],
     trend: !contextOnly && (correlation || /变化|趋势|曲线/.test(prompt)) };
 }
 
@@ -87,14 +133,14 @@ export function unrelatedClaims(task: Task, text: string) {
 }
 
 interface Channel { metric: string; code?: string }
-function requestedChannels(task: Task): Channel[] {
+function requestedChannels(task: Task, specified?: string[]): Channel[] {
   const prompt = task.prompt ?? '';
   const request = evidenceRequest(prompt);
   const devices = deviceMentions(prompt);
   const catalog = overviewFor(task)?.devices ?? [];
   const channels: Channel[] = [];
   for (const [metric, re] of metrics) {
-    if (!request.metrics.includes(metric)) continue;
+    if (!(specified ?? request.metrics).includes(metric)) continue;
     for (const match of prompt.matchAll(re)) {
       const previous = devices.filter(d => d.start <= match.index!);
       const nearest = previous.at(-1) ?? devices[0];
@@ -390,6 +436,12 @@ export function scopedQueryArgs(task: Task, tool: string, args: Record<string, u
   const rolling = rollingDays(task.prompt);
   if (!rolling && tool !== 'query_metric_history' && tool !== 'compare_metrics') return args;
   const window = requestedWindow(task);
+  // Ground an unspecified recent sample check in the last acquisition,
+  // keeping explicit dates, durations and incident windows intact.
+  if (!window && recentManualRead(task.prompt)) {
+    const end = Date.parse(overviewFor(task)?.end ?? '');
+    if (Number.isFinite(end)) return {...args,from:replayTime(end-86400000),to:replayTime(end)};
+  }
   if (!window || !Number.isFinite(window.start) || !Number.isFinite(window.end)) return args;
   const channels = requestedChannels(task);
   const matches = (code: unknown, metric: unknown) => channels.some(c => c.metric === metric && (!c.code || c.code === code));
@@ -429,9 +481,10 @@ export function matchingComparison(task: Task, records: Evidence[]) {
 }
 
 function requestsMaintenance(prompt = '') {
+  if (recentManualRead(prompt)) return true;
   return prompt.split(/[，。；！？\r\n]/u).some(clause=>
     !/不要|无需|不用|禁止|先别/u.test(clause) &&
-    /(?:委派|请|调用|交给|让)(?:专业)?运维\s*(?:Agent|智能体)|调用\s*consult_maintenance|(?:结合|参考|依据|查阅|查找|检索|查询).{0,18}(?:规程|手册|SOP)/iu.test(clause));
+    /(?:委派|请|调用|交给|让)(?:专业)?运维\s*(?:Agent|智能体)|调用\s*consult_maintenance|(?:按|结合|参考|依据|查阅|查找|检索|查询).{0,18}(?:规程|手册|SOP)/iu.test(clause));
 }
 
 export function requiresValidatedDelivery(task: Task) {
@@ -442,6 +495,11 @@ export function requiresValidatedDelivery(task: Task) {
 
 export function explicitKnowledgeDevices(task: Task) {
   const question = task.prompt.split('【工况：',1)[0];
+  if (recentManualRead(question)) return [...new Set(deviceMentions(question).map(m=>m.code))];
+  if (/分别|各自|分开|单独/.test(question) && requestsMaintenance(question) &&
+      !/不要|无需|不用|禁止|先别|只查|仅查/.test(question)) {
+    return [...new Set(deviceMentions(question).map(m=>m.code))];
+  }
   const clauses = question.split(/[，。；！？\r\n]/u).filter(clause=>requestsMaintenance(clause));
   return [...new Set(clauses.flatMap(deviceMentions).map(item=>item.code))];
 }
@@ -477,14 +535,64 @@ function attemptedKnowledge(task: Task) {
     (event.tool==='consult_maintenance' || event.tool==='search_knowledge'));
 }
 
+interface ManualEvidence {
+  chunks?: {id?:string;title?:string;source?:string}[];
+  applicability?: ManualFit[];
+}
+
+// A shared receipt can cover several devices. Check the returned chapters,
+// not just the device codes passed to the search tool.
+function manualAnswerIssue(task: Task, supporting: Evidence[], answer: string) {
+  const manuals=supporting.map(item=>item.data as ManualEvidence);
+  const chapters=manuals.flatMap(m=>m.chunks ?? []);
+  const names=new Set(chapters.flatMap(c=>[c.title,c.source]).filter(Boolean));
+  for (const [,title,ref] of answer.matchAll(/《([^《》\n]{1,120})》(?:[ *]*\[(E\d+)\])?/gu)) {
+    if (ref && !supporting.some(item=>item.id===ref &&
+        (item.data as ManualEvidence).chunks?.some(c=>c.title===title || c.source===title)))
+      return '请核对规程标题与紧随其后的引用编号，引用含有该章节或来源的规程证据';
+    if (names.size && !names.has(title) && !task.prompt.includes('《'+title+'》'))
+      return '所引规程标题与章节或来源不符，请使用证据中的原名，或省略书名';
+  }
+  const targets=explicitKnowledgeDevices(task);
+  const listed=deviceMentions(answer);
+  const separate=targets.length>1 && /分别|各自|分开|单独/.test(task.prompt);
+  for (const code of targets) {
+    if (separate && !listed.some(m=>m.code===code)) return '请补充 '+code+' 的核查内容或说明该设备的资料缺口';
+    const fits=manuals.flatMap(m=>m.applicability ?? []).filter(f=>f.deviceCode===code);
+    if (!fits.length) continue;
+    const parts=listed.flatMap((m,i)=>m.code===code ? [answer.slice(m.end,listed[i+1]?.start)] : []);
+    const statement=parts.length ? parts.join('\n') : answer;
+    const covered=fits.filter(f=>f.chapterIds.some(id=>chapters.some(c=>c.id===id)));
+    if (covered.some(f=>f.status==='专项匹配')) continue;
+    const limited=/未(?:找到|列出|提供|覆盖|查到|取得|明确)|无(?:权|法|可用|对应|专项)|没有|缺少|不包含|不能确定|不在/.test(statement);
+    if (!covered.length && !limited) return '请说明 '+code+' 的规程证据缺口，不能套用其他设备的核查步骤';
+    if (covered.length && /(?:已|有|直接|命中|属于|为).{0,6}专项(?:章节|规程|条款|匹配)/.test(statement) && !limited)
+      return code+' 的章节仅供参考，请说明适用条件，不要称为专项匹配';
+  }
+}
+
+export function diagnosisIssue(cited: Evidence[], answer: string) {
+  if (!cited.some(e=>['query_alarms','query_metric_history','compare_metrics','scan_workshop_anomalies','search_knowledge'].includes(e.tool))) return;
+  for (const part of answer.replace(/\*\*/g,'').split(/[。！？；，\n]/u)) {
+    if (/(?:目前|此刻|当前|现在)(?:两台设备|设备|都|均|仍然|仍){0,3}(?:尚未恢复|未恢复|还没恢复|持续越限|仍在越限)/.test(part) &&
+        !/是否|尚未恢复证据|无法|可能|未确认|不能|采样|截至|窗口|观测|记录/.test(part))
+      return '历史采样只支持说明截至末次观测是否恢复，不能据此断言目前仍未恢复';
+    if (/若|如果|假设|可能|尚未|无法|不能|不代表|不足以|待核|待确认|是否|未能|不等于|没有证据|不表示|并未|未确认|不能说明/.test(part)) continue;
+    if (/(?:当前|现在|此刻|现场)(?:设备)?(?:仍然|仍在|仍|还在|处于|已经|已|正在){0,2}(?:发生故障|故障中|故障(?!码|原因|记录|类型|信号|诊断|信息)|持续越限|越限中|已恢复正常|恢复正常)/.test(part))
+      return '请区分历史观测与现场状态，仅说明采样时刻的状态，当前情况需另行核实';
+    if (/(?:根因|故障原因)(?:已经|已)?(?:确认|确定|证实|查明)(?:为|是|[：:])|(?:已确认|可以确定|证实了)(?:是|由).{1,20}(?:导致|引起|损坏|故障)/.test(part))
+      return '采样、告警或规程不能独立确认根因，请说明假设及还需核实的证据';
+  }
+}
+
 export function knowledgeDeliveryIssue(task: Task, cited: Evidence[], answer: string) {
   if (!requestsMaintenance(task.prompt)) return;
   const hasChapters = (item: Evidence) => Boolean((item.data as {chunks?:unknown[]}|null)?.chunks?.length);
   const found = applicableKnowledge(task,task.evidence);
   const supporting = applicableKnowledge(task,cited);
   const limitation = /(?:规程|手册|SOP).{0,16}(?:未查到|未取得|暂不可读|无可引用|无权|没有匹配|无法查阅)|(?:无权|没有权限|未查到|暂时无法|未取得|没有找到|未找到).{0,26}(?:规程|手册|SOP)/iu.test(answer);
-  if (found.some(hasChapters) ? supporting.some(hasChapters)
-    : limitation && (found.length || attemptedKnowledge(task) || knowledgeAvailability(task)===false)) return;
+  if (found.some(hasChapters) && supporting.some(hasChapters)) return manualAnswerIssue(task,supporting,answer);
+  if (!found.some(hasChapters) && limitation && (found.length || attemptedKnowledge(task) || knowledgeAvailability(task)===false)) return;
   return '请查阅并引用适用设备的授权规程；若无权限或无可引用章节，请说明规程证据缺口';
 }
 
@@ -502,6 +610,7 @@ type PlatformRecordRequest = {kind:string; deviceCode?:string};
 
 export function platformRecordRequests(prompt=''): PlatformRecordRequest[] {
   const question = prompt.split('【工况：',1)[0];
+  if (explicitlyUsesPriorEvidence(question)) return [];
   if (/上一轮|前一轮|前文|上文|刚才/u.test(question) && evidenceRequest(question).contextOnly &&
       !/最新|当前|现在|重新|核实|核对|查一查/u.test(question)) return [];
   const kinds = requestedRecordKinds(question);

@@ -8,20 +8,24 @@ import (
 )
 
 const (
-	ViewOverview   = "page.overview"
-	ViewBoard      = "page.board"
-	ViewAssets     = "page.devices"
-	ViewTrends     = "page.trends"
-	ViewReplay     = "page.replay"
-	ViewSecurity   = "security.read"
-	RunSandbox     = "security.sandbox"
-	ViewAudit      = "audit.read"
-	ExportAudit    = "audit.export"
-	ReadWorkorders = "workorder.read"
-	ReadNotices    = "notice.read"
-	PublishNotices = "notice.publish"
-	RequestAccess  = "access.request"
-	UseOperations  = "operations.use"
+	ViewOverview     = "page.overview"
+	ViewLinePreview  = "page.preview"
+	UseGeneralChat   = "analysis.chat"
+	RequestOwnAccess = "access.request.self"
+	GeneralChatScope = "general-chat:v1"
+	ViewBoard        = "page.board"
+	ViewAssets       = "page.devices"
+	ViewTrends       = "page.trends"
+	ViewReplay       = "page.replay"
+	ViewSecurity     = "security.read"
+	RunSandbox       = "security.sandbox"
+	ViewAudit        = "audit.read"
+	ExportAudit      = "audit.export"
+	ReadWorkorders   = "workorder.read"
+	ReadNotices      = "notice.read"
+	PublishNotices   = "notice.publish"
+	RequestAccess    = "access.request"
+	UseOperations    = "operations.use"
 )
 
 func migrateGranularAccess(ctx context.Context, tx pgx.Tx) error {
@@ -100,7 +104,7 @@ func effectiveAccess(access Access) Access {
 			}
 		}
 	}
-	if access.Granular && len(access.Permissions) == 0 {
+	if access.Granular && (len(access.Permissions) == 0 || slices.Contains(access.Permissions, RequestOwnAccess)) && !slices.Contains(access.Permissions, RequestAccess) {
 		access.Permissions = append(access.Permissions, RequestAccess)
 	}
 	for _, capability := range []string{ReadWorkorders, ManageWorkorders, ReadNotices, PublishNotices, RequestAccess, ManageAccess} {
@@ -160,4 +164,34 @@ func PreviewAccess(settings AccessSettings, grants []RoleGrant) (Access, error) 
 		}
 	}
 	return effectiveAccess(access), nil
+}
+
+// migrateBasicUser installs the fixed platform role without adding any device grant.
+func migrateBasicUser(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		ALTER TABLE access_grants DROP CONSTRAINT IF EXISTS access_grants_check1;
+		CREATE OR REPLACE FUNCTION validate_access_grant_scope() RETURNS trigger AS $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM access_roles WHERE id=NEW.role_id
+				AND (role_scope='platform') = (num_nonnulls(NEW.group_id, NEW.device_code)=0)) THEN
+				RAISE EXCEPTION 'role and grant scope must match' USING ERRCODE='23514';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql;
+		CREATE TRIGGER access_grant_scope_check BEFORE INSERT OR UPDATE OF role_id,group_id,device_code
+			ON access_grants FOR EACH ROW EXECUTE FUNCTION validate_access_grant_scope();
+		INSERT INTO access_permissions(id,name,description,scope,display_order) VALUES
+			('page.preview','产线展示','浏览完整三维工艺模型，不读取实时工况或历史数据。','platform',35),
+			('analysis.chat','普通 AI 对话','使用常识问答，不访问设备、规程、告警或工单等平台数据。','platform',36),
+			('access.request.self','权限申请','申请设备权限并查看自己的申请进度。','platform',37);
+		INSERT INTO access_roles(id,name,role_scope) VALUES('basic_user','基础用户','platform');
+		INSERT INTO access_role_permissions(role_id,permission_id) VALUES
+			('basic_user','page.preview'),('basic_user','analysis.chat'),('basic_user','access.request.self');
+		INSERT INTO access_grants(username,role_id)
+			SELECT u.username,'basic_user' FROM users u
+			WHERE NOT EXISTS (SELECT 1 FROM access_grants g WHERE g.username=u.username)
+			ON CONFLICT DO NOTHING;
+		UPDATE access_state SET schema_version=14 WHERE singleton`)
+	return err
 }

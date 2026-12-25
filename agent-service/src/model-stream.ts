@@ -10,6 +10,25 @@ function recoverable(message = '') {
     || /connection error|fetch failed|timed?\s*out|timeout|network error|ECONNRESET|ETIMEDOUT/i.test(message);
 }
 
+function untilAborted<T>(operation: () => Promise<T>, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<T>((resolve,reject) => {
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const abort = () => { cleanup(); reject(signal.reason); };
+    signal.addEventListener('abort',abort,{once:true});
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return operation();
+    }).then(event=>{
+      cleanup();
+      resolve(event);
+    }, cause=>{
+      cleanup();
+      reject(cause);
+    });
+  });
+}
+
 export function guardedModelStream(
   attempt: ModelAttempt,
   signal: AbortSignal,
@@ -31,9 +50,15 @@ export function guardedModelStream(
     const prelude: AssistantMessageEvent[] = [];
     let final: AssistantMessageEvent = error('模型返回了空结果');
     let retryReason = '模型返回了空结果';
+    let iterator: AsyncIterator<AssistantMessageEvent> | undefined;
+    const attemptSignal = AbortSignal.any([signal,watchdog.signal]);
     resetTimer();
     try {
-      for await (const event of current.run(AbortSignal.any([signal, watchdog.signal]))) {
+      attemptSignal.throwIfAborted();
+      iterator = current.run(attemptSignal)[Symbol.asyncIterator]();
+      while (true) {
+        const {done,value:event} = await untilAborted(() => iterator!.next(),attemptSignal);
+        if (done) break;
         if (event.type === 'start') {
           start = event;
         } else if (event.type === 'error') {
@@ -55,7 +80,7 @@ export function guardedModelStream(
             prelude.push(event);
             continue;
           }
-          if (!visible && event.type === 'text_delta' && event.delta === '') continue;
+          if (event.type === 'text_delta' && event.delta === '') continue;
           if (start) {
             output.push(start);
             start = undefined;
@@ -72,9 +97,12 @@ export function guardedModelStream(
       retryReason = watchdog.signal.aborted || recoverable(message) ? failure() : '';
     } finally {
       clearTimeout(timer);
+      // Some transports keep waiting for a chunk after fetch is aborted.
+      // The task must not depend on the provider finishing its iterator.
+      if (attemptSignal.aborted && iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => {});
     }
     if (canSwitch && retryReason && !visible && !signal.aborted) {
-      const backup = await switchModel(retryReason);
+      const backup = await untilAborted(() => switchModel(retryReason),signal);
       if (backup) return forward(backup, false);
     }
     output.push(final);

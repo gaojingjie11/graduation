@@ -70,9 +70,9 @@
               v-if="sourceLink(item)"
               class="source-link"
               :to="sourceLink(item)!"
-              @click="emit('navigate')"
+              @click="emit('navigate', item.id)"
             >
-              查看平台来源 <el-icon><ArrowRight /></el-icon>
+              {{ sourceLink(item)?.startsWith('/dataCenter?') ? '查看详细趋势' : '查看平台来源' }} <el-icon><ArrowRight /></el-icon>
             </RouterLink>
             <div v-if="item.data != null" class="source-raw">
               <button type="button" :aria-expanded="showRaw" @click="showRaw = !showRaw">
@@ -102,6 +102,14 @@
               <span>明细 <el-icon><ArrowDown /></el-icon></span>
             </summary>
             <dl class="timing-grid">
+              <div v-if="task.context?.selectedTurns">
+                <dt>载入历史</dt>
+                <dd>{{ task.context.selectedTurns.length ? '第 ' + task.context.selectedTurns.join('、') + ' 轮' : '无' }}</dd>
+              </div>
+              <div v-if="task.modelRequests">
+                <dt>模型请求次数</dt>
+                <dd class="mono">{{ task.modelRequests.total }}</dd>
+              </div>
               <div v-for="seg in timingSegments" :key="seg.key">
                 <dt><i :class="seg.tone" />{{ seg.label }}</dt>
                 <dd class="mono">{{ formatDuration(seg.ms) }}</dd>
@@ -158,7 +166,7 @@ const props = defineProps<{
   tab: "sources" | "process";
 }>();
 
-const emit = defineEmits<{ "update:tab": [tab: "sources" | "process"]; retry: []; navigate: []; locate: [id: string] }>();
+const emit = defineEmits<{ "update:tab": [tab: "sources" | "process"]; retry: []; navigate: [id: string]; locate: [id: string] }>();
 
 const tabs = ref<HTMLElement>();
 const sources = ref<HTMLElement>();
@@ -221,7 +229,7 @@ const timingSegments = computed(() => {
   const t = timing.value;
   if (!t) return [];
   const all = [
-    { key: "llm", label: "模型推理", ms: t.llmMs, tone: "seg-llm" },
+    { key: "llm", label: "模型请求", ms: t.llmMs, tone: "seg-llm" },
     { key: "mcp", label: "MCP 传输", ms: t.mcpTransportMs, tone: "seg-mcp" },
     { key: "storage", label: "密文存储", ms: t.storageMs, tone: "seg-storage" },
     { key: "issue", label: "密钥签发", ms: t.keyIssueMs ?? 0, tone: "seg-crypto" },

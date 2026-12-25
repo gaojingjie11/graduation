@@ -83,9 +83,11 @@ func (a *Accounts) RecordVaultAudit(ctx context.Context, audit VaultAudit) error
 		}
 		if key := audit.Timing.Issued; key != nil {
 			if _, err := tx.Exec(ctx, `INSERT INTO abe_subject_keys(key_id,params_id,username,agent_role,access_revision,
-				attributes,sk_bytes,o_hash,extract_ms,scheme,is_sandbox) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-				ON CONFLICT(key_id) DO NOTHING`, key.KeyID, key.ParamsID, audit.Username, audit.Actor, audit.Revision,
-				key.Attributes, key.KeyBytes, key.VectorHash, key.ExtractMS, audit.Scheme, audit.Sandbox); err != nil {
+				attributes,sk_bytes,o_hash,extract_ms,scheme,is_sandbox,purpose) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+				ON CONFLICT(key_id) DO UPDATE SET purpose=EXCLUDED.purpose
+				WHERE abe_subject_keys.purpose='' AND EXCLUDED.purpose<>''`,
+				key.KeyID, key.ParamsID, audit.Username, audit.Actor, audit.Revision,
+				key.Attributes, key.KeyBytes, key.VectorHash, key.ExtractMS, audit.Scheme, audit.Sandbox, key.Purpose); err != nil {
 				return err
 			}
 		}
@@ -150,5 +152,18 @@ UPDATE access_state SET schema_version=6 WHERE singleton;
 
 func migrateVaultEvaluation(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, vaultEvaluationSchema)
+	return err
+}
+
+func migrateVaultKeyPurpose(ctx context.Context, tx pgx.Tx) error {
+	// Existing rows have no stored purpose. Keep their credential IDs and
+	// audit references, and fill the purpose on a subsequent verified receipt.
+	_, err := tx.Exec(ctx, `
+		ALTER TABLE abe_subject_keys
+			ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT '',
+			DROP CONSTRAINT IF EXISTS abe_subject_keys_scope_unique;
+		CREATE UNIQUE INDEX IF NOT EXISTS abe_subject_keys_purpose_scope_unique
+			ON abe_subject_keys(scheme,is_sandbox,params_id,username,agent_role,access_revision,purpose);
+		UPDATE access_state SET schema_version=15 WHERE singleton`)
 	return err
 }

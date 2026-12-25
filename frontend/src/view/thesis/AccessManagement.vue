@@ -266,6 +266,7 @@
                   <div class="role-title-cell">
                     <strong>{{ role.name }}</strong>
                     <em v-if="role.builtIn" class="builtin-tag">内置</em>
+                    <em v-if="role.id === 'basic_user'" class="builtin-tag">注册默认</em>
                   </div>
                 </td>
                 <td class="role-scope-summary">
@@ -274,7 +275,7 @@
                 </td>
                 <td class="role-count mono"><span class="compact-caption">关联账号</span>{{ roleUsers.get(role.id) ?? 0 }}</td>
                 <td class="role-actions">
-                  <div v-if="role.id !== 'administrator'" class="row-actions">
+                  <div v-if="role.id !== 'administrator' && role.id !== 'basic_user'" class="row-actions">
                     <button type="button" class="link-btn" @click="openEditRole(role)">配置权限</button>
                     <button v-if="!role.builtIn" type="button" class="link-btn danger"
                       :disabled="!!roleUsers.get(role.id)"
@@ -509,9 +510,12 @@
             <label for="r-scope">角色生效范围</label>
             <el-select id="r-scope" v-model="modal.scope" :disabled="!modal.create" @change="modal.permissions = []">
               <el-option label="设备组 / 单台设备" value="device" />
-              <el-option label="平台治理" value="platform" />
+              <el-option label="平台级" value="platform" />
             </el-select>
           </div>
+          <p v-if="modal.scope === 'device'" class="scope-note">
+            角色决定可以执行的操作，账号授权决定适用设备。同一设备上的多个角色权限会合并。
+          </p>
           <details class="preview-pages">
             <summary>工作台入口 · {{ roleEntryPreview.length }} 项</summary>
             <p class="role-entry-preview">{{ roleEntryPreview.join(" · ") || "未开启工作台入口" }}</p>
@@ -672,17 +676,23 @@ const permissionCopy: Record<string, { name: string; short: string; description:
   [permission.assets]: {
     name: "设备查看",
     short: "设备查看",
-    description: "显示产线总览、设备台账和大屏；设备信息按授权范围展示。",
+    description: "按授权范围查看设备信息，页面入口由相应的页面权限控制。",
   },
   [permission.telemetry]: {
     name: "历史数据与回放",
     short: "历史数据",
-    description: "显示数据趋势和时空回放，允许读取授权设备的历史采样。密文读取还要通过资源策略。",
+    description: "允许读取授权设备的历史采样。解密时还需满足对应资料的访问策略。",
   },
   [permission.alarms]: {
     name: "告警查看",
     short: "告警查看",
     description: "查看越限告警列表、异常详情与大屏告警提示。",
+  },
+  [permission.workorderRead]: {
+    name: "查看工单", short: "查看工单", description: "查看授权设备的检修工单，不含创建和处理操作。",
+  },
+  [permission.workorders]: {
+    name: "创建与流转工单", short: "工单管理", description: "查看、创建和处理授权设备的工单。完成工单后，关联告警需单独核实关闭。",
   },
   [permission.analysis]: {
     name: "AI 智能分析",
@@ -711,6 +721,7 @@ function permissionDisplay(cap: { id: string; name: string; description: string 
 }
 const assignableRoles = computed(() => settings.value?.roles.filter((r) => r.id !== "administrator") ?? []);
 const sections = [
+  { title: "基础功能", ids: [permission.linePreview, permission.chat, permission.ownAccessRequest] },
   { title: "生产监控", ids: [permission.overview, permission.board, permission.devices, permission.trends, permission.replay] },
   { title: "现场运维", ids: [permission.alarms, permission.alarmClose, permission.workorderRead, permission.workorders, permission.noticeRead, permission.noticePublish, permission.accessRequest] },
   { title: "AI 分析", ids: [permission.analysis] },
@@ -719,7 +730,7 @@ const sections = [
 ];
 const explicitActions = new Set<string>([permission.alarmClose, permission.workorders, permission.noticePublish, permission.accessRequest,
   permission.sandbox, permission.auditExport, permission.manage]);
-const operationsIds = new Set<string>([permission.workorderRead, permission.workorders, permission.noticeRead, permission.noticePublish, permission.accessRequest]);
+const operationsIds = new Set<string>([permission.workorderRead, permission.workorders, permission.noticeRead, permission.noticePublish, permission.accessRequest, permission.ownAccessRequest]);
 const rolePermissionSections = computed(() => {
   const draft = modal.value;
   if (draft?.kind !== "role") return [];
@@ -763,12 +774,17 @@ const roleWorkspaces = [
   { path: "/audit-bench", label: "审计与性能" },
   { path: "/system", label: "系统管理" },
 ];
+function roleHasPage(permissions: string[], path: string) {
+  return permissions.includes(pagePermission(path, true)) ||
+    (path === "/homePage" && permissions.includes(permission.linePreview)) ||
+    (path === "/agent" && permissions.includes(permission.chat)) ||
+    (path === "/operations" && permissions.some(id => operationsIds.has(id)));
+}
 const roleEntryPreview = computed(() => {
   const draft = modal.value;
   if (draft?.kind !== "role") return [];
   return roleWorkspaces
-    .filter(({ path }) => draft.permissions.includes(pagePermission(path, true)) ||
-      (path === "/operations" && draft.permissions.some((id) => operationsIds.has(id))))
+    .filter(({ path }) => roleHasPage(draft.permissions, path))
     .map(({ label }) => label);
 });
 
@@ -776,11 +792,11 @@ const draftPreview = ref<AccessDraftPreview>();
 const previewError = ref("");
 const actorLabels: Record<string, string> = { human: "人工会话", data: "数据专家", maintenance: "运维专家" };
 const draftPages = computed(() => roleWorkspaces
-  .filter(({ path }) => draftPreview.value?.permissions.includes(pagePermission(path, true)))
+  .filter(({ path }) => !!draftPreview.value && roleHasPage(draftPreview.value.permissions, path))
   .map(({ label }) => label));
 const removedPages = computed(() => roleWorkspaces
-  .filter(({ path }) => draftPreview.value?.before?.permissions.includes(pagePermission(path, true)) &&
-    !draftPreview.value?.permissions.includes(pagePermission(path, true)))
+  .filter(({ path }) => !!draftPreview.value?.before && roleHasPage(draftPreview.value.before.permissions, path) &&
+    !roleHasPage(draftPreview.value.permissions, path))
   .map(({ label }) => label));
 function removedResources(actor: string) {
   const before = draftPreview.value?.before?.actors[actor]?.resources ?? [];
@@ -791,6 +807,7 @@ const draftGrants = computed(() => {
   const draft = modal.value;
   if (draft?.kind !== "user" || !draft.enabled || !activeSession.value?.granularAccess) return undefined;
   const grants = draft.entries.filter((item) => item.roleId && item.scope).map(toGrant);
+  if (draft.create && !grants.length && assignableRoles.value.some(role => role.id === "basic_user")) grants.push({ roleId: "basic_user" });
   if (draft.username === "admin") grants.push({ roleId: "administrator" });
   return { username: draft.create ? "" : draft.username, grants };
 });
@@ -1117,7 +1134,7 @@ function openCreator() {
       name: "",
       enabled: true,
       password: "",
-      entries: [],
+      entries: assignableRoles.value.some(role => role.id === "basic_user") ? [{ roleId: "basic_user", scope: "platform" }] : [],
     };
   } else if (tab.value === "groups") {
     modal.value = { kind: "group", create: true, id: "", name: "" };
@@ -1285,6 +1302,10 @@ details[open] > summary .el-icon { transform: rotate(180deg); }
 .manual-permission { margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 450; }
 .role-sections, .scope-device-list, .drawer-section { min-width: 0; }
 .role-permission-head strong { font-size: 15px; }
+.role-permission-section[open] > summary { color: var(--accent); }
+.drawer-cap-row > div:first-child { min-width: 0; }
+.drawer-cap-row :deep(.el-switch) { flex-shrink: 0; }
+.role-permission-head span { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .preview-pages p { margin: 8px 0 0; line-height: 1.7; }
 .scope-crypto {
   border-top: 1px solid var(--border);
@@ -1707,13 +1728,13 @@ details[open] > summary .el-icon { transform: rotate(180deg); }
   gap: 6px;
   height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 580;
+  font-weight: 560;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: var(--specular-card);

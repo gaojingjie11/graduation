@@ -1,6 +1,8 @@
 import type { AgentConversation } from '../../api/thesis/agent';
 
 export interface ContextReference {
+  kind?: 'trend' | 'order' | 'device';
+  pair?: string[];
   label: string;
   spec: string;
   alertId?: string;
@@ -9,6 +11,7 @@ export interface ContextReference {
 
 export interface ComposerDraft {
   text: string;
+  suggested: boolean;
   deviceCode: string;
   context?: ContextReference;
 }

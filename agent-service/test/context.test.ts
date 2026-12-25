@@ -70,3 +70,15 @@ test('a change analysis cannot accept a one-point historical query', () => {
   assert.equal(requiredEvidenceTool(task, context), undefined);
   assert.deepEqual(completionIssues(task, '压力变化见 [E2]，历史见 [H1E1]', context), []);
 });
+
+test('bulky historical readings retain last observations without raw points or hidden fields',()=>{
+  const t=turn(1);
+  t.evidence[0].data={kind:'history',deviceCode:'RHF-01',metric:'temperature',lastValue:1147,unit:'°C',
+    firstBreach:{time:'2026-11-01T00:00:00Z',internal:'hidden'},series:[99],extra:'x'.repeat(900)};
+  const result=conversationContext([t]);
+  assert.match(result.text,/1147/);
+  assert.match(result.text,/2026-11-01/);
+  assert.doesNotMatch(result.text,/hidden|series|extra/);
+  Object.assign(t.evidence[0].data as object,{redacted:true});
+  assert.doesNotMatch(conversationContext([t]).text,/1147/);
+});

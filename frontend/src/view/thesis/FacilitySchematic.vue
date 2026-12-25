@@ -124,7 +124,7 @@
         tabindex="0"
         role="button"
         :aria-pressed="interactive ? selectedCode === node.device.code : undefined"
-        :aria-label="`${node.device.name} ${(node.device.updatedAt ? statusText[node.device.status] : '无采样')} ${primaryReading(node.device)}`"
+        :aria-label="`${node.device.name} ${(node.device.previewOnly ? '仅展示' : node.device.updatedAt ? statusText[node.device.status] : '无采样')} ${primaryReading(node.device)}`"
         @click="open(node.device.code)"
         @keydown.enter.prevent="open(node.device.code)"
         @keydown.space.prevent="open(node.device.code)"
@@ -195,7 +195,7 @@
         <!-- Bottom primary metric readout & status -->
         <text :x="node.x + 12" :y="node.y + node.h - 11" class="node-metric">{{ primaryReading(node.device) }}</text>
         <text :x="node.x + node.w - 10" :y="node.y + node.h - 11" text-anchor="end" class="node-status">
-          {{ (node.device.updatedAt ? statusText[node.device.status] : '无采样') }}
+          {{ (node.device.previewOnly ? '仅展示' : node.device.updatedAt ? statusText[node.device.status] : '无采样') }}
         </text>
       </g>
     </svg>

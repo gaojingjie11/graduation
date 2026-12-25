@@ -1,0 +1,59 @@
+import type { Task } from './store.js';
+
+export type ConversationIntent = 'hello' | 'thanks' | 'capabilities' | 'apply' | 'approval' |
+  'accounts' | 'audit' | 'keys' | 'concept' | 'question_history';
+
+// Only complete, standalone questions qualify. A greeting before a business
+// request, an attachment, or a reference to a previous turn must not swallow it.
+export function conversationIntent(task: Task): ConversationIntent | undefined {
+  if (task.alertId || task.benchmarkScheme || task.prompt.includes('【工况') || task.prompt.length > 120) return;
+  const text = task.prompt.trim().replace(/[\s。？！!?.，,~～]+$/u, '').replace(/\s+/gu, '');
+  if (/^(?:你好[啊呀]?|您好|在吗|嗨|哈喽|早上好|晚上好|hi|hello)$/iu.test(text)) return 'hello';
+  if (/^(?:谢谢你?|谢啦|多谢|辛苦了|明白了|好的|收到|thanks)$/iu.test(text)) return 'thanks';
+  const question = text.replace(/^(?:你好|您好|嗨)[，,！!]?/u, '').replace(/^(?:请问|请|麻烦)[，,]?/u, '');
+  if (/^(?:(?:在)?(?:这[段个]会话|这段对话|本次会话)(?:里|中)?)?我(?:之前|前面|刚才|都|对|还|曾经){0,3}(?:(?:向|跟|对)你)?(?:问过|问了|问)(?:你)?(?:些|过|了)?(?:什么|啥|哪些)(?:问题|东西)?(?:呢|吗)?(?:[，,。？?]你还记得吗)?$|^(?:请|帮我)?(?:列一下|列出|回顾|看看|复述)(?:我)?(?:之前|前面|在这[段个]会话里)?(?:问过|问了)的?(?:问题|什么)$/u.test(question)) return 'question_history';
+  const intro = question.replace(/^你是谁[，,？?。]+/u, '');
+  if (/^(?:你是谁|你有什么用|(?:简单)?介绍(?:一下|下)?你自己|(?:你|这个助手|这个平台|你们)?(?:都|主要)?(?:能|可以|会)(?:帮(?:助)?我)?(?:做|干|提供|处理|回答)?(?:些|点)?(?:什么|啥|哪些)(?:事[情]?|工作|问题|帮助|服务|功能)?|(?:你|平台|系统|这个平台|这个系统)(?:都)?有(?:什么|哪些|啥)功能|有什么功能|(?:你的)?功能介绍)[呢吗啊呀]?$/u.test(intro)) return 'capabilities';
+  if (/^(?:我)?(?:如何|怎么|在哪[里儿]?)(?:申请|开通)(?:设备|协查|查看设备|跨组协查)(?:数据)?权限$|^(?:我)?(?:如何|怎么|在哪[里儿]?)(?:发起|提交)?协查申请$/u.test(question)) return 'apply';
+  if (/^(?:谁(?:可以|能|有权|负责)|我(?:可以|能|有权)|(?:怎么|如何|在哪[里儿]?))(?:审批|批准|审核)(?:协查|权限)(?:申请)?[吗呢]?$|^协查申请(?:由谁|谁来|在哪[里儿]?)(?:审批|审核)$/u.test(question)) return 'approval';
+  if (/[，,。？！!?；;]|刚才|上一轮|上次|顺便|同时|然后|以及|再帮|并且|这台|该设备|这条/u.test(question)) return;
+  if (/^(?:管理员)?(?:如何|怎么|在哪[里儿]?)(?:给(?:用户|账号|新用户))?(?:管理账号|配置角色|分配角色|分配设备权限|配置设备权限|授权|修改用户权限)$/u.test(question)) return 'accounts';
+  if (/^(?:(?:帮我|请|我想|我能|如何|怎么|在哪[里儿]?)?(?:查看|查一下|查查|查|看一下|看看|看|导出)?(?:今天|昨天|最近|本周|今日)?的?(?:访问|解密|权限)?审计(?:日志|记录|明细)?(?:在哪[里儿]?|怎么查|吗)?)$/u.test(question)) return 'audit';
+  if (/^(?:如何|怎么|在哪[里儿]?)(?:查|查看|看)(?:密钥签发记录|密钥签发|加密策略|加密凭证)$/u.test(question)) return 'keys';
+  if (task.deviceCode || /原因|导致|怎么回事|故障|异常|读数|数值|状态|结果|结论|建议|上轮|之前|下一步|数据|编号|权限|账号|密码|哪些|最近|实际|最新|末次|多少|昨晚|上周|该[炉泵]|号炉|号机|号风机|目前|实时|当前|现在|昨天|今天|历史|我|平台|系统里|现场|工况|记录|规程|手册|查[询看]|帮我|刚刚|本厂|这[个次]|它|他|[0-9]/u.test(question)) return;
+  if (/^(?:什么是[\p{L}]{2,22}|[\p{L}]{2,22}(?:是什么|是做什么的|的原理是什么|有什么作用|有什么区别|有何区别|是什么意思|的工作原理|是怎么工作的))$/u.test(question)) return 'concept';
+}
+
+export function helpAnswer(intent: Exclude<ConversationIntent, 'concept' | 'question_history'>, permissions: string[]) {
+  const analysis = permissions.includes('analysis.use');
+  const manage = permissions.includes('access.manage');
+  switch (intent) {
+    case 'hello': return '你好，我是热轧智维助手。你想了解什么？';
+    case 'thanks': return '好的，随时可以继续问我。';
+    case 'capabilities': {
+      if (!analysis) return '我可以解释热轧工艺、设备原理，也能帮你整理文字。查询设备数据前，请先在「运维协同 → 协查申请」申请权限。';
+      const examples = ['解释设备原理'];
+      if (permissions.includes('telemetry.read')) examples.push('对比采样趋势');
+      if (permissions.includes('alarms.read')) examples.push('核对告警并整理排查建议');
+      if (permissions.includes('workorder.read')) examples.push('核对检修工单');
+      if (manage) examples.push('查看待审批的协查申请');
+      return '我是热轧智维助手，可以帮你' + examples.join('、') + '。具体能查哪些数据，取决于每台设备的授权。\n\n' +
+        (manage ? '你可以问「有哪些待审批的协查申请？」或「我能分析哪些设备？」' : '你可以先问「我能分析哪些设备？」');
+    }
+    case 'apply': return permissions.includes('access.request') || permissions.includes('access.request.self') || manage
+      ? '打开「运维协同 → 协查申请」，点击「发起协查申请」，选择设备或设备组、所需角色，填写原因后提交。管理员批准后生效。'
+      : '当前账号没有发起协查申请的权限，请联系系统管理员。';
+    case 'approval': return manage
+      ? '你有审批权限。打开「运维协同 → 协查申请」，筛选「待审批」，核对申请的设备、角色和原因。'
+      : '协查申请由有系统管理权限的账号审批。当前账号没有审批权限。';
+    case 'accounts': return manage
+      ? '打开「安全与治理 → 系统管理 → 账号授权」，选择账号，为设备或设备组分配角色。可在「角色权限」查看每个角色允许的操作。'
+      : '当前账号没有系统管理权限，请联系系统管理员分配角色。';
+    case 'audit': return permissions.includes('audit.read')
+      ? '对话暂不支持直接查询审计记录。请在「安全与治理 → 审计与性能 → 访问审计」按账号、时间和访问主体筛选。'
+      : '当前账号没有访问审计的查看权限。';
+    case 'keys': return permissions.includes('security.read')
+      ? '打开「安全与治理 → 加密与凭证」查看加密策略和密钥签发记录。'
+      : '当前账号没有查看加密与凭证的权限。';
+  }
+}

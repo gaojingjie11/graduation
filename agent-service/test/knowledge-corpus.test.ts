@@ -70,3 +70,44 @@ test('published results never fall back to source files and respect exact grants
   assert.deepEqual((await run([1,2],false)).chunks,[]);
   assert.deepEqual((await run([1,2],true)).chunks.map(c=>c.id),['a#1']);
 });
+
+test('separate oral checks keep symptoms local and share only a common predicate',async()=>{
+  const published = await readChunks(resolve(serviceRoot,'knowledge'),false);
+  const checks: [string[],string,string[]][] = [
+    [['IDF-01','RHF-02'],'一号引风机和二号炉分别核查什么？',['general-inspection#4','general-inspection#3']],
+    [['IDF-01','RHF-02'],'一号引风机和二号炉的命令与反馈不一致，分别核查哪些信号？',['common-alert-checks#4','common-alert-checks#12']],
+    [['IDF-01','RHF-02'],'1号风机转不快，2号炉照常点检，分别看啥？',['common-alert-checks#3','general-inspection#3']],
+    [['IDF-01','IDF-02'],'一号风机掉速，二号风机例行检查，各自查哪些？',['common-alert-checks#3','general-inspection#5']],
+    [['IDF-01','IDF-02'],'一号风机和二号风机都掉速，分别咋查？',['common-alert-checks#3','common-alert-checks#5']],
+    [['RHF-01','RHF-02'],'二号炉日常点检，一号炉炉温太高，分开说说',['common-alert-checks#1','general-inspection#3']],
+    [['RLT-01','CLP-01'],'输送辊道跑慢了，供水泵水量下去了，分别咋查？',['common-alert-checks#6','common-alert-checks#10']],
+  ];
+  for (const [devices,question,expected] of checks) {
+    const access=Object.fromEntries(devices.map(code=>[code,basic]));
+    const search=()=>searchMaintenanceKnowledge('联锁核查',devices,access,question,published);
+    assert.deepEqual((await search()).chunks.slice(0,2).map(c=>c.id).sort(),expected.sort(),question);
+    delete access[devices[1]];
+    assert.deepEqual((await search()).chunks,[]);
+  }
+});
+
+test('manual fit evaluates authorized device chapters and rejects unsupported settings',async()=>{
+  const published=await readChunks(resolve(serviceRoot,'knowledge'),false);
+  const access={'RHF-02':basic,'IDF-01':basic};
+  const search=(q:string,source=published)=>searchMaintenanceKnowledge('联锁核查',Object.keys(access),access,q,source);
+  const question='一号风机和二号炉的命令与反馈不一致，分别按规程查哪些信号？';
+  const matched=await search(question);
+  assert.deepEqual(matched.chunks.map(c=>c.id).sort(),['common-alert-checks#12','common-alert-checks#4']);
+  assert.ok(matched.applicability?.every(item=>item.status==='专项匹配'));
+  const hidden=published.map(c=>c.id==='common-alert-checks#12'?{...c,level:2}:c);
+  const partial=await search(question,hidden);
+  assert.deepEqual(partial.chunks.map(c=>c.id),['common-alert-checks#4']);
+  assert.equal(partial.applicability?.find(f=>f.deviceCode==='RHF-02')?.status,'未找到适用章节');
+  assert.doesNotMatch(JSON.stringify(partial),/common-alert-checks#12|均热段超温/);
+  const mixed=await search('二号炉温度冲上去，一号风机反馈对不上，各自按规程怎么查？');
+  assert.deepEqual(mixed.chunks.slice(0,2).map(c=>c.id).sort(),['common-alert-checks#2','common-alert-checks#4']);
+  assert.ok(!mixed.chunks.some(c=>c.id==='common-alert-checks#12'));
+  const adjustment=await searchMaintenanceKnowledge('现场SOP',['RHF-02'],access,'按规程查下二号炉燃气阀门开度指令对不上，要改成多少？',published);
+  assert.deepEqual(adjustment.chunks,[]);
+  assert.match(adjustment.applicability?.[0].limitation??'',/现场调整值/);
+});

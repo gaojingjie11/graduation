@@ -19,12 +19,28 @@ const toolLabels: Record<string, string> = {
 const toolName = Object.keys(toolLabels).join('|');
 const internalTool = new RegExp('(?:调用[ \\t]*|委派[ \\t]*)?`?\\b(' + toolName + ')\\b`?', 'g');
 
+export function agentDisplayText(text: string) {
+  return text.replace(/\bpi[\s-]+agent[\s-]+core\b/gi, 'Agent core');
+}
+
 export function answerText(text: string, streaming = false) {
   // Keep the last identifier buffered until its end is known.
   if (streaming) text = text.replace(/[A-Za-z_][A-Za-z_0-9]*$/u, '');
-  return text
+  return agentDisplayText(text)
     .replace(/(?:调用|委派)\s*`?\bconsult_maintenance\b`?\s*(?:来)?(?:查阅|查询|查找|查)/g, '查阅现场规程，核对')
     .replace(internalTool, (_match, name: string) => toolLabels[name])
     .replace(/（(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)）/g, '')
     .replace(/(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)/g, '本次查询未能完成');
+}
+
+// Only turn standalone, verified reference groups into clickable citations.
+export function formatEvidenceReferences(text:string, evidence:readonly {id:string;data?:unknown}[]) {
+  const known = new Map(evidence.map(item=>[item.id,item.data]));
+  return text.replace(/\[((?:H\d+)?E\d+)[ \t]+([\w-]+#\d+)\]/g, (original,id:string,chapterId:string)=>{
+    const source = known.get(id) as {kind?:string;chunks?:{id?:string}[]} | undefined;
+    return source?.kind === 'knowledge' && source.chunks?.some(chapter=>chapter.id === chapterId) ? '['+id+']' : original;
+  }).replace(/[（(]((?:H\d+)?E\d+(?:[、，,]\s*(?:H\d+)?E\d+)*)[）)]/g, (original, group:string)=>{
+    const ids=group.split(/[、，,]\s*/);
+    return ids.every(id=>known.has(id)) ? ids.map(id=>'['+id+']').join(' ') : original;
+  });
 }

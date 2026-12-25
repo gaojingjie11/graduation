@@ -592,6 +592,7 @@ export function createSteelScene(host: HTMLElement, screenMode: boolean, pick: (
   const scratchEmissive = new T.Color();
 
   let hasRollingLine = false;
+  let demonstration = false;
   let deviceSnapshots = new Map<string, Device>();
 
   function updateSlabs(elapsedSec: number) {
@@ -801,7 +802,7 @@ export function createSteelScene(host: HTMLElement, screenMode: boolean, pick: (
     // Spin fan impellers proportional to live RPM
     for (const [code, rotor] of fanRotors) {
       const dev = deviceSnapshots.get(code);
-      const rpm = dev?.latest.rpm;
+      const rpm = demonstration ? 950 : dev?.latest.rpm;
       if (!rpm || !Number.isFinite(rpm) || rpm < 0) continue;
       const radPerSec = T.MathUtils.clamp((rpm / 1450) * 5.2, 0.9, 7.2);
       rotor.rotation.z -= radPerSec * dt;
@@ -1033,6 +1034,8 @@ export function createSteelScene(host: HTMLElement, screenMode: boolean, pick: (
   let didIntro = false;
   function update(devices: Device[], code: string) {
     deviceSnapshots = new Map(devices.map((d) => [d.code, d]));
+    // Demonstration motion is independent of telemetry and does not populate any readings.
+    demonstration = devices.length > 0 && devices.every(device => device.previewOnly);
 
     const id = devices.map((d) => d.code).join(",");
     const rebuilt = id !== signature;
@@ -1164,15 +1167,15 @@ export function createSteelScene(host: HTMLElement, screenMode: boolean, pick: (
     }
 
     const flow = deviceSnapshots.get("CLP-01")?.latest.flow ?? 0;
-    waterVeilMat.visible = Number.isFinite(flow) && flow > 0;
+    waterVeilMat.visible = demonstration || (Number.isFinite(flow) && flow > 0);
     const speed = deviceSnapshots.get("FM-01")?.latest.speed ?? 0;
     hasRollingLine = ["RLT-01", "RM-01", "FM-01", "CLP-01"].every((c) => groups.has(c)) &&
-      Number.isFinite(speed) && speed > 0;
+      (demonstration || Number.isFinite(speed) && speed > 0);
     for (const d of devices) {
       const windows = hearthWindows.get(d.code);
       const light = hearthLights.get(d.code);
       if (light && windows) {
-        light.visible = windows.visible = Number.isFinite(d.latest.temperature);
+        light.visible = windows.visible = demonstration || Number.isFinite(d.latest.temperature);
       }
       const lamp = beacon.get(d.code),
         label = labels.get(d.code);
@@ -1184,7 +1187,7 @@ export function createSteelScene(host: HTMLElement, screenMode: boolean, pick: (
       if (label) {
         label.dataset.state = stateKey;
         label.style.setProperty("--lamp", color);
-        label.title = `${d.name} · ${hasData ? statusText[d.status] : "无采样"}`;
+        label.title = `${d.name} · ${d.previewOnly ? "仅展示" : hasData ? statusText[d.status] : "无采样"}`;
         const readingEl = label.querySelector(".pin-reading");
         if (readingEl) {
           const reading = hasData && primary ? `${formatValue(d.latest[primary.key])} ${primary.unit}` : "";

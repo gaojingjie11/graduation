@@ -17,6 +17,8 @@
       />
     </div>
 
+    <span v-if="preview && !overview.devices.length" class="preview-badge">工艺示意 · 未接入授权数据</span>
+
     <!-- Single Clean Right-Side Equipment Inspector (Smooth 1fr/0fr + Explicit Width Interpolation) -->
     <aside
       v-if="device"
@@ -35,7 +37,7 @@
           <span class="state-dot" :class="readingState" aria-hidden="true" />
           <code class="mono">{{ device.code }}</code>
           <span v-if="readingState !== 'normal'" class="state-text" :class="readingState">
-            {{ readingState === "missing" ? "无采样" : statusText[readingState] }}
+            {{ device.previewOnly ? "仅展示" : readingState === "missing" ? "无采样" : statusText[readingState] }}
           </span>
         </div>
         <button
@@ -54,7 +56,8 @@
           <h2>{{ device.name }}</h2>
           <p v-if="currentReading && point" class="reading-source">末次工况 · {{ formatDate(point.time) }}</p>
 
-          <div class="measurements" aria-label="焦点时刻读数">
+          <p v-if="device.previewOnly" class="preview-hint">工艺模型展示，尚无该设备的数据访问权限。</p>
+          <div v-else class="measurements" aria-label="焦点时刻读数">
             <button
               v-for="m in device.metrics"
               :key="m.key"
@@ -88,14 +91,16 @@
 
           <div class="inspector-links">
             <RouterLink v-if="context" :to="{ path: '/dataCenter', query: context }">趋势</RouterLink>
+            <button v-else type="button" class="restricted-link" @click="denyDeviceAction('趋势')">趋势</button>
             <RouterLink v-if="deviceAllows(device, permission.analysis)" class="ai-link" :to="aiTarget">AI 诊断</RouterLink>
+            <button v-else type="button" class="restricted-link ai-link" @click="denyDeviceAction('AI 诊断')">AI 诊断</button>
           </div>
         </div>
       </div>
     </aside>
 
     <!-- Slimmed Bottom Waveform Scrubber -->
-    <footer v-if="times.length || processStages.length > 1 || hasReadableHistory" class="time-dock glass-island" aria-label="产线时间轴">
+    <footer v-if="times.length || processStages.length > 1 || hasReadableHistory" class="time-dock glass-island" :class="{ 'preview-dock': preview && !overview.devices.length }" :aria-label="preview && !overview.devices.length ? '工序定位' : '产线时间轴'">
       <div v-if="times.length || processStages.length > 1" class="dock-row">
         <button
           v-if="times.length > 1"
@@ -168,9 +173,11 @@
 
 <script setup lang="ts">
 import { ArrowRight } from "@element-plus/icons-vue";
+import { ElMessage } from "element-plus";
+import "element-plus/es/components/message/style/css";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { deviceAllows, getHistory, permission, type Overview, type Point } from "../../api/thesis";
+import { deviceAllows, getHistory, permission, type Device, type LinePreview, type Overview, type Point } from "../../api/thesis";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import { formatDate, formatValue, statusText } from "../thesis/format";
 import { sampleStatus, isMetricBreached, thresholdLabel } from "../thesis/metrics";
@@ -178,7 +185,7 @@ import WorkshopMap from "./WorkshopMap.vue";
 
 const route = useRoute(),
   router = useRouter();
-const props = defineProps<{ overview: Overview }>();
+const props = defineProps<{ overview: Overview; preview?: LinePreview }>();
 const mapRef = ref<InstanceType<typeof WorkshopMap>>();
 const inspectorCollapsed = ref(false);
 
@@ -200,8 +207,16 @@ const sequence = [
   { label: "精轧", codes: ["FM-01"] },
   { label: "冷却", codes: ["CLP-01"] },
 ];
+const sceneDevices = computed<Device[]>(() => {
+  const authorized = new Map(props.overview.devices.map(device => [device.code, device]));
+  const models = (props.preview?.devices ?? []).map(model => authorized.get(model.code) ?? {
+    ...model, previewOnly: true, permissions: [], metrics: [], latest: {}, updatedAt: "", status: "normal" as const,
+  });
+  const modeled = new Set(models.map(device => device.code));
+  return [...models, ...props.overview.devices.filter(device => !modeled.has(device.code))];
+});
 const processStages = computed(() => {
-  const allowed = new Set(props.overview.devices.map((d) => d.code));
+  const allowed = new Set(sceneDevices.value.map((d) => d.code));
   return sequence
     .map((s) => ({ ...s, codes: s.codes.filter((id) => allowed.has(id)) }))
     .filter((s) => s.codes.length);
@@ -235,7 +250,7 @@ function togglePlayback() {
 }
 onBeforeUnmount(pausePlayback);
 
-const device = computed(() => props.overview.devices.find((d) => d.code === code.value));
+const device = computed(() => sceneDevices.value.find((d) => d.code === code.value));
 const metric = computed(() => device.value?.metrics.find((m) => m.key === metricKey.value));
 const timestamp = computed(() => times.value[index.value]);
 const time = computed(() => (timestamp.value === undefined ? "" : new Date(timestamp.value).toISOString()));
@@ -265,7 +280,7 @@ const incidents = computed(() =>
   props.overview.alerts.filter((a) => records.value.get(a.deviceCode)?.has(Date.parse(a.occurredAt))),
 );
 const framed = computed(() =>
-  props.overview.devices.map((d) => {
+  sceneDevices.value.map((d) => {
     if (!deviceAllows(d, permission.telemetry) || timestamp.value === undefined || !records.value.has(d.code)) return d;
     const sample = sampleFor(d);
     return {
@@ -285,7 +300,7 @@ const breachDetail = computed(() => {
 });
 
 function chooseDevice(value: string) {
-  const found = props.overview.devices.find((d) => d.code === value);
+  const found = sceneDevices.value.find((d) => d.code === value);
   if (!found) return;
   code.value = value;
   if (!found.metrics.some((m) => m.key === metricKey.value)) metricKey.value = found.metrics[0]?.key ?? "";
@@ -325,6 +340,9 @@ const context = computed(() => {
     to: new Date(to).toISOString(),
   };
 });
+function denyDeviceAction(action: string) {
+  ElMessage.warning(`当前账号没有 ${device.value?.code ?? ""} 的${action}权限，可在运维协同申请授权。`);
+}
 const aiTarget = computed(() => {
   const c = context.value;
   if (!c?.at || !metric.value) return {
@@ -336,6 +354,7 @@ const aiTarget = computed(() => {
     query: {
       device: code.value,
       draft: "1",
+      origin: "trend",
       ctxLabel: `${c.code} · ${metric.value.name} · ${formatDate(c.at).slice(5)}`,
       ctxSpec: `请查询${device.value?.name}（${c.code}）的${metric.value.name}，采样窗口 ${c.from} 至 ${c.to}，关注 ${c.at} 的读数`,
       prompt: "说明该时刻前后的越限情况并列出待核查原因",
@@ -381,14 +400,14 @@ watch(
 );
 
 watch(
-  [() => props.overview, retry],
-  async ([ov, attempt], _previous, cleanup) => {
+  [() => props.overview, sceneDevices, retry],
+  async ([ov, displayDevices, attempt], _previous, cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
     loading.value = true;
     const previousTime = timestamp.value;
-    if (!ov.devices.some((d) => d.code === code.value)) {
-      chooseDevice(ov.devices.find((d) => d.code === route.query.code)?.code ?? ov.devices[0]?.code ?? "");
+    if (!displayDevices.some((d) => d.code === code.value)) {
+      chooseDevice(displayDevices.find((d) => d.code === route.query.code)?.code ?? displayDevices[0]?.code ?? "");
       const linkedMetric = device.value?.metrics.find((m) => m.key === route.query.metric);
       if (linkedMetric) metricKey.value = linkedMetric.key;
     }
@@ -641,7 +660,7 @@ watch(
   gap: 6px;
   margin-top: 9px;
 }
-.inspector-links a {
+.inspector-links a, .inspector-links .restricted-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -654,16 +673,16 @@ watch(
   font-weight: 580;
   transition: border-color 150ms, background-color 150ms, color 150ms;
 }
-.inspector-links a:hover {
+.inspector-links a:hover, .inspector-links .restricted-link:hover {
   border-color: var(--accent);
   color: var(--accent);
 }
-.inspector-links a.ai-link {
+.inspector-links .ai-link {
   border-color: var(--action);
   background: var(--action);
   color: #ffffff;
 }
-.inspector-links a.ai-link:hover {
+.inspector-links .ai-link:hover {
   background: var(--action-hover);
 }
 
@@ -680,6 +699,8 @@ watch(
   border-radius: 13px;
   font-size: 12px;
 }
+
+.time-dock.preview-dock { width: max-content; max-width: calc(100% - 32px); }
 
 .dock-row {
   display: flex;
@@ -849,10 +870,19 @@ watch(
 
 @media (max-width: 720px) {
   .stage-pills { display: none; }
+  .preview-dock .stage-pills { display: flex; flex-wrap: wrap; }
   .measurements { grid-template-columns: 1fr; }
   .time-dock { padding: 8px 10px; }
   .dock-row { gap: 7px; flex-wrap: wrap; }
   .trace { min-width: 54px; }
   .incident-select { max-width: 108px; min-width: 0; }
 }
+.preview-badge {
+  position: absolute; left: 16px; bottom: 16px; z-index: 2;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--muted); font-size: 12px; pointer-events: none;
+}
+@media (max-width: 760px) { .preview-badge { left: 12px; bottom: auto; top: 100px; } }
+.preview-hint { margin: 8px 0 16px; color: var(--muted); line-height: 1.6; font-size: 13px; }
+.inspector-links .restricted-link { font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 </style>

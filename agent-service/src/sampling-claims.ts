@@ -141,6 +141,10 @@ export function samplingClaimIssues(text:string, records:Evidence[], cadence:num
     s.from && s.to && s.sampleCount && Date.parse(s.to)-Date.parse(s.from) > s.sampleCount * cadence * 60000);
   const positive = text.split(/[。！？；，\n]/).filter(part => !/不能|无法|不可|不足以|难以|尚未|未能|未证明|不代表|不构成|不能据此/.test(part));
   const histories = cited.flatMap(sources).filter(row => typeof row.sampleCount === 'number');
+  if (histories.length && histories.every(row=>row.coverage?.gapCount===0) &&
+      positive.some(part=>!/(?:若|如果|假如|假设|如有|是否|检查|核对|可能|避免|防止)/.test(part) &&
+        /(?:采样|数据|时窗|窗口|时段)(?:也|仍|存在|有|出现|发生|存在部分|有部分)缺测/.test(part)))
+    issues.add('所引采样窗口均无缺测，请区分未提供的信号与已采集通道中的缺测');
   if (histories.length && histories.every(row => row.sampleCount! < 2) &&
       positive.some(part => /(?:转速|温度|压力|电流|流量|趋势|数值|读数).{0,6}(?:上升|下降|升高|降低|回升|走低)/.test(part)))
     issues.add('每个通道不足两个观测点，无法判断变化方向');

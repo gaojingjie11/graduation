@@ -6,7 +6,7 @@
     </div>
 
     <div v-else-if="overview" class="spatial-stage">
-      <LineAtlas :overview="overview" />
+      <LineAtlas :overview="overview" :preview="preview" />
     </div>
   </div>
 </template>
@@ -14,17 +14,18 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import LineAtlas from "./LineAtlas.vue";
-import { errorMessage, getOverview } from "../../api/thesis";
-import type { Overview } from "../../api/thesis";
+import { errorMessage, getLinePreview, getOverview, hasPermission, pagePermission, permission } from "../../api/thesis";
+import type { LinePreview, Overview } from "../../api/thesis";
 
 const overview = ref<Overview>();
+const preview = ref<LinePreview>();
 const busy = ref(false);
 const error = ref("");
 
 let poll: ReturnType<typeof setInterval> | undefined;
 let refreshing = false;
 async function refreshOverview() {
-  if (document.hidden || refreshing || busy.value) return;
+  if (document.hidden || refreshing || busy.value || !hasPermission(pagePermission("/homePage"))) return;
   refreshing = true;
   try {
     const next = await getOverview(true);
@@ -40,7 +41,16 @@ async function load(force = false) {
   busy.value = true;
   error.value = "";
   try {
-    overview.value = await getOverview(force);
+    const [data, model] = await Promise.all([
+      hasPermission(pagePermission("/homePage")) ? getOverview(force) : Promise.resolve(undefined),
+      hasPermission(permission.linePreview) ? getLinePreview() : Promise.resolve(undefined),
+    ]);
+    preview.value = model;
+    // Static catalog is kept separate from actual device and telemetry responses.
+    overview.value = data ?? (model ? {
+      workshop: model.workshop, start: "", end: "", sampleMinutes: 0,
+      sampleCount: 0, deviceCount: 0, normalCount: 0, alertCount: 0, devices: [], alerts: [],
+    } : undefined);
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {

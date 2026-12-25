@@ -13,7 +13,7 @@ type manualCatalog interface {
 	ManualCatalog(thesis.Dataset) ([]thesis.ManualEntry, error)
 }
 
-func (a *api) searchPublishedManuals(c *gin.Context, codes []string) {
+func (a *api) searchPublishedManuals(c *gin.Context, codes []string, chapterScope string) {
 	access := currentAccess(c)
 	for i, code := range codes {
 		if slices.Contains(codes[:i], code) {
@@ -35,7 +35,10 @@ func (a *api) searchPublishedManuals(c *gin.Context, codes []string) {
 		vaultError(c, err)
 		return
 	}
-	chunks := make([]thesis.ManualChunk, 0)
+	// The catalog exposes only scope metadata. Authorize the complete request
+	// before narrowing it, so the selector can never grant access.
+	candidates := make([]thesis.ManualEntry, 0)
+	covered := make(map[string]bool, len(codes))
 	locked, numeric, required := 0, 0, 0
 	for _, entry := range entries {
 		scope := entry.Devices
@@ -54,6 +57,27 @@ func (a *api) searchPublishedManuals(c *gin.Context, codes []string) {
 		}
 		if entry.Telemetry && slices.ContainsFunc(scope, func(code string) bool { return !access.Allows(code, thesis.ReadTelemetry) }) {
 			numeric++
+			continue
+		}
+		if chapterScope == "individual" && len(entry.Devices) > 1 {
+			continue
+		}
+		candidates = append(candidates, entry)
+		for _, code := range entry.Devices {
+			covered[code] = true
+		}
+	}
+	// Keep the general handbook when any requested device lacks a readable
+	// dedicated chapter, including after a handbook is disabled.
+	skipGeneral := (chapterScope == "equipment" || chapterScope == "individual") && len(covered) == len(codes)
+	// General workflow questions need no device-specific text. Fall back to
+	// the authorized catalog if the general handbook is unavailable.
+	generalOnly := chapterScope == "general" && slices.ContainsFunc(candidates, func(entry thesis.ManualEntry) bool {
+		return len(entry.Devices) == 0
+	})
+	chunks := make([]thesis.ManualChunk, 0, len(candidates))
+	for _, entry := range candidates {
+		if (skipGeneral && len(entry.Devices) == 0) || (generalOnly && len(entry.Devices) != 0) {
 			continue
 		}
 		// Any failure after preauthorization is an error, never a partial success.

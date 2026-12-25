@@ -561,6 +561,9 @@ h1, h2, h3, p { margin: 0; }
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* Element Plus measures autosize using a hidden textarea appended to body.
+     Even a short transition makes the first measurement use the old padding. */
+  body > textarea { transition: none !important; }
 }
 @media print {
   body { background: #ffffff !important; }
@@ -651,11 +654,17 @@ h1, h2, h3, p { margin: 0; }
   max-width: calc(100vw - 28px);
   max-height: calc(100dvh - 36px);
   flex-direction: column;
-  padding: clamp(14px, 3vw, 22px);
+  padding: clamp(16px, 3vw, 22px);
   box-shadow: var(--specular-card), var(--floating-shadow);
   background: var(--surface);
 }
-.el-overlay .el-message-box { display: inline-flex; }
+.el-overlay .el-message-box {
+  --el-messagebox-width: 440px;
+  display: inline-flex;
+  max-width: min(var(--el-messagebox-width), calc(100vw - 28px));
+}
+.el-message-box .el-message-box__headerbtn { top: 10px; right: 10px; }
+.el-message-box .el-textarea__inner { min-height: 92px; resize: vertical; }
 .el-overlay .el-dialog { display: flex; margin-block: min(12vh, 10dvh) 18px; max-height: calc(90dvh - 18px); }
 .el-message-box .el-message-box__content, .el-dialog .el-dialog__body {
   min-height: 0;

@@ -28,8 +28,8 @@ func OpenLoginSessions(ctx context.Context) (*LoginSessions, error) {
 	}
 	store := &LoginSessions{client: redis.NewClient(&redis.Options{
 		Addr: addr, Password: os.Getenv("THESIS_REDIS_PASSWORD"),
-		DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
-		MaxRetries: -1,
+		DialTimeout: time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
+		MaxRetries: 2, ConnMaxIdleTime: 5 * time.Minute,
 	})}
 	if err := store.client.Ping(ctx).Err(); err != nil {
 		_ = store.Close()

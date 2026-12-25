@@ -6,19 +6,20 @@ import { memoryState, recallMemory, updateMemory, archiveQuestion } from '../src
 import { conversationContext } from '../src/context.js';
 import { completionIssues } from '../src/runtime.js';
 import type { Task } from '../src/store.js';
-const model = { model: 'qwen-flash', api_key: 'not-used', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' };
+const model = { model: 'deepseek-v4.1-flash-1017', api_key: 'not-used', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' };
 const turn = (n: number): Task => ({ id: String(n), owner: 'owner-a', conversationId: 'conv-a', turn: n, prompt: `第${n}轮关注1号炉，回复简洁`,
   deviceCode: 'RHF-01', status: 'completed', model: 'test', result: '温度首次越限1253.9°C [E1]', error: '', events: [],
   evidence: [{ id: 'E1', actor: 'coordinator', tool: 'query_metric_history', title: '温度采样', source: '历史采样', summary: '温度首次越限1253.9°C', data: { metric: 'temperature', firstBreach: { value: 1253.9 }, series: [{ value: 1 }] } }],
   usage: { input: 0, output: 0 }, createdAt: '', updatedAt: '' });
 
-test('three reasoning levels send real distinct budgets, while mandatory tools never conflict with thinking', () => {
+test('DeepSeek 1017 sends distinct effort levels, while mandatory tools never conflict with thinking', () => {
   for (const level of ['low','medium','high'] as const) {
     const payload = reasoningPayload({ max_tokens: 1, reasoning_effort: 'high' }, model, level) as any;
-    assert.equal(payload.enable_thinking, true); assert.equal(payload.thinking_budget, reasoningProfiles[level].thinkingBudget);
-    assert.ok(!('reasoning_effort' in payload));
+    assert.equal(payload.enable_thinking, true); assert.equal(payload.reasoning_effort, {low:'low', medium:'high', high:'max'}[level]);
+    assert.equal(payload.max_tokens, 1);
+    assert.ok(!('thinking_budget' in payload));
     const forced = reasoningPayload(payload, model, level, 'query_metric_history') as any;
-    assert.equal(forced.enable_thinking, false); assert.ok(!('thinking_budget' in forced));
+    assert.equal(forced.enable_thinking, false); assert.equal(forced.reasoning_effort, undefined); assert.ok(!('thinking_budget' in forced));
     assert.equal(forced.tool_choice.function.name, 'query_metric_history');
   }
   assert.equal(isReasoningLevel('__proto__'), false); assert.equal(isReasoningLevel('ultra'), false);
@@ -33,7 +34,7 @@ test('a chat-only model receives no provider thinking parameters', () => {
 });
 
 test('DeepSeek maps the three analysis strengths and disables thinking for mandatory tools', () => {
-  const deepSeek = { ...model, model: 'deepseek-v4.1-flash' };
+  const deepSeek = { ...model, model: 'deepseek-v4.1-flash-1214' };
   for (const [level, effort] of [['low', 'low'], ['medium', 'high'], ['high', 'max']] as const) {
     const payload = reasoningPayload({}, deepSeek, level) as Record<string, unknown>;
     assert.equal(payload.enable_thinking, true);
@@ -83,57 +84,23 @@ test('archive summary batches four records and recall adds only retrieved eviden
   assert.ok(completionIssues(task,'无对应证据 [H2E1]',context,true).some(item=>item.includes('不存在')));
 });
 
-test('model catalog deduplicates presets, resolves allowed choices, rejects unknown IDs, and redacts keys', () => {
-  const base = { model: 'deepseek-v4.1-flash', api_key: 'sk-primary-secret', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' };
-  const catalog = buildAvailableModels(base, base, [
-    { id: 'custom-fast', label: '自定义高速模型', api_key: 'sk-custom-secret' },
-  ]);
-  assert.deepEqual(catalog.map((item) => item.id), ['deepseek-v4.1-flash', 'custom-fast', 'qwen-flash', 'qwen-plus', 'qwen3-max', 'deepseek-v3.2']);
-  assert.equal(catalog[0].isDefault, true);
-  assert.equal(thinkingMode(catalog[0].mainModel), 'effort');
-  assert.equal(thinkingMode(catalog[1].mainModel), 'none');
-  assert.equal(thinkingMode(catalog[2].mainModel), 'budget');
-  assert.equal(thinkingMode(catalog[4].mainModel), 'budget');
-  assert.equal(thinkingMode(catalog[5].mainModel), 'budget');
-
-  const cfg: Config = {
-    port: 8093,
-    industrialApiBaseUrl: 'http://127.0.0.1:8092/api/thesis',
-    postgres: {},
-    mainModel: base,
-    workerModel: base,
-    availableModels: catalog,
-  };
-  assert.equal(resolveModelOption(cfg)?.id, 'deepseek-v4.1-flash');
-  assert.equal(resolveModelOption(cfg, 'qwen-flash')?.id, 'qwen-flash');
-  assert.equal(resolveModelOption(cfg, 'gpt-nonexistent'), undefined);
+test('production models are allowlisted for selection, workers and same-endpoint fallback', () => {
+  const main = { ...model, model: 'retired', api_key: 'primary-key' };
+  const worker = { ...model, api_key: 'worker-key' };
+  const catalog = buildAvailableModels(main, worker);
+  const ids = ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1017'];
+  assert.deepEqual(catalog.map(item => item.id), ids);
+  assert.deepEqual(catalog.map(item => item.workerModel.model), ids);
+  assert.deepEqual(catalog.map(item => item.mainModel.model), ids);
+  assert.ok(catalog.every(item => thinkingMode(item.mainModel) === 'effort'));
+  const cfg: Config = { port: 8093, industrialApiBaseUrl: 'http://127.0.0.1:8092/api/thesis', postgres: {},
+    mainModel: catalog[0].mainModel, workerModel: catalog[0].workerModel, availableModels: catalog };
+  assert.equal(resolveModelOption(cfg)?.id, ids[0]);
+  assert.equal(resolveModelOption(cfg, ids[1])?.id, ids[1]);
+  assert.equal(resolveModelOption(cfg, 'retired'), undefined);
   assert.equal(resolveModelOption(cfg, '__proto__'), undefined);
-
-  const versioned = { ...base, model: 'deepseek-v4.1-flash-1017' };
-  const versionedConfig = { ...cfg, mainModel: versioned, workerModel: versioned,
-    availableModels: buildAvailableModels(versioned, versioned) };
-  assert.equal(resolveModelOption(versionedConfig)?.id, versioned.model);
-  assert.equal(resolveModelOption(versionedConfig, base.model)?.mainModel.model, versioned.model);
-  assert.equal(resolveModelOption(versionedConfig, base.model)?.workerModel.model, versioned.model);
-  assert.equal(thinkingMode(versioned), 'effort');
-  assert.ok(!versionedConfig.availableModels.some(item => item.id === base.model));
-  assert.equal(safeError(new Error('leak sk-custom-secret and sk-primary-secret'), cfg), 'leak [redacted] and [redacted]');
-});
-
-test('an OpenRouter model variant can be explicitly selected without changing the default provider', () => {
-  const id = 'baidu/ernie-5.5-flash-preview:free';
-  const variant = { id, base_url: 'https://openrouter.ai/api/v1', api_key: 'fixture-openrouter-key' };
-  const availableModels = buildAvailableModels(model, model, [variant, { ...variant, id: id + ':extra' }]);
-  const config: Config = {
-    port: 8093, industrialApiBaseUrl: 'http://127.0.0.1:8092/api/thesis',
-    postgres: {}, mainModel: model, workerModel: model, availableModels,
-  };
-  const selected = resolveModelOption(config, id);
-  assert.deepEqual(selected?.mainModel, { model: id, base_url: variant.base_url, api_key: variant.api_key });
-  assert.deepEqual(selected?.workerModel, selected?.mainModel);
-  assert.equal(resolveModelOption(config)?.id, model.model);
-  assert.equal(resolveModelOption(config, id + ':extra'), undefined);
-  assert.ok(selected);
-  assert.deepEqual(backupFor(config, selected.mainModel, 'coordinator'), model);
-  assert.notEqual(backupFor(config, model, 'coordinator')?.model, id);
+  assert.deepEqual(backupFor(cfg, cfg.workerModel, 'maintenance'), worker);
+  assert.equal(backupFor(cfg, { ...main, base_url: 'https://other.invalid' }, 'coordinator'), undefined);
+  assert.equal(buildAvailableModels(worker, worker)[0].id, ids[1]);
+  assert.equal(safeError(new Error('primary-key worker-key'), cfg), '[redacted] [redacted]');
 });

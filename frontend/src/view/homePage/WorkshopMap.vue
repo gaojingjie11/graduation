@@ -573,9 +573,15 @@ html.dark .workshop-map:not(.screen-map) {
 .map-chart :deep(.station-label.coupled:not(.selected)) {
   border-color: #6b95b8;
 }
-.map-chart :deep(.station-label.dimmed) {
-  opacity: 0.72;
+.map-chart :deep(.station-label:not(.expanded, .selected, .preview, :hover, :focus-visible, [data-state="critical"], [data-state="warning"])) {
+  box-shadow: none;
+  font-weight: 540;
+  background: color-mix(in srgb, var(--pill-bg) 85%, transparent);
 }
+.map-chart :deep(.station-label.dimmed:not(:hover, :focus-visible, .preview)) {
+  opacity: 0.68;
+}
+.map-chart :deep(.station-label:focus-visible) { z-index: 4; }
 .map-chart :deep(.station-label[data-state="critical"]),
 .map-chart :deep(.station-label[data-state="warning"]) {
   z-index: 2;

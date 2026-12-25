@@ -16,6 +16,7 @@ export interface Metric {
 }
 
 export interface Device {
+  previewOnly?: boolean;
   group?: { id: string; name: string };
   permissions?: string[];
   code: string;
@@ -104,6 +105,9 @@ export const permission = {
   alarms: "alarms.read",
   alarmClose: "alarms.manage",
   analysis: "analysis.use",
+  chat: "analysis.chat",
+  linePreview: "page.preview",
+  ownAccessRequest: "access.request.self",
   knowledge: "knowledge.read",
   knowledgeL2: "knowledge.l2",
   knowledgeL3: "knowledge.l3",
@@ -184,7 +188,7 @@ export async function logoutSession() {
 }
 
 request.interceptors.response.use(undefined, (error: unknown) => {
-  if (isAxiosError(error) && error.response?.status === 401 && error.config?.url !== "/login") {
+  if (isAxiosError(error) && error.response?.status === 401 && !["/login", "/login/sms", "/login/sms/code"].includes(error.config?.url ?? "")) {
     const token = readToken();
     if (token && error.config?.headers.Authorization === `Bearer ${token}`) {
       clearToken();
@@ -201,12 +205,46 @@ export function errorMessage(error: unknown): string {
   return "数据读取失败，请重试。";
 }
 
+export async function registerAccount(input: {
+  mobile: string; username: string; name: string; password: string;
+}) {
+  const response = await request.post<Response<{ username: string }>>("/registration", input);
+  return response.data.data;
+}
+
+export async function sendLoginSMS(account: string) {
+  const response = await request.post<Response<{ retryAfterSeconds: number; mobileMasked: string }>>("/login/sms/code", { account });
+  return response.data.data;
+}
+
+export async function loginBySMS(account: string, code: string) {
+  const response = await request.post<Response<{ token: string }>>("/login/sms", { account, code });
+  setLoginToken(response.data.data.token);
+}
+
+export async function sendMobileBindingCode(mobile: string) {
+  const response = await request.post<Response<{ retryAfterSeconds: number }>>("/profile/mobile/code", { mobile });
+  return response.data.data;
+}
+
+export async function bindMobile(mobile: string, code: string) {
+  const response = await request.put<Response<{ token: string }>>("/profile/mobile", { mobile, code });
+  const nextToken = response.data.data.token;
+  cache = createSessionCache(nextToken);
+  sessionStorage.setItem(sessionKey, nextToken);
+  await getSession(true);
+}
+
 export async function login(username: string, password: string) {
   const response = await request.post<Response<{ token: string }>>("/login", { username, password });
-  cache = createSessionCache(response.data.data.token);
+  setLoginToken(response.data.data.token);
+}
+
+function setLoginToken(token: string) {
+  cache = createSessionCache(token);
   activeSession.value = undefined;
   clearAvatar();
-  sessionStorage.setItem(sessionKey, response.data.data.token);
+  sessionStorage.setItem(sessionKey, token);
 }
 
 export function loadProfileAvatar(): Promise<void> {
@@ -329,6 +367,8 @@ export interface UserProfile {
   username: string;
   name: string;
   createdAt: string;
+  mobileMasked?: string;
+  mobileVerified?: boolean;
   permissions: string[];
   permissionCatalog: AccessPermission[];
   grants: ProfileGrant[];
@@ -403,6 +443,22 @@ const legacyPagePermissions: Record<string, string> = {
 };
 export const pagePermission = (path: string, granularAccess = activeSession.value?.granularAccess) =>
   (granularAccess ? pagePermissions : legacyPagePermissions)[path.split("/")[1]];
+
+export function canOpenPage(path: string, session = activeSession.value): boolean {
+  const required = pagePermission(path, session?.granularAccess);
+  if (!session) return false;
+  const allowed = session.permissions;
+  const surface = path.split("/")[1];
+  if (surface === "homePage" && allowed.includes(permission.linePreview)) return true;
+  if (surface === "agent" && allowed.includes(permission.chat)) return true;
+  return !required || allowed.includes(required);
+}
+
+export interface LinePreview {
+  workshop: string;
+  devices: Pick<Device, "code" | "name" | "type" | "area">[];
+}
+export const getLinePreview = () => get<LinePreview>("/line-preview");
 
 export const getSession = (force = false) => {
   const store = currentCache();

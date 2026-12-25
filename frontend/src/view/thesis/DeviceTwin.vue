@@ -110,13 +110,14 @@ const metricCards = computed(() => {
 const aiTarget = computed(() => {
   const current = device.value;
   if (!current) return "/agent";
+  const history = deviceAllows(current, permission.telemetry);
   return {
     path: "/agent",
     query: {
       device: current.code,
-      ctxLabel: `${current.code} · ${current.name} · 7 天全指标`,
-      ctxSpec: `设备 ${current.name}（${current.code}）在完整 7 天采样窗口内的全部监测指标与本机告警`,
-      prompt: "做完整健康评估，总结指标分布、越限时刻与核查重点",
+      ctxLabel: `${current.code} · ${current.name}`,
+      ctxSpec: `设备 ${current.name}（${current.code}），${history ? "近期可见采样" : "末次工况"}`,
+      prompt: history ? "分析设备近期运行状态，列出越限时刻和核查重点。" : "查看设备末次工况和异常指标。",
       draft: "1",
     },
   };

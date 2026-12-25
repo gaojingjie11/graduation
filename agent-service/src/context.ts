@@ -34,27 +34,53 @@ export function describeTurn(task: Task) {
   };
 }
 
-export function conversationContext(history: Task[]): ConversationContext {
-  const blocks: string[] = [], evidence: Evidence[] = [];
-  let remaining = SHORT_TERM_CHARACTERS;
-  const recent = history.filter(item => item.status === 'completed').slice(-SHORT_TERM_TURNS).reverse();
+export function conversationContext(history: Task[], maxCharacters = SHORT_TERM_CHARACTERS, limit = SHORT_TERM_TURNS) {
+  const entries: Array<{
+    turn: number; deviceCode:string; question:string; answer:string;
+    evidence: Pick<Evidence, 'id' | 'title' | 'summary' | 'data'>[];
+  }> = [];
+  const evidence: Evidence[] = [];
+  let remaining = Math.min(SHORT_TERM_CHARACTERS, maxCharacters);
+  const recent = history.filter(item => item.status === 'completed').slice(-limit).reverse();
   for (const task of recent) {
     const { turn, deviceCode, question, answer, evidence: sources } = describeTurn(task);
-    const budget = Math.floor(remaining / (recent.length - blocks.length));
-    const entry = { turn, deviceCode, question: question.slice(0, 420), answer: answer.slice(0, 680),
+    const budget = Math.floor(remaining / (recent.length - entries.length));
+    const entry = { turn, deviceCode, question: question.slice(0, Math.min(420, Math.floor(budget/5))),
+      answer: answer.slice(0, Math.min(680, Math.floor(budget/3))),
       evidence: [] as Pick<Evidence, 'id' | 'title' | 'summary' | 'data'>[] };
-    for (const { id, title, summary, data } of sources) {
-      const payload = JSON.stringify(data).length <= 640 ? data : { evidenceId: id };
+    // Prefer evidence cited by the answer over a large, incidental catalog.
+    const cited = new Set(answer.match(/\bH\d+E\d+\b/g) ?? []);
+    const priority = (source: Evidence) => (cited.has(source.id) ? 2 : 0) + Number(source.tool !== 'get_catalog');
+    for (const { id, title, summary, data } of [...sources].sort((a,b) => priority(b) - priority(a))) {
+      const payload = JSON.stringify(data).length <= 640 ? data : briefContextData(id,data);
       entry.evidence.push({ id, title: title.slice(0, 90), summary: summary.slice(0, 130), data: payload });
-      if (JSON.stringify(entry).length > budget) { entry.evidence.pop(); break; }
+      if (JSON.stringify(entry).length > budget) {
+        entry.evidence.at(-1)!.data = { evidenceId: id };
+        if (JSON.stringify(entry).length > budget) entry.evidence.pop();
+      }
     }
     const included = new Set(entry.evidence.map(item => item.id));
     entry.answer = entry.answer.replace(/\bH\d+E\d+\b/g, id => included.has(id) ? id : '（见原轮次）');
     const block = JSON.stringify(entry);
     if (block.length + 1 > remaining) break;
-    blocks.unshift(block);
+    entries.unshift(entry);
     evidence.unshift(...sources.filter(source => included.has(source.id)));
     remaining -= block.length + 1;
   }
-  return { text: blocks.join('\n'), evidence };
+  return { text: entries.map(item => JSON.stringify(item)).join('\n'), entries, evidence, usedTurns:entries.map(item => item.turn) };
+}
+
+// Keep traceable facts when the full statistical payload exceeds the turn budget.
+function briefContextData(id:string, data:unknown) {
+  if (!data || typeof data!=='object') return {evidenceId:id};
+  const source=data as Record<string,unknown>;
+  if (source.kind!=='history' || source.redacted) return {evidenceId:id};
+  const facts:Record<string,unknown>={evidenceId:id};
+  for (const key of ['deviceCode','metric','unit','from','to','sampleCount','lastValue','breachCount','threshold','thresholdDirection']) {
+    const value=source[key];
+    if (typeof value==='number' || (typeof value==='string' && value.length<=60)) facts[key]=value;
+  }
+  const first=source.firstBreach as {time?:unknown}|undefined;
+  if (typeof first?.time==='string' && first.time.length<=40) facts.firstBreach={time:first.time};
+  return facts;
 }

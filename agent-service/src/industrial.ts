@@ -69,8 +69,9 @@ export class IndustrialClient {
     return this.get<Record<string, unknown>>('/agent/diagnose/' + encodeURIComponent(code), params);
   }
   knowledgeAccess(codes: string[]) { return this.get<{devices: Record<string,AccessLevel>}>('/agent/knowledge-access', {devices: codes.join(',')}); }
-  searchVaultKnowledge(focus: string, codes: string[]) {
-    return this.get<Omit<KnowledgeResult,'chunks'> & {chunks:SearchChunk[]}>('/agent/knowledge/search', {focus, devices: codes.join(',')});
+  searchVaultKnowledge(focus: string, codes: string[], scope?: 'equipment' | 'individual' | 'general') {
+    return this.get<Omit<KnowledgeResult,'chunks'> & {chunks:SearchChunk[]}>('/agent/knowledge/search',
+      {focus, devices: codes.join(','), ...(scope ? {scope} : {})});
   }
   records(kind: string, deviceCode?: string) {
     return this.get<Record<string, unknown>[]>('/agent/records/' + encodeURIComponent(kind), deviceCode ? { deviceCode } : undefined);

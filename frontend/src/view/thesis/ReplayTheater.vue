@@ -431,7 +431,7 @@ const windowCorrelation = computed(() => {
 
 const scopeOption = computed<EChartsOption | undefined>(() => {
   const left = leftChannel.value;
-  if (!left || !timeline.value.length) return undefined;
+  if (!left || !timeline.value.length || !deviceAllows(left.device, permission.analysis)) return undefined;
   const right = rightChannel.value;
   const { start, end } = windowBounds.value;
   const leftSlice = (historyByCode.value[left.device.code] ?? []).slice(start, end + 1);
@@ -563,10 +563,12 @@ const aiTarget = computed(() => {
   const from = timeline.value[start];
   const to = timeline.value[end];
   const right = rightChannel.value;
+  if (right && !deviceAllows(right.device, permission.analysis)) return undefined;
   return {
     path: "/agent",
     query: {
-      ...(devices.value.length === 1 || !right || right.device.code === left.device.code ? { device: left.device.code } : {}),
+      origin: "trend",
+      ...(!right || right.device.code === left.device.code ? { device: left.device.code } : { pair: [left.device.code, right.device.code] }),
       ctxLabel: right
         ? `${left.device.code} × ${right.device.code} · ${formatDate(currentTime.value).slice(5)}`
         : `${left.device.code} · ${left.metric.name} · ${formatDate(currentTime.value).slice(5)}`,

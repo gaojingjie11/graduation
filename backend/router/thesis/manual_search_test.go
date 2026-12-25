@@ -128,6 +128,41 @@ func TestManualSearchDelegationAndGates(t *testing.T) {
 	store.auditError = data.ErrVaultRevision
 	check(path, token, "", 403)
 	store.auditError = nil
+	bearer, assertion := testDelegation(t, engine, token, "mixed", "maintenance")
+	scoped := "/agent" + path + "&scope="
+	check(scoped+"invalid", bearer, assertion, 400)
+	check("/agent"+path+",FM-01&scope=equipment", bearer, assertion, 403)
+	check(path+"&scope=equipment", token, "", 400)
+	// RHF-01 has no readable dedicated chapter yet. Retain the general one.
+	check(scoped+"equipment", bearer, assertion, 200)
+	vault.add(1, false, "RHF-01")
+	vault.add(1, false, "RHF-01", "IDF-01")
+	for _, tc := range []struct {
+		scope string
+		reads int
+	}{{"equipment", 3}, {"individual", 2}} {
+		vault.identities = nil
+		res := scopedRequest(engine, http.MethodGet, scoped+tc.scope, bearer, assertion)
+		if res.Code != http.StatusOK || len(vault.identities) != tc.reads ||
+			strings.Contains(res.Body.String(), `"id":"doc#1"`) ||
+			!strings.Contains(res.Body.String(), `"lockedTelemetryCount":1`) ||
+			!strings.Contains(res.Body.String(), `"lockedHighClearanceCount":1`) {
+			t.Fatalf("scope %q: status %d, reads %d", tc.scope, res.Code, len(vault.identities))
+		}
+	}
+	check(path+"&scope=general", token, "", 400)
+	vault.identities = nil
+	check("/agent"+path+",FM-01&scope=general", bearer, assertion, 403)
+	if len(vault.identities) != 0 {
+		t.Fatal("unauthorized general search decrypted chapters")
+	}
+	res := scopedRequest(engine, http.MethodGet, scoped+"general", bearer, assertion)
+	if res.Code != 200 || len(vault.identities) != 1 || !strings.Contains(res.Body.String(), `"id":"doc#1"`) {
+		t.Fatal("expected only general chapter")
+	}
+	store.auditError = data.ErrVaultRevision
+	check(scoped+"general", bearer, assertion, 403)
+	store.auditError = nil
 	vault.bodies[vault.entries[3].Ref().ID] = []byte("bad")
 	check(path, token, "", 502)
 }

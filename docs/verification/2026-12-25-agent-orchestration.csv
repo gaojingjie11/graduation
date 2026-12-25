@@ -1,0 +1,97 @@
+﻿批次,模型,账号,会话,轮次,问题,状态,场景通过,规程解密次数,整轮毫秒,并查阶段毫秒,模型请求次数,工具,调取轮次
+p3before,deepseek-v4.1-flash-1214,viewer,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,4199,531.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,deepseek-v4.1-flash-1214,admin,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,4749,614.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,admin,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,7274,515.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,viewer,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,8566,499.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,deepseek-v4.1-flash-1214,viewer,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,6457,,2,get_catalog,1
+p3before,deepseek-v4.1-flash-1214,viewer,0,3,查看 IDF-01 的工单,completed,1,0,25,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,viewer,0,4,那 RHF-02 呢？,completed,1,0,20,,0,query_platform_records,3
+p3before,deepseek-v4.1-flash-1214,viewer,0,5,我能分析哪些设备？,completed,1,0,21,,0,get_catalog,
+p3before,deepseek-v4.1-flash-1214,viewer,0,6,有哪些待审批的协查申请？,completed,1,0,18,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,admin,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,8302,,2,get_catalog,1
+p3before,deepseek-v4.1-flash-1214,admin,0,3,查看 IDF-01 的工单,completed,1,0,26,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,admin,0,4,那 RHF-02 呢？,completed,1,0,19,,0,query_platform_records,3
+p3before,deepseek-v4.1-flash-1214,admin,0,5,我能分析哪些设备？,completed,1,0,25,,0,get_catalog,
+p3before,deepseek-v4.1-flash-1214,admin,0,6,有哪些待审批的协查申请？,completed,1,0,23,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,viewer,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,2749,,1,recall_memory,1
+p3before,deepseek-v4.1-flash-1214,viewer,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,1134,,1,,3;4
+p3before,deepseek-v4.1-flash-1214,admin,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,2592,,1,recall_memory,1
+p3before,deepseek-v4.1-flash-1214,admin,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,1069,,1,,3;4
+p3before,deepseek-v4.1-flash-1214,viewer,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,2531,,1,recall_memory,1;2;3
+p3before,deepseek-v4.1-flash-1214,viewer,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,0,24,,0,,
+p3before,qwen4-max,viewer,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,8687,,2,get_catalog,1
+p3before,qwen4-max,viewer,0,3,查看 IDF-01 的工单,completed,1,0,19,,0,query_platform_records,
+p3before,qwen4-max,viewer,0,4,那 RHF-02 呢？,completed,1,0,16,,0,query_platform_records,3
+p3before,qwen4-max,viewer,0,5,我能分析哪些设备？,completed,1,0,13,,0,get_catalog,
+p3before,qwen4-max,viewer,0,6,有哪些待审批的协查申请？,completed,1,0,15,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,viewer,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,4,288,,0,search_knowledge,
+p3before,qwen4-max,admin,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,10785,,2,get_catalog,1
+p3before,qwen4-max,admin,0,3,查看 IDF-01 的工单,completed,1,0,27,,0,query_platform_records,
+p3before,qwen4-max,admin,0,4,那 RHF-02 呢？,completed,1,0,19,,0,query_platform_records,3
+p3before,qwen4-max,admin,0,5,我能分析哪些设备？,completed,1,0,21,,0,get_catalog,
+p3before,qwen4-max,admin,0,6,有哪些待审批的协查申请？,completed,1,0,21,,0,query_platform_records,
+p3before,deepseek-v4.1-flash-1214,admin,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,1973,,1,recall_memory,1;2;3
+p3before,qwen4-max,viewer,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,5893,,1,recall_memory,1
+p3before,deepseek-v4.1-flash-1214,viewer,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,5970,451.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,admin,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,6889,,1,recall_memory,1
+p3before,deepseek-v4.1-flash-1214,admin,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,13,6345,573.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,viewer,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,0,0,3354,,1,,3;4
+p3before,qwen4-max,admin,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,0,0,2302,,1,,3;4
+p3before,deepseek-v4.1-flash-1214,admin,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,7,5276,,2,get_catalog;search_knowledge,
+p3before,qwen4-max,viewer,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,3876,,1,recall_memory,1;2;3
+p3before,qwen4-max,viewer,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,0,19,,0,,
+p3before,qwen4-max,viewer,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,4,286,,0,search_knowledge,
+p3before,qwen4-max,admin,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,0,0,5337,,1,recall_memory,1;2;3
+p3before,deepseek-v4.1-flash-1214,admin,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,5779,507.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,viewer,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,9464,488.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,admin,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,13,10447,568.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3before,qwen4-max,admin,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,0,7,8072,,2,get_catalog;search_knowledge,
+p3before,qwen4-max,admin,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,11013,496.0,2,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,deepseek-v4.1-flash-1214,admin,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,4263,837.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,deepseek-v4.1-flash-1214,admin,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,10,,0,,1
+p3report,deepseek-v4.1-flash-1214,admin,0,3,查看 IDF-01 的工单,completed,1,0,22,,0,query_platform_records,
+p3report,deepseek-v4.1-flash-1214,admin,0,4,那 RHF-02 呢？,completed,1,0,16,,0,query_platform_records,3
+p3report,deepseek-v4.1-flash-1214,admin,0,5,我能分析哪些设备？,completed,1,0,20,,0,get_catalog,
+p3report,deepseek-v4.1-flash-1214,admin,0,6,有哪些待审批的协查申请？,completed,1,0,20,,0,query_platform_records,
+p3report,deepseek-v4.1-flash-1214,admin,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,15,,0,recall_memory,1
+p3report,deepseek-v4.1-flash-1214,admin,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,8,,0,,3;4
+p3report,deepseek-v4.1-flash-1214,admin,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,17,,0,recall_memory,1
+p3report,deepseek-v4.1-flash-1214,viewer,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,5830,838.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,deepseek-v4.1-flash-1214,viewer,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,7,,0,,1
+p3report,deepseek-v4.1-flash-1214,viewer,0,3,查看 IDF-01 的工单,completed,1,0,22,,0,query_platform_records,
+p3report,deepseek-v4.1-flash-1214,viewer,0,4,那 RHF-02 呢？,completed,1,0,17,,0,query_platform_records,3
+p3report,deepseek-v4.1-flash-1214,viewer,0,5,我能分析哪些设备？,completed,1,0,19,,0,get_catalog,
+p3report,deepseek-v4.1-flash-1214,viewer,0,6,有哪些待审批的协查申请？,completed,1,0,20,,0,query_platform_records,
+p3report,deepseek-v4.1-flash-1214,viewer,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,14,,0,recall_memory,1
+p3report,deepseek-v4.1-flash-1214,viewer,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,8,,0,,3;4
+p3report,deepseek-v4.1-flash-1214,viewer,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,11,,0,recall_memory,1
+p3report,deepseek-v4.1-flash-1214,viewer,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,0,17,,0,,
+p3report,deepseek-v4.1-flash-1214,viewer,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,4,274,,0,search_knowledge,
+p3report,qwen4-max,viewer,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,7594,845.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,qwen4-max,viewer,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,9,,0,,1
+p3report,qwen4-max,viewer,0,3,查看 IDF-01 的工单,completed,1,0,22,,0,query_platform_records,
+p3report,qwen4-max,viewer,0,4,那 RHF-02 呢？,completed,1,0,17,,0,query_platform_records,3
+p3report,qwen4-max,viewer,0,5,我能分析哪些设备？,completed,1,0,16,,0,get_catalog,
+p3report,qwen4-max,viewer,0,6,有哪些待审批的协查申请？,completed,1,0,19,,0,query_platform_records,
+p3report,qwen4-max,viewer,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,16,,0,recall_memory,1
+p3report,qwen4-max,viewer,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,8,,0,,3;4
+p3report,qwen4-max,viewer,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,17,,0,recall_memory,1
+p3report,qwen4-max,viewer,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,0,17,,0,,
+p3report,qwen4-max,admin,0,1,查一号风机和二号炉最近的转速和炉温，再按规程分别说下反馈对不上的排查步骤，引用依据。,completed,1,7,7830,853.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,qwen4-max,admin,0,2,刚才二号炉这部分，哪些还不能下结论？,completed,1,0,7,,0,,1
+p3report,qwen4-max,admin,0,3,查看 IDF-01 的工单,completed,1,0,18,,0,query_platform_records,
+p3report,qwen4-max,admin,0,4,那 RHF-02 呢？,completed,1,0,15,,0,query_platform_records,3
+p3report,qwen4-max,admin,0,5,我能分析哪些设备？,completed,1,0,15,,0,get_catalog,
+p3report,qwen4-max,admin,0,6,有哪些待审批的协查申请？,completed,1,0,18,,0,query_platform_records,
+p3report,qwen4-max,admin,0,7,只根据第1轮，我查了哪两台设备？分别有没有越限？请引用原证据。,completed,1,0,12,,0,recall_memory,1
+p3report,qwen4-max,admin,0,8,第3轮和第4轮我分别问了什么？不要重新查。,completed,1,0,8,,0,,3;4
+p3report,qwen4-max,admin,0,9,回到最开始那次，风机转速和二号炉温度的末值分别是多少？引用当时证据，不要重新查询。,completed,1,0,10,,0,recall_memory,1
+p3report,qwen4-max,viewer,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,4,279,,0,search_knowledge,
+p3report,deepseek-v4.1-flash-1214,admin,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,13,4366,355.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,deepseek-v4.1-flash-1214,viewer,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,4280,270.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,deepseek-v4.1-flash-1214,admin,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,7,3605,,1,get_catalog;search_knowledge,
+p3report,deepseek-v4.1-flash-1214,admin,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,3388,294.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,qwen4-max,viewer,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,9957,318.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,qwen4-max,admin,1,1,一号炉和一号引风机最近炉温和转速有没有越限？结合联锁规程分析原因，引用依据。,completed,1,13,10725,371.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,
+p3report,qwen4-max,admin,2,1,一号风机掉速，二号风机例行检查，各自按规程查哪些？,completed,1,7,6218,,1,get_catalog;search_knowledge,
+p3report,qwen4-max,admin,3,1,查二号炉和一号引风机最近的温度和转速，分别按规程核查反馈不一致，并说明哪些结论还不能确定。,completed,1,7,10394,311.0,1,get_catalog;search_knowledge;query_metric_history;query_metric_history,

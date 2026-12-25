@@ -105,3 +105,51 @@ export function replaySamplingSummary(evidence: readonly Evidence[]) {
     return `- **${label(item.title)}**。${detail ? detail+' ' : ''}[${item.id}]。`;
   }).filter(Boolean);
 }
+
+// Numeric claims for recent lookups come straight from the authorized
+// history receipts. Each row uses its own last observation, never the catalog date.
+export function recentReadings(evidence: readonly Evidence[], expected = 2) {
+  const rows = [];
+  const minute = (value: number) => new Date(value + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  const timestamp = (value: unknown) => typeof value === 'string' ? Date.parse(value) : NaN;
+  for (const item of evidence) {
+    if (item.actor !== 'data' || item.tool !== 'query_metric_history') continue;
+    const s = object(item.data);
+    const from = timestamp(s.from), to = timestamp(s.to);
+    const device = label(s.deviceCode);
+    if (s.kind !== 'history' || s.redacted === true || !number(s.lastValue) || !device ||
+        !Number.isFinite(from) || !Number.isFinite(to) || from > to) return;
+    const firstAt = timestamp(object(s.firstBreach).time);
+    const observedBreach = Number.isFinite(firstAt) && firstAt >= from && firstAt <= to;
+    const state = observedBreach ? '采到越限' : !number(s.threshold) ? '未提供监测阈值'
+      : s.breachCount === 0 ? '已采到的读数未越限' : '未核实越限情况';
+    const status = observedBreach ? '首次越限 ' + minute(firstAt) : state;
+    const coverage = object(s.coverage);
+    rows.push({
+      device, reference: item.id, firstAt: observedBreach ? firstAt : NaN,
+      requestedFrom: timestamp(coverage.requestedFrom ?? s.from),
+      requestedTo: timestamp(coverage.requestedTo ?? s.to),
+      text: '- **' + device + ' · ' + label(item.title) + '** [' + item.id + ']：' + minute(from) + ' 至 ' + minute(to) +
+        '，末值 ' + s.lastValue + ' ' + label(s.unit) + '，' + status + '。',
+      observation: { deviceCode: device, channel: label(item.title), evidenceId: item.id, state },
+    });
+  }
+  if (rows.length !== expected || (expected !== 1 && expected !== 2)) return;
+  const [left, right] = rows;
+  const sameWindow = right && left.requestedFrom === right.requestedFrom && left.requestedTo === right.requestedTo &&
+    left.requestedFrom < left.requestedTo;
+  let sequence = '';
+  if (sameWindow && left.device !== right.device && Number.isFinite(left.firstAt) && Number.isFinite(right.firstAt)) {
+    const refs = ' [' + left.reference + '][' + right.reference + ']。';
+    if (left.firstAt === right.firstAt) {
+      sequence = left.device + ' 与 ' + right.device + ' 在同一采样时刻首次越限' + refs;
+    } else {
+      const [earlier, later] = left.firstAt < right.firstAt ? [left, right] : [right, left];
+      sequence = earlier.device + ' 先采到越限，随后是 ' + later.device + '。观察到的先后关系仍需结合现场记录判断原因' + refs;
+    }
+  }
+  return {
+    text: ['**近期采样（UTC+8）**', rows.map(row => row.text).join('\n'), sequence].filter(Boolean).join('\n\n'),
+    observations: rows.map(row => row.observation),
+  };
+}

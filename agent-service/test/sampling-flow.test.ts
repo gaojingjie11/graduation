@@ -2,7 +2,7 @@ import { fanManuals } from './handbook-fixture.js';
 import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import { test } from 'node:test';
-import { buildAvailableModels, resolveModelOption, type Config } from '../src/config.js';
+import { resolveModelOption, type Config } from '../src/config.js';
 import { runTask } from '../src/runtime.js';
 import type { Task, TaskStore } from '../src/store.js';
 import { TaskAccessError } from '../src/task-access.js';
@@ -217,7 +217,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const origin = `http://127.0.0.1:${address.port}`;
-  const model = { model:'deepseek-v4.1-flash', api_key:'unused-local-key', base_url:origin + '/v1' };
+  const model = { model:'deepseek-v4.1-flash-1214', api_key:'unused-local-key', base_url:origin + '/v1' };
   const config: Config = { port:8093, postgres:{}, industrialApiBaseUrl:origin + '/api',
     mainModel:model, workerModel:model, availableModels:[] };
   const store = {save:async (_task: Task) => {}} as TaskStore;
@@ -326,7 +326,8 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.doesNotMatch(explicit.result,/。。|建议核查|采样覆盖（UTC/);
   assert.match(explicit.result,/低于 \*\*1000 rpm\*\* 下限/);
   assert.equal(requests,1);
-  assert.deepEqual(modes,[false]);
+  assert.deepEqual(modes,[true]);
+  assert.equal(explicit.modelRequests?.effort, 'high');
   assert.equal(drafts.length,2);
   assert.ok(drafts[1].startsWith(drafts[0]));
   assert.ok(explicit.result.startsWith(drafts[1]));
@@ -410,6 +411,18 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.deepEqual(reads,[]);
   assert.equal(requests,0);
   allowed = restrictedScope;
+
+  const pending = await run('有哪些待审批的协查申请？','');
+  assert.equal(pending.status,'completed',pending.error);
+  assert.match(pending.result,/没有待审批项/);
+  assert.deepEqual(recordReads,['access_requests']);
+  assert.equal(requests,0);
+  assert.deepEqual(reads,[]);
+  const access = await run('我能管哪些设备','');
+  assert.equal(access.status,'completed',access.error);
+  assert.match(access.result,/创建与处理工单/);
+  assert.deepEqual(access.evidence.map(e=>e.tool),['get_catalog']);
+  assert.equal(requests,0);
 
   const handoverPrompt = '核对最近的班次通报和我能看到的协查申请。分别列出记录要点和需要交接的事项，把交接要点写成三条供我查看。只读，不发布、不提交、也不生成审批提案。';
   replies = [{content:'1. 交接前核对风机状态 [E1]。\n2. 当前可见协查申请为零 [E2]。'}];
@@ -714,7 +727,9 @@ test('verified sampling is reused across tool rounds, survives throttling and su
   const model = { model: 'fixture-main', api_key: 'unused-local-key', base_url: origin + '/v1' };
   const config: Config = {
     port: 8093, industrialApiBaseUrl: origin + '/api', postgres: {}, mainModel: model, workerModel: model,
-    availableModels: buildAvailableModels(model, model, ['fixture-provider/flash:free', 'fixture-repeat', 'fixture-loop', 'fixture-bad-args', 'fixture-length', 'fixture-rate-limit', 'fixture-second-limit', 'fixture-bad-nav']),
+    availableModels: [model.model, 'fixture-provider/flash:free', 'fixture-repeat', 'fixture-loop', 'fixture-bad-args', 'fixture-length', 'fixture-rate-limit', 'fixture-second-limit', 'fixture-bad-nav'].map(id => ({
+      id, label:id, subtitle:'', mainModel:{...model, model:id}, workerModel:{...model, model:id}, isDefault:id === model.model,
+    })),
   };
   const store = { save: async (_task: Task) => {} } as TaskStore;
   async function run(modelId: string, history: Task[] = [], prompt = question, signal = new AbortController().signal,

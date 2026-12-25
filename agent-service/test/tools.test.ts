@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { HttpError, IndustrialClient, metricSummary } from '../src/industrial.js';
 import { industrialTools, maintenanceTools } from '../src/tools.js';
-import { searchMaintenanceKnowledge, searchScopedKnowledge } from '../src/knowledge.js';
+import { resolve } from 'node:path';
+import { serviceRoot } from '../src/config.js';
+import { readChunks, searchMaintenanceKnowledge, searchScopedKnowledge } from '../src/knowledge.js';
 
 test('history statistics use full samples and retain exact first breach', () => {
   const points = Array.from({ length: 2016 }, (_, index) => ({ time: new Date(1700000000000 + index * 300000).toISOString(), values: { value: index } }));
@@ -150,6 +152,38 @@ test('ranking uses decrypted candidates only after device and chapter authorizat
   assert.equal(api.vaultReads,2);
 });
 
+test('manual requests narrow connected equipment checks and preserve general shift procedures', async () => {
+  const chapters = await readChunks(resolve(serviceRoot, 'knowledge'), false);
+  const client = new IndustrialClient('http://127.0.0.1', 'Bearer fixture');
+  const scopes: (string | undefined)[] = [];
+  client.knowledgeAccess = async codes => ({
+    devices: Object.fromEntries(codes.map(code => [code, {level:3, groupId:'test', telemetry:true}])),
+  });
+  client.searchVaultKnowledge = async (_focus, codes, scope) => {
+    scopes.push(scope);
+    return {lockedHighClearanceCount:0, chunks:chapters.filter(c =>
+      c.devices.every(code=>codes.includes(code)) && (!scope || (scope==='general' ? !c.devices.length : c.devices.length>0)) &&
+      (scope !== 'individual' || c.devices.length===1))};
+  };
+  const tool = maintenanceTools(client)[0];
+  const search = async (deviceCodes:string[], query:string) => {
+    const result = await tool.execute('test', {deviceCodes,query,focus:'联锁核查'});
+    return (result.details as {chunks:{id:string}[]}).chunks.map(c=>c.id);
+  };
+  const pair = ['IDF-01','RHF-01'];
+  const joint = await search(pair, '一号引风机降速后，加热炉烟道静压变化怎么排查？');
+  assert.ok(joint.includes('furnace-flue-interlock#1'));
+  const separate = await search(['IDF-01','RHF-02'], '一号引风机转速低于下限，二号炉点检分别查什么？');
+  assert.deepEqual(separate.slice(0,2).sort(), ['common-alert-checks#3','general-inspection#3']);
+  const shift = await search(pair, '一号风机和一号炉还没查完怎么交班？');
+  assert.ok(shift.includes('operations-faq#6'));
+  await search(pair, '一号炉和二号炉温度对比');
+  await search(pair, '一号炉和一号风机的曲线断了怎么办？');
+  await search(pair,'一号风机掉速没查完怎么交班？');
+  await search(['IDF-01'],'一号风机掉速，二号风机例行检查，各自按规程查哪些？');
+  assert.deepEqual(scopes, ['equipment','individual','general',undefined,undefined,undefined,'individual']);
+});
+
 test('quantitative handbook sections require telemetry permission on every named device', async () => {
   const access = {
     'RHF-01':{level:3,groupId:'hsm1-production',telemetry:true},
@@ -198,4 +232,10 @@ test('the live BM25 path excludes the encrypted furnace handbook', async () => {
   const access = Object.fromEntries(codes.map(code => [code, {level:3,groupId:'test',telemetry:true}]));
   const result = await searchMaintenanceKnowledge('联锁核查', codes, access);
   assert.ok(!result.chunks.some(chunk => chunk.id.startsWith('furnace-flue-interlock#')));
+});
+
+test('only known reference groups become clickable evidence', async () => {
+  const {formatEvidenceReferences}=await import('../src/answer-text.js');
+  assert.equal(formatEvidenceReferences('见（E2、H1E1）（E2、E9）[E2]',[{id:'E2'},{id:'H1E1'}]),
+    '见[E2] [H1E1]（E2、E9）[E2]');
 });

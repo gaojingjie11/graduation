@@ -3,14 +3,14 @@ import type { Evidence, Task } from './store.js';
 
 const orderQuestion = /^(?:(?:并)?(?:说明|告诉我|说说))?(?:谁|哪台(?:设备)?)先越限$|^(?:(?:并)?(?:说明|告诉我|复述|说说))?(?:越限先后(?:顺序)?|首次越限的先后(?:顺序)?)$/u;
 const pointsQuestion = /^(?:(?:并)?(?:说明|给出|告诉我|统计))?(?:有效)?对齐(?:采样)?点数$/u;
-const trendQuestion = /^(?:并|再)?(?:给出|提供|附上|生成|给我)(?:同一(?:时间)?窗口的|同一时段的|同窗的|该时段的)?(?:双设备|双机)(?:对照|对比)?趋势(?:链接|入口)$/u;
+const trendQuestion = /^(?:有权限时|如有权限(?:时)?|如果有权限(?:的话)?)?(?:并|再)?(?:给出|提供|附上|生成|给我)(?:同一(?:时间)?窗口的|同一时段的|同窗的|该时段的)?(?:双设备|双机)?(?:对照|对比)?趋势(?:链接|入口)$/u;
 
 export function comparisonTrendRequest(task: Task) {
   const [target,...requests] = task.prompt.split(/[、，。；！？\r\n,;!?]+/u).map(clause=>clause.trim()).filter(Boolean);
   if (!/^(?:请|帮我|请帮我)?\s*(?:对比|比较|对照)/u.test(target ?? '') ||
       /然后|顺便|一并|并(?:查|解释|分析|说明|告诉|提供|生成)|再查|原因|影响|预测|是否恢复/u.test(target)) return;
   const known = [orderQuestion,pointsQuestion,trendQuestion,/^(?:只读|只查询|只做查询|只查询和导航|仅查询)$/u];
-  if (!known.slice(0,3).every(pattern=>requests.some(clause=>pattern.test(clause))) ||
+  if (!requests.some(clause=>trendQuestion.test(clause) || orderQuestion.test(clause)) ||
       requests.some(clause=>!known.some(pattern=>pattern.test(clause)))) return;
   const sampling = directSamplingTask({...task,prompt:target+' 的趋势'});
   const codes = explicitComparisonDevices(target);
@@ -19,10 +19,11 @@ export function comparisonTrendRequest(task: Task) {
   const {deviceCodes,metrics} = sampling;
   const channel = (deviceCode: string) => ({deviceCode,metric:metrics[deviceCodes.indexOf(deviceCode)]});
   const [left,right] = codes.map(channel);
-  return {left,right,from:sampling.from,to:sampling.to};
+  return {left,right,from:sampling.from,to:sampling.to,
+    ...(requests.some(clause=>trendQuestion.test(clause)) ? {} : {includeNavigation:false as const})};
 }
 
-function comparisonFollowUpQuestion(prompt: string) {
+export function comparisonFollowUpQuestion(prompt: string) {
   const parts = prompt.split(/[、，。；！？\r\n,;!?]+/u).map(clause=>clause.trim()).filter(Boolean)
     .map(clause=>clause.replace(/^(?:刚才|上一轮|前一轮|那)\s*/u,'').trim());
   const ordering = /^(?:请)?(?:用[两二2]句话)?(?:简单)?/u;
@@ -40,6 +41,13 @@ interface ComparisonChannel {
   deviceCode: string;
   metric: string;
   sampleCount?: number;
+  from?: string;
+  to?: string;
+  unit?: string;
+  firstValue?: number;
+  lastValue?: number;
+  minimum?: number;
+  maximum?: number;
   breachCount?: number;
   firstBreach?: {time?:string; value?:number} | null;
 }
@@ -138,4 +146,20 @@ export function comparisonAlignment({data,reference}: VerifiedComparison) {
   const coverage = typeof coveredMinutes==='number' && typeof missingMinutes==='number'
     ? `，共同覆盖 ${formatMinutes(coveredMinutes)} 分钟，缺测 ${formatMinutes(missingMinutes)} 分钟` : '';
   return `有效对齐 **${data.alignedSamples} 点**${coverage} [${reference}]。`;
+}
+
+
+export function comparisonTrends(pair: VerifiedComparison, labels: [string, string]) {
+  if (pair.data.redacted || pair.data.kind==='diagnostic') return '';
+  const lines = [pair.left,pair.right].flatMap((channel,index) => {
+    const {firstValue,lastValue,minimum,maximum,unit,from,to,sampleCount}=channel;
+    if (!sampleCount || firstValue === undefined || lastValue === undefined ||
+        minimum === undefined || maximum === undefined || ![firstValue,lastValue,minimum,maximum].every(Number.isFinite)) return [];
+    const validTime=from && to && Number.isFinite(Date.parse(from)) && Number.isFinite(Date.parse(to));
+    const time = validTime ? '（'+comparisonWindow(Date.parse(from),Date.parse(to))+'）' : '';
+    const values = (unit ? ' '+unit : '');
+    return ['- '+labels[index]+time+'，首末读数 '+firstValue+' → '+lastValue+values+
+      '，观测范围 '+minimum+'–'+maximum+values+' ['+pair.reference+']。'];
+  });
+  return lines.length ? '**各通道观测变化**\n\n'+lines.join('\n') : '';
 }

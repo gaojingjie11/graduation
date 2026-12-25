@@ -38,6 +38,7 @@
         :mention-labels="mentionLabels"
         :show-turn-badge="turns.length <= 1"
         @locate="emit('locate', $event)"
+        @navigate="emit('navigate', $event)"
         @retry="emit('retry')"
       />
     </div>
@@ -86,7 +87,7 @@
       :show-turn-badge="turns.length <= 1"
       @locate="emit('locate', $event)"
       @retry="emit('retry')"
-      @navigate="emit('update:modelValue', false)"
+      @navigate="emit('navigate', $event)"
     />
   </el-drawer>
 </template>
@@ -118,6 +119,7 @@ const emit = defineEmits<{
   "return-to-text": [];
   "switch-turn": [turn: AgentTask];
   locate: [id: string];
+  navigate: [id: string];
 }>();
 </script>
 

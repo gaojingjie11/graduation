@@ -163,7 +163,8 @@
             <el-icon><DocumentCopy /></el-icon>{{ copied ? '已复制' : '复制' }}
           </button>
           <span class="action-meta mono">
-            <span v-if="task.model" class="model-tag" :title="task.requestedModel ? `原选模型 ${task.requestedModel}` : undefined">
+            <span v-if="task.modelRequests?.total === 0" class="model-tag" title="本轮未调用模型">{{ evidenceCount ? '直接查证' : '直接回复' }}</span>
+            <span v-else-if="task.model" class="model-tag" :title="task.requestedModel ? `原选模型 ${task.requestedModel}` : undefined">
               {{ task.requestedModel ? '备用 · ' : '' }}{{ task.model }}
             </span>
             <time>{{ clock(task.createdAt) }}</time>
@@ -245,8 +246,8 @@ const completedHeadline = computed(() => {
   return props.task.status==='completed' && actors.length ? actors.join(' · ') : labels[props.task.status];
 });
 const protectedEvidence=computed(()=>{
-  const evidence=(props.task.evidence??[]).map(item=>item.data as {redacted?:boolean;lockedHighClearanceCount?:number} | undefined);
-  const restrictedSamples=evidence.some(item=>item?.redacted);
+  const evidence=(props.task.evidence??[]).map(item=>item.data as {kind?:string;redacted?:boolean;lockedHighClearanceCount?:number} | undefined);
+  const restrictedSamples=evidence.some(item=>item?.redacted && item.kind !== 'alarms');
   const locked=evidence.reduce((sum,item)=>sum+(item?.lockedHighClearanceCount??0),0);
   return [restrictedSamples?'部分诊断仅展示定性结果':'',locked?`${locked} 个规程章节受密级限制`:''].filter(Boolean).join(' · ');
 });
@@ -479,7 +480,7 @@ onBeforeUnmount(() => {
 .chain-chevron { font-size: 13px; color: var(--muted); transition: transform 0.18s ease; }
 
 /* Markdown Typography */
-.chat-markdown { color: var(--ink); font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.chat-markdown { color: var(--ink); font-size: 15px; line-height: 1.78; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .chat-markdown.streaming > :deep(:last-child:is(p,h1,h2,h3,h4,li,blockquote)::after),
 .chat-markdown.streaming:not(:has(> :last-child:is(p,h1,h2,h3,h4,li,blockquote)))::after {
   content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -2px;
@@ -488,7 +489,7 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(p) { margin: 0 0 12px; }
 .chat-markdown :deep(p:last-child) { margin-bottom: 0; }
 .chat-markdown :deep(.report-heading), .chat-markdown :deep(h1), .chat-markdown :deep(h2), .chat-markdown :deep(h3), .chat-markdown :deep(h4) {
-  color: var(--ink); font-size: 16px; line-height: 1.5; margin: 26px 0 9px; font-weight: 680;
+  color: var(--ink); font-size: 16px; line-height: 1.5; margin: 22px 0 8px; font-weight: 660;
 }
 .chat-markdown :deep([data-section]) { scroll-margin-top: 24px; }
 .chat-markdown :deep([data-section]:focus) { outline: none; color: var(--accent); }
@@ -499,7 +500,7 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(li > p) { margin-bottom: 6px; }
 .chat-markdown :deep(table tbody tr:hover) { background: var(--surface-raised); }
 .chat-markdown :deep(table :is(th, td):first-child) {
-  min-width: 100px; max-width: 38vw;
+  min-width: 88px; max-width: 38vw;
 }
 .chat-markdown :deep(h1:first-child), .chat-markdown :deep(h2:first-child), .chat-markdown :deep(h3:first-child) { margin-top: 2px; }
 .chat-markdown :deep(ul), .chat-markdown :deep(ol) { padding-left: 20px; margin: 8px 0 14px; }
@@ -509,7 +510,7 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(tbody td:first-child) { font-weight: 550; }
 .chat-markdown :deep(table) { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; font-size: 13.5px; line-height: 1.65; }
 .chat-markdown :deep(.reply-table:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.chat-markdown :deep(th), .chat-markdown :deep(td) { border-bottom: 1px solid var(--border); padding: 9px 12px; min-width: 108px; text-align: left; vertical-align: top; }
+.chat-markdown :deep(th), .chat-markdown :deep(td) { border-bottom: 1px solid var(--border); padding: 9px 12px; min-width: 94px; text-align: left; vertical-align: top; }
 .chat-markdown :deep(th) { background: var(--surface-raised); color: var(--ink); font-weight: 650; }
 .chat-markdown :deep(pre) { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 13px; line-height: 1.6; }
 .chat-markdown :deep(code) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(--inset); }
@@ -517,7 +518,7 @@ onBeforeUnmount(() => {
 .chat-markdown :deep(blockquote) { border-left: 3px solid var(--accent); margin: 12px 0; padding: 4px 0 4px 14px; color: var(--muted); background: var(--surface-raised); }
 .chat-markdown :deep(a) { color: var(--accent); }
 .chat-markdown :deep(.evidence-reference) {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 0 5px; margin: 0 2px;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 1px 5px; margin: 0 3px;
   font: 600 12px/1.5 ui-monospace, monospace; vertical-align: 1px; border-radius: 4px;
   border: 1px solid transparent; background: var(--accent-soft); color: var(--accent); text-decoration: none;
   transition: background 0.15s, border-color 0.15s, transform 0.12s;

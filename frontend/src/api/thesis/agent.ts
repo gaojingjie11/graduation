@@ -4,7 +4,7 @@ import { createRequest } from '../../utils/httpClient';
 import { readToken, clearToken } from './index';
 import { productText } from '../../utils/productText';
 export type ReasoningLevel = 'low' | 'medium' | 'high';
-export type ThinkingMode = 'effort' | 'budget' | 'none';
+export type ThinkingMode = 'effort' | 'none';
 export interface AgentModelOption {
   id: string;
   label: string;
@@ -34,8 +34,8 @@ export interface AgentTask {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; eventCount?: number; evidenceCount?: number;
   alertId?: string; alertReview?: boolean;
-  reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  reasoningLevel?: ReasoningLevel; modelRequests?: {total: number; thinking: number; effort?: string}; reasoningUsed?: boolean; thinkingActive?: boolean;
+  context?: { selectedTurns?: number[]; ordinary?: boolean; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TaskTimingBreakdown;
   model: string; requestedModel?: string; result: string; error: string; draft?: string;
   proposals?: string[]; navigation?: NavigationCard[];
@@ -57,7 +57,7 @@ export interface AgentStatus {
   mcp: string; database: string; knowledge: string; maxToolCalls: number; taskTimeoutSeconds: number;
   supportsThinking: boolean; username: string;
   availableModels?: AgentModelOption[];
-  reasoningProfiles: { value: ReasoningLevel; label: string; description: string; thinkingBudget: number }[];
+  reasoningProfiles: { value: ReasoningLevel; label: string; description: string }[];
 }
 function displayTask(task: AgentTask): AgentTask {
   return {
@@ -125,13 +125,17 @@ export const getConversationMemory = async (id: string, signal?: AbortSignal) =>
 };
 
 export type AgentStreamEvent = { type: 'snapshot'; task: AgentTask } | { type: 'draft'; text: string };
+export class AgentStreamError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 export async function streamAgentTask(id: string, signal: AbortSignal, onEvent: (event: AgentStreamEvent) => void) {
   const token = readToken();
   const response = await fetch(`/api/agent/tasks/${id}/stream`, { headers: { Authorization: `Bearer ${token ?? ''}` }, signal });
   if (!response.ok) {
     if (response.status === 401 && token === readToken()) { clearToken(); window.dispatchEvent(new Event('thesis-session-expired')); }
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.message || '无法连接消息流，请稍后重试');
+    throw new AgentStreamError(data.message || '无法连接消息流，请稍后重试', response.status);
   }
   if (!response.body) throw new Error('浏览器无法读取消息流');
   const reader = response.body.getReader();
@@ -149,6 +153,7 @@ export async function streamAgentTask(id: string, signal: AbortSignal, onEvent: 
         const text = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
         if (!text) continue;
         const data = JSON.parse(text);
+        if (kind === 'access_stopped') throw new AgentStreamError(data.message || '账号或授权已变更，任务已停止',403);
         if (kind === 'snapshot') onEvent({ type: 'snapshot', task: displayTask(data) });
         if (kind === 'draft') onEvent({ type: 'draft', text: productText(data.text) });
       }

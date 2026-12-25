@@ -140,10 +140,18 @@ def run_case(token: str, engine: str, question: tuple, trial: int, reasoning: st
 
 
 def provider_billing_failure(row: dict) -> bool:
-    return row.get("failureClass") == "provider_billing" or "Arrearage" in row.get("error", "")
+    """Exclude provider billing and quota failures from completed trial slots."""
+    if row.get("success"):
+        return False
+    if row.get("failureClass") in ("provider_billing", "provider_quota"):
+        return True
+    error = str(row.get("error") or "").casefold()
+    return any(marker in error for marker in (
+        "arrearage", "insufficient_quota", "free quota exhausted",
+    ))
 
 
-def save(out: Path, rows: list[dict], reasoning: str, repeats: int, stop_reason: str | None = None) -> None:
+def summarize(rows: list[dict]) -> list[dict]:
     groups = []
     for case, *_ in QUESTIONS:
         for scheme in ENGINES:
@@ -161,12 +169,19 @@ def save(out: Path, rows: list[dict], reasoning: str, repeats: int, stop_reason:
             groups.append({"series": "online", "variation": case, "scheme": scheme, "trials": len(usable),
                            "successes": len(good), "failures": len(usable) - len(good),
                            "providerFailures": len(samples) - len(usable), "metrics": metrics})
+    return groups
+
+
+def save(out: Path, rows: list[dict], reasoning: str, repeats: int, stop_reason: str | None = None,
+         *, environment: dict | None = None) -> None:
+    groups = summarize(rows)
+    metadata = {**(environment or {}), "reasoning": reasoning, "trialsPerSchemeAndQuestion": repeats}
     out.parent.mkdir(parents=True, exist_ok=True)
     for extension in ("json", "csv"):
         tmp = out.with_suffix("." + extension + ".part")
         if extension == "json":
             tmp.write_text(json.dumps({
-                "environment": {"reasoning": reasoning, "trialsPerSchemeAndQuestion": repeats},
+                "environment": metadata,
                 "stopReason": stop_reason, "groups": groups, "trials": rows}, ensure_ascii=False, indent=2) + "\n")
         else:
             columns = list(dict.fromkeys(key for row in rows for key in row))
@@ -192,6 +207,7 @@ def main() -> None:
     if "access.manage" not in request(8092, "/api/thesis/session", token)["permissions"]:
         raise PermissionError("evaluation requires an administrator session")
     records = []
+    environment = {}
     report = args.out.with_suffix(".json")
     if args.resume:
         saved = json.loads(report.read_text())
@@ -218,10 +234,12 @@ def main() -> None:
                     records.append(row)
                     print(trial, question[0], scheme, row["status"], row["success"], flush=True)
                     if provider_billing_failure(row):
-                        row["failureClass"] = "provider_billing"
-                        save(args.out, records, args.reasoning, args.repeats, "provider_billing")
-                        raise SystemExit("模型服务返回欠费限制，已保存现有测量")
-                    save(args.out, records, args.reasoning, args.repeats)
+                        if row.get("failureClass") not in ("provider_billing", "provider_quota"):
+                            row["failureClass"] = "provider_billing"
+                        save(args.out, records, args.reasoning, args.repeats, "provider_billing",
+                             environment=environment)
+                        raise SystemExit("模型服务返回计费或额度限制，已保存现有测量")
+                    save(args.out, records, args.reasoning, args.repeats, environment=environment)
     if not any(row["success"] for row in records):
         raise SystemExit(1)
 

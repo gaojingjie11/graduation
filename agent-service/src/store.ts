@@ -1,6 +1,7 @@
+import { agentDisplayText } from './answer-text.js';
 import { Pool, type PoolClient } from 'pg';
 import type { BenchmarkScheme, Config } from './config.js';
-import { memoryState, type ArchiveIndex, type ContextSeed, type ConversationMemory, type MemoryTurn } from './memory.js';
+import { memoryState, searchWords, type MemoryFilter, type ArchiveIndex, type ContextSeed, type ConversationMemory, type MemoryTurn } from './memory.js';
 import { SHORT_TERM_TURNS } from './context.js';
 import type { NavigationCard } from './coordinator-tools.js';
 import type { ReasoningLevel } from './reasoning.js';
@@ -16,15 +17,25 @@ export interface TaskEvent {
 export interface Evidence { id: string; actor: Actor; tool: string; title: string; source: string; summary: string; url?: string; data: unknown }
 export interface Task {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
-  conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; thinkingBudget?: number; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; reasoningUsed?: boolean; thinkingActive?: boolean;
+  context?: { selectedTurns?: number[]; ordinary?: boolean; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TimingBreakdown;
+  modelRequests?: {total:number; thinking:number; effort?:string};
   benchmarkScheme?: BenchmarkScheme;
   alertId?: string; alertReview?: boolean;
   proposals?: string[]; navigation?: NavigationCard[];
   model: string; requestedModel?: string; result: string; error: string; events: TaskEvent[]; evidence: Evidence[]; actors?: Actor[];
   usage: { input: number; output: number }; createdAt: string; updatedAt: string;
 }
+// Normalize historical trace labels on read only, preserving prompts and stored records.
+function displayTask(task: Task) {
+  for (const event of task.events ?? []) {
+    event.title = agentDisplayText(event.title);
+    if (event.summary) event.summary = agentDisplayText(event.summary);
+  }
+  return task;
+}
+
 export interface Conversation {
   id: string; title: string; deviceCode: string; createdAt: string; updatedAt: string;
   turnCount: number; lastPrompt: string; lastStatus?: TaskStatus; deletedAt?: string; readOnly: boolean;
@@ -200,9 +211,9 @@ export class TaskStore {
       'actors',(SELECT COALESCE(jsonb_agg(DISTINCT e->>'actor'),'[]') FROM jsonb_array_elements(COALESCE(document->'events','[]')) e))`;
     const result = await this.database.query(`SELECT ${taskProjection(projection)} AS document FROM agent_tasks t
       WHERE conversation_id=$1 AND owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.deleted_at IS NULL) ORDER BY created_at ASC,id`, [id, owner]);
-    return result.rows.map((row) => row.document as Task);
+    return result.rows.map((row) => displayTask(row.document as Task));
   }
-  async createTurn(task: Task, accessTag: string): Promise<ContextSeed> {
+  async createTurn(task: Task, accessTag: string, loadHistory = true): Promise<ContextSeed> {
     const pool = this.database;
     const client = await pool.connect();
     let discardClient = false;
@@ -217,9 +228,9 @@ export class TaskStore {
       if (busy.rowCount) throw new HttpError(409, '当前会话正在回复，请等待完成或停止生成');
       const count = await client.query('SELECT COUNT(*)::int AS n FROM agent_tasks WHERE conversation_id=$1', [task.conversationId]);
       task.turn = count.rows[0].n + 1;
-      const history = await client.query(`SELECT ${taskProjection("document")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
+      const history = loadHistory ? await client.query(`SELECT ${taskProjection("document - 'events'")} AS document FROM agent_tasks t WHERE conversation_id=$1 AND owner=$2
         AND status='completed' ORDER BY (document->>'turn')::int DESC NULLS LAST, created_at DESC LIMIT $3`,
-        [task.conversationId, task.owner, SHORT_TERM_TURNS]);
+        [task.conversationId, task.owner, SHORT_TERM_TURNS]) : {rows: []};
       const recent = history.rows.map((row) => row.document as Task).reverse();
       let memory: ConversationMemory | undefined = conversation.rows[0].memory ?? undefined;
       let archive: ArchiveIndex | undefined;
@@ -258,12 +269,12 @@ export class TaskStore {
   }
   async find(id: string, owner: string, tags: string[]): Promise<Task | undefined> {
     const result = await this.database.query(`SELECT ${taskProjection('document')} AS document FROM agent_tasks t WHERE t.id=$1 AND t.owner=$2 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$2 AND c.access_tag=ANY($3::text[]) AND c.deleted_at IS NULL)`, [id, owner, tags]);
-    return result.rows[0]?.document;
+    return result.rows[0]?.document && displayTask(result.rows[0].document);
   }
   async list(owner: string, tags: string[]) {
     const result = await this.database.query(`SELECT ${taskProjection("document - 'events' - 'evidence' - 'result'")} AS document
       FROM agent_tasks t WHERE owner=$1 AND EXISTS(SELECT 1 FROM agent_conversations c WHERE c.id=t.conversation_id AND c.owner=$1 AND c.access_tag=ANY($2::text[]) AND c.deleted_at IS NULL) ORDER BY created_at DESC LIMIT 30`, [owner, tags]);
-    return result.rows.map((row) => row.document as Task);
+    return result.rows.map((row) => displayTask(row.document as Task));
   }
   async renameConversation(id: string, owner: string, tags: string[], rawTitle: string): Promise<Conversation> {
     const title = rawTitle.replace(/[\r\n\t]+/g, ' ').trim();
@@ -333,6 +344,42 @@ export class TaskStore {
       FROM agent_conversations c WHERE c.id=$1 AND c.owner=$2 AND c.access_tag=ANY($3::text[]) AND c.deleted_at IS NULL`, [id, owner, tags]);
     if (!result.rowCount) throw new HttpError(404, '未找到该账号的会话');
     return memoryState(result.rows[0].turns, result.rows[0].memory ?? undefined);
+  }
+  async previousQuestions(id: string, owner: string, accessTag: string, beforeTurn: number) {
+    const result = await this.database.query<{turn: number; question: string; total: number}>(`
+      SELECT (t.document->>'turn')::int AS turn,
+        LEFT(split_part(t.prompt, E'\\n\\n【工况：', 1), 400) AS question,
+        COUNT(*) OVER ()::int AS total
+      FROM agent_tasks t JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
+      WHERE c.id=$1 AND c.owner=$2 AND c.access_tag=$3 AND c.deleted_at IS NULL
+        AND (t.document->>'turn')::int < $4
+      ORDER BY (t.document->>'turn')::int DESC LIMIT 20`, [id, owner, accessTag, beforeTurn]);
+    return { total: result.rows[0]?.total ?? 0, questions: result.rows.reverse() };
+  }
+
+  // Return a bounded set of documents. Explicit recall and keyword search
+  // run inside the same owner, conversation and current authorization scope.
+  async recallTurns(id: string, owner: string, accessTag: string, through: number, filter: MemoryFilter): Promise<Task[]> {
+    const turns = filter.turns?.length ? filter.turns.slice(0,6) : null;
+    const words = turns ? [] : searchWords(filter.query ?? '').slice(0,32);
+    const result = await this.database.query(`WITH candidates AS (
+        SELECT t.id, (t.document->>'turn')::int AS n,
+          (SELECT count(*) FROM unnest($6::text[]) AS term WHERE
+            strpos(lower(concat_ws(' ',t.prompt,t.document->>'deviceCode',t.document->>'result')),term)>0) AS rank
+        FROM agent_tasks t JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
+        WHERE c.id=$1 AND c.owner=$2 AND c.access_tag=$3 AND c.deleted_at IS NULL AND t.status='completed'
+          AND (t.document->>'turn')::int <= $4
+          AND ($5::int[] IS NULL OR (t.document->>'turn')::int=ANY($5))
+      ), ranked AS (
+        SELECT *, row_number() OVER (ORDER BY n) AS pos FROM candidates
+      ), selected AS (
+        SELECT id,n FROM ranked
+        ORDER BY rank DESC, (cardinality($6::text[])=0 AND pos<=2) DESC, n DESC LIMIT 6
+      )
+      SELECT ${taskProjection("document - 'events'")} AS document
+      FROM selected JOIN agent_tasks t USING(id) ORDER BY n`,
+      [id,owner,accessTag,through,turns,words]);
+    return result.rows.map(row => row.document as Task);
   }
   async archiveTurns(id:string, owner:string, accessTag:string, throughTurn:number, afterTurn=0, limit?:number):Promise<Task[]> {
     const result=await this.database.query(`SELECT ${taskProjection("document - 'events'")} AS document FROM agent_tasks t

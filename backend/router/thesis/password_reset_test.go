@@ -43,10 +43,13 @@ func TestPasswordResetAllowsDirectLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Recreate the old schema and mark an account as requiring a password change.
+	// The v10 fixture predates the v14 platform role and grant-scope trigger.
 	if _, err := pool.Exec(ctx, `ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT false;
 		UPDATE users SET must_change_password=true WHERE username='operator';
 		ALTER TABLE access_audit_logs ADD COLUMN envelope_id TEXT NOT NULL;
+		DROP TRIGGER access_grant_scope_check ON access_grants;
+		DELETE FROM access_roles WHERE id='basic_user';
+		DELETE FROM access_permissions WHERE id IN ('page.preview','analysis.chat','access.request.self');
 		UPDATE access_state SET schema_version=10 WHERE singleton`); err != nil {
 		t.Fatal(err)
 	}

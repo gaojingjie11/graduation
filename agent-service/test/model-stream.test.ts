@@ -78,3 +78,50 @@ test('opening an empty text block still permits timeout fallback before the firs
   assert.deepEqual(events,['start','done']);
   assert.equal((await stream.result()).model,'backup');
 });
+
+
+test('an upstream stream that never acknowledges the deadline cannot hold the task open', { timeout: 1000 }, async () => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('本轮已到时限')), 25);
+  try {
+    const stream = guardedModelStream({
+      failed:reason=>failed('primary',reason),
+      run:()=>createAssistantMessageEventStream(),
+    },controller.signal,5000,async()=>assert.fail('deadline must not trigger fallback'));
+    const response = await stream.result();
+    assert.equal(response.stopReason,'error');
+    assert.equal(response.errorMessage,'本轮已到时限');
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test('cancellation interrupts a pending backup selection', {timeout:1000}, async () => {
+  const controller = new AbortController();
+  const selecting = Promise.withResolvers<void>();
+  const stream = guardedModelStream(stalls(),controller.signal,15,async () => {
+    selecting.resolve();
+    return new Promise(() => {});
+  });
+  await selecting.promise;
+  controller.abort(new Error('用户取消了任务'));
+  assert.equal((await stream.result()).errorMessage,'用户取消了任务');
+});
+
+test('empty text updates do not extend the idle limit after a partial reply', {timeout:1000}, async () => {
+  const primary = {
+    failed: (reason: string) => failed('primary',reason),
+    run: (signal: AbortSignal) => {
+      const stream = createAssistantMessageEventStream();
+      const partial = message('primary','初稿');
+      stream.push({type:'text_delta',contentIndex:0,delta:'初稿',partial});
+      const timer = setInterval(() => stream.push({type:'text_delta',contentIndex:0,delta:'',partial}),4);
+      signal.addEventListener('abort', () => clearInterval(timer), {once:true});
+      return stream;
+    },
+  };
+  const outer = AbortSignal.timeout(500);
+  const stream = guardedModelStream(primary,outer,25,async () => assert.fail('already received partial text'));
+  assert.equal((await stream.result()).errorMessage,'模型响应超时');
+  assert.equal(outer.aborted,false);
+});

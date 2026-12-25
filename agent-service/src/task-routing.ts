@@ -2,15 +2,21 @@ import { requestsStagedInvestigation } from './data-investigation.js';
 import type { DataTask } from './agent-contract.js';
 import { isLinkedWorkorderLookup, type alertReference } from './alert-review.js';
 import { comparisonTrendRequest, type comparisonFollowUp } from './comparison-review.js';
-import { canPrefetchRollingComparison, deviceMentions, directSamplingTask, explicitReplayReview, recentDeviceTarget, requestedRecordKinds } from './evidence-policy.js';
+import { explicitlyUsesPriorEvidence, canPrefetchRollingComparison, deviceMentions, directSamplingTask, explicitReplayReview, recentDeviceTarget, recentManualRead, requestedRecordKinds } from './evidence-policy.js';
 import { deviceWorkorderRequest, quickLookup, type QuickLookup } from './quick-lookup.js';
 import { semanticCandidate, semanticTimeFilter } from './semantic-routing.js';
 import type { Task } from './store.js';
+import { conversationIntent, type ConversationIntent } from './assistant-help.js';
 
 export type TaskRoute =
+  | {kind:'clarify_device'}
+  | {kind:'conversation'; intent:ConversationIntent}
   | {kind:'alert_review'; reference:NonNullable<ReturnType<typeof alertReference>>}
   | {kind:'alert_status'; reference:NonNullable<ReturnType<typeof alertReference>>}
   | {kind:'alert_advice'; reference:NonNullable<ReturnType<typeof alertReference>>}
+  | {kind:'permission_check'; devices:string[]; audit:boolean}
+  | {kind:'workorder_list'; devices:string[]}
+  | {kind:'notice_and_requests'; pendingOnly:boolean}
   | {kind:'workorder'; request:NonNullable<ReturnType<typeof deviceWorkorderRequest>>}
   | {kind:'quick_lookup'; lookup:QuickLookup}
   | {kind:'handover_records'}
@@ -62,6 +68,19 @@ function maintenanceDevice(question:string) {
   if (codes.length===1) return codes[0];
 }
 
+function businessReadRoute(question: string): TaskRoute | undefined {
+  const devices = [...new Set(deviceMentions(question).map(item=>item.code))];
+  const normalized = question.replace(/\s+/gu,'');
+  const deviceList = /^(?:请|帮我|麻烦)?(?:分别|逐台)?(?:核对|查一下|查|查看)(?:我对)?(?:[A-Z]{2,5}-\d{2}(?:、|和|与|及)?){1,5}的(?:工单和历史采样|历史采样和工单)权限(?:[，,](?:最后|再|并)?(?:告诉我|说明)(?:能不能|是否可以|能否)(?:用对话|在对话中)直接查(?:解密|访问)?审计)?[。？?]?(?:只(?:查|核对)权限(?:[，,](?:不要|不)查(?:具体)?记录)?[。]?)?$/iu;
+  if (devices.length && deviceList.test(normalized)) {
+    return {kind:'permission_check',devices,audit:/审计/u.test(question)};
+  }
+  const workorders = /^(?:请|帮我|麻烦)?(?:分别|逐台)(?:查一下|查|查看|查询|核对)(?:[A-Z]{2,5}-\d{2}(?:、|和|与|及)?){2,5}(?:这几台)?的(?:检修)?工单(?:[，,](?:分别|各自)?列出工单号(?:和|与|及)状态)?[。？?]?(?:查不到也要区分无权限和没有记录[。]?)?(?:(?:只读|不要建单)[。]?)*$/iu;
+  if (devices.length >= 2 && workorders.test(normalized)) return {kind:'workorder_list',devices};
+  if (/^(?:换个话题[。。，,])?(?:请|帮我)?(?:分别)?(?:列出|查看|核对|查一下)最近的?班次通报(?:和|及|与)(?:我能看到的|可见的)?(?:待审批)?(?:协查|权限)申请[。。，,；;]?(?:请?分别列出来[。。，,；;]?)?(?:有权限再说明下一步[。。，,；;]?)?(?:只读[。]?)?$/u.test(normalized)) {
+    return {kind:'notice_and_requests',pendingOnly:/待审批/u.test(question)};
+  }
+}
 export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute {
   if (context.readingArchive) return {kind:'planner'};
   if (context.alert) {
@@ -72,6 +91,9 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
   }
   if (context.followUpAlert) return {kind:'alert_advice',reference:context.followUpAlert};
   if (context.followUpComparison) return {kind:'comparison_follow_up',comparison:context.followUpComparison};
+  if (explicitlyUsesPriorEvidence(task.prompt)) return {kind:'planner'};
+  const intent = conversationIntent(task);
+  if (intent) return {kind:'conversation',intent};
   const [question, attachment] = task.prompt.split('\n\n【工况：',2);
   if (attachment) {
     if (task.benchmarkScheme) return {kind:'planner'};
@@ -86,6 +108,8 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
   }
 
   if (!task.benchmarkScheme) {
+    const business = businessReadRoute(question);
+    if (business) return business;
     const workorder = deviceWorkorderRequest(task.prompt);
     if (workorder) return {kind:'workorder',request:workorder};
     const maintenance = maintenanceDevice(question);
@@ -106,6 +130,8 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
     if (requestsStagedInvestigation(task)) return {kind:'planner'};
     if (canPrefetchRollingComparison(task)) return {kind:'prefetch',rolling:true};
   }
+  // A single-intent classifier cannot preserve both sampling and handbook obligations.
+  if (recentManualRead(question) || (/规程|手册|SOP/i.test(question) && deviceMentions(question).length>1)) return {kind:'planner'};
   const direct = directSamplingTask(task);
   if (direct) return {kind:'prefetch',query:direct,rolling:false};
   if (!task.benchmarkScheme && context.semanticEnabled && semanticCandidate(task.prompt)) {

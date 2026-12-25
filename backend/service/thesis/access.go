@@ -29,6 +29,7 @@ const (
 	ManageAccess     = "access.manage"
 
 	adminRole = "administrator"
+	basicRole = "basic_user"
 )
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
@@ -103,8 +104,10 @@ type ProfileGrant struct {
 }
 
 type AccountProfile struct {
-	Permissions []AccessPermission
-	Grants      []ProfileGrant
+	Permissions    []AccessPermission
+	Grants         []ProfileGrant
+	MobileMasked   string
+	MobileVerified bool
 }
 
 type DeviceAccess struct {
@@ -120,7 +123,7 @@ type Access struct {
 }
 
 func builtInRole(id string) bool {
-	return id == adminRole || id == "operator" || id == "viewer" || id == "chief_engineer"
+	return id == adminRole || id == basicRole || id == "operator" || id == "viewer" || id == "chief_engineer"
 }
 
 func (a Access) Allows(code string, action string) bool {
@@ -278,7 +281,7 @@ func (a *Accounts) Settings(ctx context.Context) (AccessSettings, error) {
 			SELECT r.role_scope,r.id,r.name,ARRAY(SELECT rp.permission_id FROM access_role_permissions rp
 				JOIN access_permissions p ON p.id=rp.permission_id
 				WHERE rp.role_id=r.id ORDER BY p.display_order), false
-			FROM access_roles r ORDER BY r.id`); err != nil {
+			FROM access_roles r ORDER BY CASE WHEN r.id='basic_user' THEN 1 ELSE 0 END, r.id`); err != nil {
 			return err
 		}
 		for i := range settings.Roles {
@@ -304,6 +307,11 @@ func (a *Accounts) Profile(ctx context.Context, username string) (AccountProfile
 	var profile AccountProfile
 	err := pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(LEFT(mobile,3) || '****' || RIGHT(mobile,4),''),
+			mobile_verified_at IS NOT NULL FROM users WHERE username=$1 AND enabled`, username).
+			Scan(&profile.MobileMasked, &profile.MobileVerified); err != nil {
+			return err
+		}
 		if profile.Permissions, err = collectAccessRows[AccessPermission](ctx, tx, `
 			SELECT id,name,description,scope FROM access_permissions WHERE id NOT IN ('assets.read','telemetry.read') ORDER BY display_order`); err != nil {
 			return err
@@ -409,7 +417,7 @@ func (a *Accounts) SaveRole(ctx context.Context, role AccessRole, create bool) e
 	if role.Scope == "" {
 		role.Scope = "device"
 	}
-	if !identifier.MatchString(role.ID) || role.ID == adminRole || !validName(role.Name) ||
+	if !identifier.MatchString(role.ID) || (role.ID == adminRole || role.ID == basicRole) || !validName(role.Name) ||
 		(role.Scope != "device" && role.Scope != "platform") {
 		return ErrInvalidAccess
 	}
@@ -475,6 +483,9 @@ func (a *Accounts) SaveUser(ctx context.Context, user AccessUser, password strin
 		if err != nil {
 			return err
 		}
+	}
+	if create && len(user.Grants) == 0 {
+		user.Grants = append(user.Grants, RoleGrant{RoleID: basicRole})
 	}
 	seen := make(map[RoleGrant]struct{}, len(user.Grants))
 	for _, grant := range user.Grants {

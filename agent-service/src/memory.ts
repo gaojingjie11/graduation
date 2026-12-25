@@ -1,5 +1,5 @@
 import type { Evidence, Task } from './store.js';
-import { describeTurn, SHORT_TERM_TURNS } from './context.js';
+import { conversationContext, describeTurn, SHORT_TERM_TURNS } from './context.js';
 
 export interface ConversationMemory { version: 1; throughTurn: number; summary: string; evidence: Evidence[]; sourceTurns: number; updatedAt: string }
 export interface ArchiveIndex { count: number; firstTurn: number; lastTurn: number; deviceCodes: string[]; pending: number }
@@ -43,7 +43,7 @@ export function updateMemory(previous: ConversationMemory | undefined, archive: 
     sourceTurns:(previous?.sourceTurns ?? 0)+archive.length, updatedAt:new Date().toISOString() };
 }
 
-function searchWords(value: string) {
+export function searchWords(value: string) {
   return [...new Set((value.toLowerCase().match(/[a-z0-9_-]+|[\u4e00-\u9fff]+/g) ?? []).flatMap(word =>
     /^[\u4e00-\u9fff]+$/.test(word) && word.length > 1
       ? Array.from({length:word.length-1},(_,i)=>word.slice(i,i+2)) : [word]))];
@@ -59,21 +59,41 @@ export function recallMemory(archive: Task[], memory: ConversationMemory | undef
       return {item,rank:words.filter(word=>corpus.includes(word)).length};
     }).filter(item=>item.rank>0).sort((left,right)=>right.rank-left.rank||left.item.turn-right.item.turn).map(item=>item.item)
     : [...source.slice(0,2),...source.slice(2).slice(-4)];
-  const turns = selected.slice(0,6).map(({evidence,...item})=>({
-    ...item, question:item.question.slice(0,350), answer:item.answer.slice(0,820), evidence:evidence.slice(0,4).map(briefSource),
-  }));
+  const turnsToRead = selected.slice(0,6).map(item => archive.find(turn => turn.turn === item.turn)!);
+  const context = conversationContext(turnsToRead, 8000, 6);
+  const turns = context.entries;
   const includeSummary = !requested.size && memory && (!words.length || words.some(word=>memory.summary.toLowerCase().includes(word)));
-  const summary = includeSummary ? { throughTurn:memory.throughTurn, text:memory.summary,
-    evidence:memory.evidence.slice(0,12).map(briefSource) } : undefined;
-  const references = new Map([...turns.flatMap(item=>item.evidence), ...summary?.evidence ?? []].map(e=>[e.id,e]));
+  const summary = includeSummary ? { throughTurn:memory.throughTurn, text:memory.summary.slice(-1800),
+    evidence:memory.evidence.filter(e => memory.summary.slice(-1800).includes('[' + e.id + ']')).slice(-12)
+      .map(e => ({ ...briefSource(e), data: { evidenceId:e.id } })) } : undefined;
+  const references = new Map([...(summary?.evidence ?? []), ...context.evidence].map(e=>[e.id,e]));
   const missing = [...requested].filter(number=>!turns.some(turn=>turn.turn===number));
   return { turns, summary, references:[...references.values()], missing, matchedTurnCount:selected.length };
 }
 
+function turnNumber(value: string) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits = '零一二三四五六七八九';
+  if (value.length === 1 && value !== '十') return digits.indexOf(value);
+  const parts = value.split('十');
+  if (parts.length !== 2) return -1;
+  return (parts[0] ? digits.indexOf(parts[0]) : 1) * 10 + digits.indexOf(parts[1]);
+}
+
+export function referencedTurns(prompt: string) {
+  const matches = prompt.matchAll(/第\s*(\d{1,8}|[一二三四五六七八九十]{1,3})\s*轮|\bH(\d{1,8})E\d+\b/gi);
+  return [...new Set(Array.from(matches, match => turnNumber(match[1] ?? match[2])).filter(n => n > 0))];
+}
+
 export function archiveQuestion(prompt: string, archive: ArchiveIndex) {
-  const explicit = [...prompt.matchAll(/第\s*(\d+)\s*轮|\bH(\d+)E\d+\b/gi)]
-    .map(match=>Number(match[1]??match[2])).filter(turn=>turn>=archive.firstTurn&&turn<=archive.lastTurn);
-  if (explicit.length) return {turns:[...new Set(explicit)].slice(0,6)};
-  if (/全会话|整个会话|整段对话|所有轮次|全部对话|最早|最开始|第一轮|第一条|早期|归档|开头/.test(prompt) &&
+  const explicit = referencedTurns(prompt).filter(turn=>turn>=archive.firstTurn&&turn<=archive.lastTurn);
+  if (explicit.length) return {turns:explicit.slice(0,6)};
+  if (firstQuestion(prompt)) return archive.firstTurn === 1 ? {turns:[1]} : undefined;
+  if (/全会话|整个会话|整段对话|所有轮次|全部对话|最早|最开始|第一条|早期|归档|开头/.test(prompt) &&
       /总结|回顾|回溯|对比|比较|说|提到|查|结果|结论|问题|证据|分析/.test(prompt)) return {};
+}
+
+export function firstQuestion(prompt:string) {
+  return /最开始那次|最早那次|第一次提问|最开始的问题|开头那次|第一条提问/.test(prompt) &&
+    !/全部|整段|所有|最后|对比|比较|每次|以来/.test(prompt);
 }

@@ -48,15 +48,25 @@ let chart: EChartsType | undefined;
 let observer: ResizeObserver | undefined;
 let frameId = 0;
 
+function renderVisibleChart() {
+  const host = element.value;
+  if (!host?.clientWidth || !host.clientHeight) return;
+  if (chart) {
+    chart.resize();
+    return;
+  }
+  chart = init(host);
+  chart.setOption(options.value);
+}
+
 onMounted(() => {
   if (!element.value) return;
-  chart = init(element.value);
-  chart.setOption(options.value);
+  renderVisibleChart();
   observer = new ResizeObserver(() => {
     if (frameId) cancelAnimationFrame(frameId);
     frameId = requestAnimationFrame(() => {
       frameId = 0;
-      chart?.resize();
+      renderVisibleChart();
     });
   });
   observer.observe(element.value);

@@ -334,7 +334,7 @@ def render_system_architecture():
     for x, title, sub in (
         (488, "主控调度", "意图路由与汇总"),
         (736, "数据智能体", "actor:data · 采样分析"),
-        (984, "运维智能体", "actor:maint · 规程检索"),
+        (984, "运维智能体", "actor:maintenance · 规程检索"),
     ):
         d.card(x, 90, 228, 54, title, sub, fill=ZONE_BG, edge=DASH, title_size=16.0, sub_size=13.2, lw=1.2, radius=6)
 
@@ -368,13 +368,13 @@ def render_system_architecture():
     d.card(
         614, 300, 290, 90,
         "写入 · 按天密钥管理",
-        "按设备×天封装 DEK · 单条 AES-GCM",
+        "分段加密 DEK · 逐条 AES-GCM",
         fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.8, sub_size=13.5,
     )
     d.card(
         920, 300, 290, 90,
         "查询 · 授权逐段解密",
-        "格 CP-ABE 解封 DEK · 验签返回明文",
+        "CP-ABE 解密 DEK · AES-GCM 认证",
         fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.8, sub_size=13.5,
     )
 
@@ -397,8 +397,8 @@ def render_system_architecture():
     d.card(
         658, 538, 198, 108,
         "在线加解密端",
-        "仅持 pk · 封装 / 解封 DEK",
-        fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.5, sub_size=13.4,
+        "公参 pk · 按需读取私钥\n无主密钥 msk",
+        fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.5, sub_size=13.2,
     )
 
     # Right: Encrypted Data Storage
@@ -414,7 +414,7 @@ def render_system_architecture():
     d.text(480, 458, "⑤ 签发私钥", 14.5, color=CRYPTO_INK, halo=True)
 
     d.arrow(757, 430, 757, 486, color=CRYPTO_EDGE)
-    d.text(769, 458, "⑥ 封装 / 解封 DEK", 14.5, color=CRYPTO_INK, halo=True)
+    d.text(769, 458, "⑥ 加密 / 解密 DEK", 14.5, color=CRYPTO_INK)
 
     d.arrow(1076, 430, 1076, 486, color=STORE_EDGE)
     d.text(1088, 458, "⑦ 密文读写", 14.5, color=STORE_INK, halo=True)
@@ -432,25 +432,25 @@ def render_hybrid_encryption_flow():
     d.card(
         52, 66, 186, 74,
         "① 实时采样到达",
-        "每 10 分钟上报明文",
+        "每 10 分钟生成采样",
         fill=PAPER, edge=LINE, title_size=16.8, sub_size=13.5, radius=16,
     )
     d.arrow(238, 103, 270, 103, color=LINE)
 
-    d.diamond(366, 103, 96, 42, ["今日已有", "活动密钥段？"], fill=RBAC_BG, edge=RBAC_EDGE, size=15.0)
+    d.diamond(366, 103, 96, 42, ["设备当天有", "活动密钥段？"], fill=RBAC_BG, edge=RBAC_EDGE, size=15.0)
 
     # YES path: straight horizontal across top
     d.arrow(462, 103, 892, 103, color=CRYPTO_EDGE, lw=1.9)
-    d.text(677, 86, "是 · 直接复用当日 DEK", 14.8, color=CRYPTO_INK, weight="bold", align="center", header=True)
+    d.text(677, 86, "是 · 复用当前段 DEK", 14.8, color=CRYPTO_INK, weight="bold", align="center", header=True)
 
     # NO path: clean drop to new daily segment box, then feed DEK up-right into AES-GCM
     d.route([(366, 145), (366, 184), (514, 184)], color=CRYPTO_EDGE, lw=1.8)
-    d.text(440, 168, "否（跨天/重启）", 13.8, color=CRYPTO_INK, align="center")
+    d.text(435, 168, "否（跨天/重启/恢复）", 13.0, color=CRYPTO_INK, align="center")
 
     d.card(
         514, 150, 290, 66,
-        "② 新建按天密钥段",
-        "生成 DEK → 格 CP-ABE 封装段头",
+        "② 新建密钥段",
+        "生成 DEK → 格 CP-ABE 加密",
         fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.5, sub_size=13.5,
     )
     d.route([(804, 184), (848, 184), (848, 122), (892, 122)], color=CRYPTO_EDGE, lw=1.7)
@@ -459,7 +459,7 @@ def render_hybrid_encryption_flow():
     d.card(
         892, 62, 336, 82,
         "③ 单条采样 AES-GCM 加密",
-        "使用当日 DEK 与独立 Nonce 实时加密",
+        "使用本段 DEK 与独立 Nonce 加密",
         fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.8, sub_size=13.5,
     )
 
@@ -469,25 +469,25 @@ def render_hybrid_encryption_flow():
     # Left highlight callout
     d.card(
         52, 312, 396, 66,
-        "按天分段设计核心收益",
-        "单日仅封装 1 次 CP-ABE，查全天仅解封 1 次",
-        fill=PAPER, edge=DASH, title_color=INK, sub_color=CRYPTO_INK, left_bar=CRYPTO_EDGE, title_size=16.0, sub_size=13.5, lw=1.3,
+        "单设备单日单段示例",
+        "加密 DEK 1 次，查全天解密 DEK 1 次",
+        fill=PAPER, edge=DASH, title_color=INK, sub_color=CRYPTO_INK, left_bar=CRYPTO_EDGE, title_size=16.0, sub_size=13.2, lw=1.3,
     )
 
     # Two storage cylinders aligned directly under Step ② (cx=659) and Step ③ (cx=1060)
     d.cylinder(
         514, 292, 290, 90,
-        "密钥段头（1 份/天）",
-        "CP-ABE 密文头 + 访问策略",
+        "密钥段头（1 份/段）",
+        "DEK 密文 · 访问策略 · 公参标识",
         fill=CRYPTO_BG, edge=CRYPTO_EDGE, title_color=CRYPTO_INK,
     )
     d.ax.plot((804, 916), (337, 337), color=DASH, linestyle=(0, (4, 3)), linewidth=d.pt(1.8), zorder=3)
     d.pill(860, 337, 76, 30, "1 : N", fill=PAPER, edge=CRYPTO_EDGE, color=CRYPTO_INK, size=14.8)
-    d.text(860, 363, "seg_id 关联", 13.0, color=MUTED, align="center")
+    d.text(860, 363, "segment 引用", 13.0, color=MUTED, align="center")
 
     d.cylinder(
         916, 292, 288, 90,
-        "采样密文（N 条/天）",
+        "采样密文（N 条/段）",
         "单条 AES-GCM 密文与独立 Nonce",
         fill=STORE_BG, edge=STORE_EDGE, title_color=STORE_INK,
     )
@@ -520,8 +520,8 @@ def render_hybrid_encryption_flow():
 
     d.card(
         514, 486, 290, 82,
-        "③ CP-ABE 解封 DEK",
-        "每段仅解封 1 次 · 不符拒访",
+        "③ CP-ABE 解密 DEK",
+        "逐段解密 1 次 · 策略不符拒访",
         fill=PAPER, edge=CRYPTO_EDGE, title_color=CRYPTO_INK, title_size=16.5, sub_size=13.5,
     )
     d.arrow(804, 527, 916, 527, color=CRYPTO_EDGE, lw=1.9)
@@ -529,9 +529,9 @@ def render_hybrid_encryption_flow():
 
     d.card(
         916, 486, 312, 82,
-        "④ AES-GCM 批量解密",
-        "验签解密后清零 DEK → 返回明文",
-        fill=PAPER, edge=STORE_EDGE, title_color=STORE_INK, title_size=16.5, sub_size=13.5,
+        "④ AES-GCM 批量认证解密",
+        "逐条认证解密 · 返回明文",
+        fill=PAPER, edge=STORE_EDGE, title_color=STORE_INK, title_size=16.5, sub_size=13.2,
     )
 
     # Straight Read Arrows (Middle -> Bottom)

@@ -1,6 +1,6 @@
 <template>
   <main
-    class="login-stage"
+    class="login-stage" :class="{ 'register-stage': isRegister }"
     @pointermove="onStageMove"
     @pointerleave="onStageLeave"
   >
@@ -142,13 +142,13 @@
               <span class="squircle-gloss" />
               <ProductMark class="squircle-icon" />
             </div>
-            <h1 id="login-heading">通行验证</h1>
-            <p class="pass-subtitle">使用平台账号解锁一线智能运维工作台</p>
+            <h1 id="login-heading">{{ isRegister ? "创建账号" : "通行验证" }}</h1>
+            <p class="pass-subtitle">{{ isRegister ? "注册后可登录并申请设备权限" : "使用平台账号登录运维工作台" }}</p>
           </div>
 
           <!-- Feedback Banner (Error or Expired Session) -->
           <div
-            v-if="error"
+            v-if="!isRegister && error"
             class="pass-notice is-error"
             role="alert"
           >
@@ -156,7 +156,15 @@
             <span>{{ error }}</span>
           </div>
           <div
-            v-else-if="route.query.expired"
+            v-else-if="!isRegister && smsNotice"
+            class="pass-notice is-success"
+            role="status"
+          >
+            <el-icon aria-hidden="true"><CircleCheck /></el-icon>
+            <span>{{ smsNotice }}</span>
+          </div>
+          <div
+            v-else-if="!isRegister && route.query.expired"
             class="pass-notice is-warn"
             role="status"
           >
@@ -165,7 +173,13 @@
           </div>
 
           <!-- Apple iCloud-Style Unified Two-Row Frosted Input Stack -->
-          <form class="pass-form" novalidate @submit.prevent="loginHome">
+          <p v-if="registeredUser && !isRegister" class="signup-success" role="status">账号已创建，请使用刚设置的密码登录。</p>
+          <RegistrationForm v-if="isRegister" @registered="registrationCompleted" />
+          <div v-else class="login-method" role="group" aria-label="登录方式">
+            <button type="button" :aria-pressed="!smsLogin" :disabled="loginBusy" @click="switchLoginMode(false)">密码登录</button>
+            <button type="button" :aria-pressed="smsLogin" :disabled="loginBusy" @click="switchLoginMode(true)">验证码登录</button>
+          </div>
+          <form v-if="!isRegister" class="pass-form" novalidate @submit.prevent="loginHome">
             <div
               class="apple-input-stack"
               :class="{
@@ -173,8 +187,8 @@
                 'focus-password': focusedField === 'password',
               }"
             >
-              <label class="stack-row" for="login-account">
-                <span class="sr-only">账号</span>
+              <div class="stack-row" @click.self="accountInput?.focus()">
+                <label class="sr-only" for="login-account">{{ smsLogin ? "账号或手机号" : "账号" }}</label>
                 <el-icon class="row-icon" aria-hidden="true"><User /></el-icon>
                 <input
                   id="login-account"
@@ -183,9 +197,9 @@
                   type="text"
                   name="username"
                   autocomplete="username"
-                   spellcheck="false"
-                  placeholder="账号"
-                  aria-label="账号"
+                  spellcheck="false"
+                  :placeholder="smsLogin ? '账号或手机号' : '账号'"
+                  :disabled="loginBusy"
                   @focus="setFocus('account')"
                   @blur="clearFocus('account')"
                 />
@@ -194,19 +208,46 @@
                   type="button"
                   class="icon-action"
                   aria-label="清空账号"
-                  tabindex="-1"
+                  :disabled="loginBusy"
                   @click="clearAccount"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm3.7 12.3a1 1 0 0 1-1.4 1.4L12 13.4l-2.3 2.3a1 1 0 0 1-1.4-1.4L10.6 12 8.3 9.7a1 1 0 0 1 1.4-1.4L12 10.6l2.3-2.3a1 1 0 0 1 1.4 1.4L13.4 12Z" />
                   </svg>
                 </button>
-              </label>
+              </div>
 
               <div class="stack-divider" aria-hidden="true" />
 
-              <label class="stack-row" for="login-password">
-                <span class="sr-only">密码</span>
+              <div v-if="smsLogin" class="stack-row" @click.self="codeInput?.focus()">
+                <label class="sr-only" for="login-code">短信验证码</label>
+                <el-icon class="row-icon" aria-hidden="true"><ChatLineRound /></el-icon>
+                <input
+                  id="login-code"
+                  ref="codeInput"
+                  v-model.trim="smsCode"
+                  type="text"
+                  name="one-time-code"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  maxlength="6"
+                  placeholder="短信验证码"
+                  :disabled="loginBusy"
+                  @focus="setFocus('password')"
+                  @blur="clearFocus('password')"
+                />
+                <button
+                  type="button"
+                  class="code-action"
+                  :disabled="loginBusy || smsRemaining > 0 || !loginFrom.account.trim()"
+                  @click="sendCode"
+                >
+                  {{ smsSending ? "发送中…" : smsRemaining ? smsRemaining + " 秒后重发" : "获取验证码" }}
+                </button>
+              </div>
+
+              <div v-else class="stack-row" @click.self="passwordInput?.focus()">
+                <label class="sr-only" for="login-password">密码</label>
                 <el-icon class="row-icon" aria-hidden="true"><Lock /></el-icon>
                 <input
                   id="login-password"
@@ -216,7 +257,7 @@
                   name="current-password"
                   autocomplete="current-password"
                   placeholder="密码"
-                  aria-label="密码"
+                  :disabled="loginBusy"
                   :aria-describedby="capsLock ? 'login-caps-lock' : undefined"
                   @focus="setFocus('password')"
                   @blur="onPasswordBlur"
@@ -228,15 +269,15 @@
                   type="button"
                   class="icon-action"
                   :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                  tabindex="-1"
+                  :disabled="loginBusy"
                   @click="showPassword = !showPassword"
                 >
                   <el-icon><component :is="showPassword ? Hide : View" /></el-icon>
                 </button>
-              </label>
+              </div>
             </div>
 
-            <div v-if="capsLock" id="login-caps-lock" class="caps-hint" role="status">
+            <div v-if="!smsLogin && capsLock" id="login-caps-lock" class="caps-hint" role="status">
               <el-icon aria-hidden="true"><Warning /></el-icon>
               <span>大小写锁定已开启</span>
             </div>
@@ -244,7 +285,7 @@
             <button
               class="apple-submit"
               type="submit"
-              :disabled="loginLoading"
+              :disabled="loginBusy"
             >
               <span>{{ loginLoading ? "正在核验通行凭证…" : "进入工作台" }}</span>
               <el-icon v-if="!loginLoading" class="submit-arrow" aria-hidden="true"><ArrowRight /></el-icon>
@@ -253,8 +294,8 @@
 
           <!-- Subtle Pass Footer -->
           <footer class="pass-footer">
-            <span class="status-dot" :class="{ ready: isReady }" aria-hidden="true" />
-            <span>{{ statusCaption }}</span>
+            <RouterLink v-if="isRegister" :to="{ path: '/login', query: { next: route.query.next } }">返回登录</RouterLink>
+            <RouterLink v-else :to="{ path: '/register', query: { next: route.query.next } }">注册账号</RouterLink>
           </footer>
         </div>
       </div>
@@ -263,12 +304,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { ArrowRight, Hide, Lock, User, View, Warning } from "@element-plus/icons-vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { ArrowRight, ChatLineRound, CircleCheck, Hide, Lock, User, View, Warning } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
-import { errorMessage, login } from "../api/thesis";
+import { errorMessage, login, loginBySMS, sendLoginSMS } from "../api/thesis";
 import ProductMark from "../compoents/identity/ProductMark.vue";
 import ThemeSwitch from "../compoents/identity/ThemeSwitch.vue";
+import RegistrationForm from "./thesis/RegistrationForm.vue";
 import { workbenchTheme } from "../utils/workbenchTheme";
 
 const route = useRoute();
@@ -284,6 +326,7 @@ const focusedField = ref<"none" | "account" | "password">("none");
 
 const accountInput = ref<HTMLInputElement>();
 const passwordInput = ref<HTMLInputElement>();
+const codeInput = ref<HTMLInputElement>();
 
 const waveLayer = ref<HTMLDivElement>();
 const pillFurnace = ref<HTMLDivElement>();
@@ -296,12 +339,77 @@ const foilLayer = ref<HTMLDivElement>();
 const rimLayer = ref<HTMLDivElement>();
 
 const isNight = computed(() => workbenchTheme.value === "dark");
-const isReady = computed(() => loginFrom.account.trim().length > 0 && loginFrom.password.length > 0);
-const statusCaption = computed(() => {
-  if (loginLoading.value) return "凭证核验通过 · 正在切入三维车间";
-  if (isReady.value) return "通行凭证就绪 · 按回车进入";
-  return "三维产线 · 时序回放 · 受控智能分析";
+const isRegister = computed(() => route.path === "/register");
+const registeredUser = ref("");
+const smsLogin = ref(false);
+const smsCode = ref("");
+const smsNotice = ref("");
+const smsSending = ref(false);
+const smsRemaining = ref(0);
+const loginBusy = computed(() => loginLoading.value || smsSending.value);
+let smsTimer: ReturnType<typeof setInterval> | undefined;
+
+watch(() => loginFrom.account, () => {
+  smsCode.value = "";
+  smsNotice.value = "";
+  if (smsLogin.value) error.value = "";
 });
+
+function switchLoginMode(useSMS: boolean) {
+  if (loginBusy.value || smsLogin.value === useSMS) return;
+  smsLogin.value = useSMS;
+  error.value = "";
+  capsLock.value = false;
+  showPassword.value = false;
+  focusedField.value = "none";
+  wakeSpring();
+}
+
+async function sendCode() {
+  const account = loginFrom.account.trim();
+  if (loginBusy.value || smsRemaining.value || !account) return;
+  error.value = smsNotice.value = "";
+  smsSending.value = true;
+  try {
+    const result = await sendLoginSMS(account);
+    smsRemaining.value = result.retryAfterSeconds;
+    clearInterval(smsTimer);
+    const deadline = Date.now() + smsRemaining.value * 1000;
+    smsTimer = setInterval(() => {
+      smsRemaining.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (!smsRemaining.value) clearInterval(smsTimer);
+    }, 250);
+    if (isRegister.value || account !== loginFrom.account.trim()) return;
+    smsCode.value = "";
+    smsNotice.value = "验证码已发送至 " + result.mobileMasked + "，5 分钟内有效。";
+  } catch (cause) {
+    if (!isRegister.value && account === loginFrom.account.trim()) error.value = errorMessage(cause);
+  } finally {
+    smsSending.value = false;
+  }
+  if (smsNotice.value && smsLogin.value) {
+    await nextTick();
+    codeInput.value?.focus();
+  }
+}
+
+watch(isRegister, (registering) => {
+  error.value = "";
+  loginFrom.password = "";
+  if (registering) {
+    registeredUser.value = "";
+    smsLogin.value = false;
+    smsCode.value = smsNotice.value = "";
+    capsLock.value = showPassword.value = false;
+    focusedField.value = "none";
+  }
+});
+
+async function registrationCompleted(username: string) {
+  registeredUser.value = username;
+  loginFrom.account = username;
+  await router.replace({ path: "/login", query: { next: "/homePage" } });
+}
 
 // Damped spring state — low-jitter peripheral parallax + pronounced, silky card tilt & glare
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -517,29 +625,35 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (rafId) cancelAnimationFrame(rafId);
   window.clearTimeout(shakeTimer);
+  clearInterval(smsTimer);
 });
 
+async function finishLogin() {
+  const next = route.query.next;
+  const safeNext = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") &&
+    !["/login", "/register"].includes(router.resolve(next).path);
+  await router.replace(safeNext ? next : "/homePage");
+}
+
 async function loginHome() {
-  if (loginLoading.value) return;
+  if (loginBusy.value) return;
   error.value = "";
   const account = loginFrom.account.trim();
-  if (!account || !loginFrom.password) {
-    error.value = "请输入账号和密码。";
+  const usingSMS = smsLogin.value;
+  const credential = usingSMS ? smsCode.value : loginFrom.password;
+  if (!account || (usingSMS ? !/^[0-9]{6}$/.test(credential) : !credential)) {
+    error.value = usingSMS ? "请输入账号或手机号及 6 位验证码。" : "请输入账号和密码。";
     triggerShake();
-    (account ? passwordInput.value : accountInput.value)?.focus();
+    const input = usingSMS ? codeInput.value : passwordInput.value;
+    (account ? input : accountInput.value)?.focus();
     return;
   }
 
   loginLoading.value = true;
   try {
-    await login(account, loginFrom.password);
-    const next = route.query.next;
-    const safeNext =
-      typeof next === "string" &&
-      next.startsWith("/") &&
-      !next.startsWith("//") &&
-      router.resolve(next).path !== "/login";
-    await router.replace(safeNext ? next : "/homePage");
+    if (usingSMS) await loginBySMS(account, credential);
+    else await login(account, credential);
+    await finishLogin();
   } catch (cause) {
     error.value = errorMessage(cause);
     triggerShake();
@@ -547,6 +661,7 @@ async function loginHome() {
     loginLoading.value = false;
   }
 }
+
 </script>
 
 <style scoped>
@@ -554,9 +669,10 @@ async function loginHome() {
   position: relative;
   box-sizing: border-box;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   width: 100%;
-  height: 100dvh;
+  min-height: 100dvh;
   overflow: hidden;
   padding: 72px 20px 28px;
   background: radial-gradient(ellipse 90% 80% at 50% 0%, #f9fcff 0%, #e4edf6 84%);
@@ -725,6 +841,7 @@ html.dark .crystal-pill {
   z-index: 5;
   perspective: 1050px;
   width: min(100%, 384px);
+  min-width: 0;
 }
 
 .apple-pass-wrap {
@@ -897,6 +1014,14 @@ html.dark .pass-notice.is-warn {
   color: #ffc58b;
 }
 
+.pass-notice.is-success {
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.pass-notice .el-icon { flex: none; }
+.pass-notice span { overflow-wrap: anywhere; }
+
 /* Apple iCloud-Style Unified Input Stack */
 .pass-form {
   position: relative;
@@ -934,6 +1059,7 @@ html.dark .apple-input-stack {
   height: 48px;
   padding: 0 14px;
   cursor: text;
+  position: relative;
 }
 .stack-divider {
   height: 1px;
@@ -1008,6 +1134,28 @@ html.dark .stack-divider {
   font-size: 12px;
 }
 
+.code-action {
+  flex: none;
+  min-height: 28px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  padding: 0 0 0 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.code-action:disabled { color: var(--muted); cursor: default; }
+.code-action:not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px; }
+.code-action:focus-visible, .icon-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Apple Glossy Pill Action Button */
 .apple-submit {
   display: flex;
@@ -1073,19 +1221,20 @@ html.dark .pass-footer {
   border-top-color: rgba(185, 218, 250, 0.09);
 }
 
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0.65;
-  transition: background-color 200ms ease, box-shadow 200ms ease, opacity 200ms ease;
+.login-method {
+  position: relative; z-index: 1; display: flex; gap: 4px; background: var(--surface-raised);
+  padding: 4px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px;
 }
-.status-dot.ready {
-  background: #e67e35;
-  opacity: 1;
-  box-shadow: 0 0 8px rgba(230, 126, 53, 0.65);
+.login-method button {
+  flex: 1; border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+  height: 32px; font-weight: 550; cursor: pointer; font-size: 13px;
 }
+.login-method button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 4px #0001; }
+.pass-footer a { color: var(--accent); font-size: 13px; font-weight: 600; }
+.pass-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.signup-success { position: relative; z-index: 1; margin: 0 0 12px; color: var(--status-normal); font-size: 13px; }
+.register-stage .pass-header { margin-bottom: 14px; }
+.register-stage .app-squircle { width: 44px; height: 44px; margin-bottom: 8px; }
 
 .sr-only {
   position: absolute;

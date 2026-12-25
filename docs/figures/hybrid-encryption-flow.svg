@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-17T15:12:42.267019</dc:date>
+    <dc:date>2026-12-19T15:53:34.345358</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -40,7 +40,7 @@ Q 16.695 137.1375 16.695 131.175
 L 16.695 17.8875 
 Q 16.695 11.925 22.6575 11.925 
 z
-" clip-path="url(#p499dbac124)" style="fill: #fdf6ea; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #fdf6ea; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_3">
     <path d="M 22.6575 158.6025 
@@ -53,7 +53,7 @@ Q 16.695 236.115 16.695 230.1525
 L 16.695 164.565 
 Q 16.695 158.6025 22.6575 158.6025 
 z
-" clip-path="url(#p499dbac124)" style="fill: #f8fafc; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #94a3b8; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #f8fafc; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #94a3b8; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 22.6575 258.7725 
@@ -66,7 +66,7 @@ Q 16.695 354.1725 16.695 348.21
 L 16.695 264.735 
 Q 16.695 258.7725 22.6575 258.7725 
 z
-" clip-path="url(#p499dbac124)" style="fill: #edf4fc; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #2b5c8f; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #edf4fc; stroke-dasharray: 4.77,3.339; stroke-dashoffset: 0; stroke: #2b5c8f; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="text_1">
     <text style="fill: #7c4a03; font: 700 11.030625px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: start" x="27.4275" y="28.848066" transform="rotate(-0 27.4275 28.848066)">(a) 实时采样加密写入（按设备 × 自然日分段）</text>
@@ -82,7 +82,7 @@ Q 31.005 83.475 31.005 73.935
 L 31.005 48.8925 
 Q 31.005 39.3525 40.545 39.3525 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #334155; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #334155; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_6">
     <path d="M 218.2275 36.37125 
@@ -90,7 +90,7 @@ L 275.4675 61.41375
 L 218.2275 86.45625 
 L 160.9875 61.41375 
 z
-" clip-path="url(#p499dbac124)" style="fill: #edf4fc; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #edf4fc; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
     <path d="M 311.2425 89.4375 
@@ -103,7 +103,7 @@ Q 306.4725 128.79 306.4725 124.02
 L 306.4725 94.2075 
 Q 306.4725 89.4375 311.2425 89.4375 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_8">
     <path d="M 536.625 36.9675 
@@ -116,7 +116,7 @@ Q 531.855 85.86 531.855 81.09
 L 531.855 41.7375 
 Q 531.855 36.9675 536.625 36.9675 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="text_2">
     <text style="fill: #0f172a; font: 700 11.030625px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: start" x="27.4275" y="175.530736" transform="rotate(-0 27.4275 175.530736)">共享密文存储（MongoDB）</text>
@@ -132,7 +132,7 @@ Q 31.005 225.3825 31.005 220.6125
 L 31.005 190.8 
 Q 31.005 186.03 35.775 186.03 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #94a3b8; stroke-width: 0.775125; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #94a3b8; stroke-width: 0.775125; stroke-linejoin: miter"/>
    </g>
    <g id="patch_10">
     <path d="M 306.4725 180.365625 
@@ -140,7 +140,7 @@ L 479.385 180.365625
 L 479.385 221.506875 
 L 306.4725 221.506875 
 z
-" clip-path="url(#p499dbac124)" style="fill: #fdf6ea"/>
+" clip-path="url(#pc6fd982194)" style="fill: #fdf6ea"/>
    </g>
    <g id="patch_11">
     <path d="M 392.92875 215.24625 
@@ -153,12 +153,12 @@ C 315.582076 224.75977 306.4725 223.167212 306.4725 221.506875
 C 306.4725 219.846538 315.582076 218.25398 331.794949 217.079945 
 C 348.007823 215.905909 370.000284 215.24625 392.92875 215.24625 
 z
-" clip-path="url(#p499dbac124)" style="fill: #fdf6ea"/>
+" clip-path="url(#pc6fd982194)" style="fill: #fdf6ea"/>
    </g>
    <g id="line2d_1">
     <path d="M 479.385 200.93625 
 L 546.165 200.93625 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke-dasharray: 4.293,3.21975; stroke-dashoffset: 0; stroke: #94a3b8; stroke-width: 1.07325"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke-dasharray: 4.293,3.21975; stroke-dashoffset: 0; stroke: #94a3b8; stroke-width: 1.07325"/>
    </g>
    <g id="patch_12">
     <path d="M 546.165 180.365625 
@@ -166,7 +166,7 @@ L 717.885 180.365625
 L 717.885 221.506875 
 L 546.165 221.506875 
 z
-" clip-path="url(#p499dbac124)" style="fill: #f0f6f3"/>
+" clip-path="url(#pc6fd982194)" style="fill: #f0f6f3"/>
    </g>
    <g id="patch_13">
     <path d="M 632.025 215.24625 
@@ -179,7 +179,7 @@ C 555.211751 224.75977 546.165 223.167212 546.165 221.506875
 C 546.165 219.846538 555.211751 218.25398 571.312812 217.079945 
 C 587.413872 215.905909 609.254662 215.24625 632.025 215.24625 
 z
-" clip-path="url(#p499dbac124)" style="fill: #f0f6f3"/>
+" clip-path="url(#pc6fd982194)" style="fill: #f0f6f3"/>
    </g>
    <g id="text_3">
     <text style="fill: #1e4670; font: 700 11.030625px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: start" x="27.4275" y="275.695566" transform="rotate(-0 27.4275 275.695566)">(b) 授权数据查询与逐段解密</text>
@@ -195,7 +195,7 @@ Q 31.005 338.67 31.005 329.13
 L 31.005 299.3175 
 Q 31.005 289.7775 40.545 289.7775 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #334155; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #334155; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_15">
     <path d="M 165.7575 289.7775 
@@ -208,7 +208,7 @@ Q 160.9875 338.67 160.9875 333.9
 L 160.9875 294.5475 
 Q 160.9875 289.7775 165.7575 289.7775 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #2b5c8f; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #2b5c8f; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_16">
     <path d="M 311.2425 289.7775 
@@ -221,7 +221,7 @@ Q 306.4725 338.67 306.4725 333.9
 L 306.4725 294.5475 
 Q 306.4725 289.7775 311.2425 289.7775 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_17">
     <path d="M 550.935 289.7775 
@@ -234,7 +234,7 @@ Q 546.165 338.67 546.165 333.9
 L 546.165 294.5475 
 Q 546.165 289.7775 550.935 289.7775 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #3b6e57; stroke-width: 0.954; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #3b6e57; stroke-width: 0.954; stroke-linejoin: miter"/>
    </g>
    <g id="patch_18">
     <path d="M 20.2725 364.905 
@@ -247,58 +247,58 @@ Q 16.695 394.7175 16.695 391.14
 L 16.695 368.4825 
 Q 16.695 364.905 20.2725 364.905 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #94a3b8; stroke-width: 0.775125; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #94a3b8; stroke-width: 0.775125; stroke-linejoin: miter"/>
    </g>
    <g id="patch_19">
     <path d="M 141.9075 61.41375 
 Q 151.4475 61.41375 159.854233 61.41375 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #334155; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #334155; stroke-width: 1.013625; stroke-linecap: round"/>
     <path d="M 156.515233 59.74425 
 L 159.854233 61.41375 
 L 156.515233 63.08325 
 z
-" clip-path="url(#p499dbac124)" style="fill: #334155; stroke: #334155; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #334155; stroke: #334155; stroke-width: 1.013625; stroke-linecap: round"/>
    </g>
    <g id="patch_20">
     <path d="M 275.4675 61.41375 
 Q 403.66125 61.41375 530.588407 61.41375 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 527.249407 59.74425 
 L 530.588407 61.41375 
 L 527.249407 63.08325 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="line2d_2">
     <path d="M 218.2275 86.45625 
 L 218.2275 109.71 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: square"/>
    </g>
    <g id="patch_21">
     <path d="M 218.2275 109.71 
 Q 262.35 109.71 305.27257 109.71 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: round"/>
     <path d="M 301.93357 108.0405 
 L 305.27257 109.71 
 L 301.93357 111.3795 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.07325; stroke-linecap: round"/>
    </g>
    <g id="line2d_3">
     <path d="M 479.385 109.71 
 L 505.62 109.71 
 L 505.62 72.7425 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
    </g>
    <g id="patch_22">
     <path d="M 505.62 72.7425 
 Q 518.7375 72.7425 530.721733 72.7425 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: round"/>
     <path d="M 527.382733 71.073 
 L 530.721733 72.7425 
 L 527.382733 74.412 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: round"/>
    </g>
    <g id="patch_23">
     <path d="M 31.60125 189.6075 
@@ -306,7 +306,7 @@ L 34.5825 189.6075
 L 34.5825 221.805 
 L 31.60125 221.805 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207"/>
    </g>
    <g id="patch_24">
     <path d="M 479.385 221.506875 
@@ -314,17 +314,17 @@ C 479.385 223.166659 470.270024 224.760161 454.062551 225.933805
 C 437.855077 227.10745 415.849579 227.7675 392.92875 227.7675 
 C 370.007921 227.7675 348.002423 227.10745 331.794949 225.933805 
 C 315.587476 224.760161 306.4725 223.166659 306.4725 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linejoin: miter"/>
    </g>
    <g id="line2d_4">
     <path d="M 306.4725 180.365625 
 L 306.4725 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
    </g>
    <g id="line2d_5">
     <path d="M 479.385 180.365625 
 L 479.385 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.013625; stroke-linecap: square"/>
    </g>
    <g id="patch_25">
     <path d="M 717.885 221.506875 
@@ -332,87 +332,87 @@ C 717.885 223.166659 708.832886 224.760161 692.737188 225.933805
 C 676.64149 227.10745 654.787754 227.7675 632.025 227.7675 
 C 609.262246 227.7675 587.40851 227.10745 571.312812 225.933805 
 C 555.217114 224.760161 546.165 223.166659 546.165 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linejoin: miter"/>
    </g>
    <g id="line2d_6">
     <path d="M 546.165 180.365625 
 L 546.165 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linecap: square"/>
    </g>
    <g id="line2d_7">
     <path d="M 717.885 180.365625 
 L 717.885 221.506875 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linecap: square"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #3b6e57; stroke-width: 1.013625; stroke-linecap: square"/>
    </g>
    <g id="patch_26">
     <path d="M 392.92875 128.79 
 Q 392.92875 151.4475 392.92875 172.838407 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 394.59825 169.499407 
 L 392.92875 172.838407 
 L 391.25925 169.499407 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="patch_27">
     <path d="M 632.025 85.86 
 Q 632.025 129.9825 632.025 172.838407 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 633.6945 169.499407 
 L 632.025 172.838407 
 L 630.3555 169.499407 
 z
-" clip-path="url(#p499dbac124)" style="fill: #3b6e57; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #3b6e57; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="patch_28">
     <path d="M 141.9075 314.22375 
 Q 151.4475 314.22375 159.854233 314.22375 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
     <path d="M 156.515233 312.55425 
 L 159.854233 314.22375 
 L 156.515233 315.89325 
 z
-" clip-path="url(#p499dbac124)" style="fill: #2b5c8f; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #2b5c8f; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
    </g>
    <g id="patch_29">
     <path d="M 287.3925 314.22375 
 Q 296.9325 314.22375 305.339233 314.22375 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
     <path d="M 302.000233 312.55425 
 L 305.339233 314.22375 
 L 302.000233 315.89325 
 z
-" clip-path="url(#p499dbac124)" style="fill: #2b5c8f; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #2b5c8f; stroke: #2b5c8f; stroke-width: 1.013625; stroke-linecap: round"/>
    </g>
    <g id="patch_30">
     <path d="M 479.385 314.22375 
 Q 512.775 314.22375 544.898407 314.22375 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 541.559407 312.55425 
 L 544.898407 314.22375 
 L 541.559407 315.89325 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="patch_31">
     <path d="M 392.92875 227.7675 
 Q 392.92875 258.7725 392.92875 288.510907 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 394.59825 285.171907 
 L 392.92875 288.510907 
 L 391.25925 285.171907 
 z
-" clip-path="url(#p499dbac124)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #a16207; stroke: #a16207; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="patch_32">
     <path d="M 632.025 227.7675 
 Q 632.025 258.7725 632.025 288.510907 
-" clip-path="url(#p499dbac124)" style="fill: none; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: none; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
     <path d="M 633.6945 285.171907 
 L 632.025 288.510907 
 L 630.3555 285.171907 
 z
-" clip-path="url(#p499dbac124)" style="fill: #3b6e57; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
+" clip-path="url(#pc6fd982194)" style="fill: #3b6e57; stroke: #3b6e57; stroke-width: 1.132875; stroke-linecap: round"/>
    </g>
    <g id="patch_33">
     <path d="M 17.29125 368.4825 
@@ -420,37 +420,37 @@ L 20.2725 368.4825
 L 20.2725 391.14 
 L 17.29125 391.14 
 z
-" clip-path="url(#p499dbac124)" style="fill: #2b5c8f"/>
+" clip-path="url(#pc6fd982194)" style="fill: #2b5c8f"/>
    </g>
    <g id="text_4">
     <text style="fill: #0f172a; font: 700 10.017px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="86.45625" y="56.749808" transform="rotate(-0 86.45625 56.749808)">① 实时采样到达</text>
    </g>
    <g id="text_5">
-    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="86.45625" y="72.916996" transform="rotate(-0 86.45625 72.916996)">每 10 分钟上报明文</text>
+    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="86.45625" y="72.916996" transform="rotate(-0 86.45625 72.916996)">每 10 分钟生成采样</text>
    </g>
    <g id="text_6">
-    <text style="fill: #1e4670; font: 700 8.94375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="218.2275" y="58.112947" transform="rotate(-0 218.2275 58.112947)">今日已有</text>
+    <text style="fill: #1e4670; font: 700 8.94375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="218.2275" y="58.157666" transform="rotate(-0 218.2275 58.157666)">设备当天有</text>
    </g>
    <g id="text_7">
     <text style="fill: #1e4670; font: 700 8.94375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="218.2275" y="70.634197" transform="rotate(-0 218.2275 70.634197)">活动密钥段？</text>
    </g>
    <g id="text_8">
-    <text style="fill: #7c4a03; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="105.571862" transform="rotate(-0 392.92875 105.571862)">② 新建按天密钥段</text>
+    <text style="fill: #7c4a03; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="105.571862" transform="rotate(-0 392.92875 105.571862)">② 新建密钥段</text>
    </g>
    <g id="text_9">
-    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="119.424496" transform="rotate(-0 392.92875 119.424496)">生成 DEK → 格 CP-ABE 封装段头</text>
+    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="119.424496" transform="rotate(-0 392.92875 119.424496)">生成 DEK → 格 CP-ABE 加密</text>
    </g>
    <g id="text_10">
     <text style="fill: #7c4a03; font: 700 10.017px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="56.77485" transform="rotate(-0 632.025 56.77485)">③ 单条采样 AES-GCM 加密</text>
    </g>
    <g id="text_11">
-    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="72.916996" transform="rotate(-0 632.025 72.916996)">使用当日 DEK 与独立 Nonce 实时加密</text>
+    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="72.916996" transform="rotate(-0 632.025 72.916996)">使用本段 DEK 与独立 Nonce 加密</text>
    </g>
    <g id="text_12">
-    <text style="fill: #0f172a; font: 700 9.54px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="149.0625" y="202.006519" transform="rotate(-0 149.0625 202.006519)">按天分段设计核心收益</text>
+    <text style="fill: #0f172a; font: 700 9.54px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="149.0625" y="202.078069" transform="rotate(-0 149.0625 202.078069)">单设备单日单段示例</text>
    </g>
    <g id="text_13">
-    <text style="fill: #7c4a03; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="149.0625" y="216.05347" transform="rotate(-0 149.0625 216.05347)">单日仅封装 1 次 CP-ABE，查全天仅解封 1 次</text>
+    <text style="fill: #7c4a03; font: 7.8705px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="149.0625" y="216.002407" transform="rotate(-0 149.0625 216.002407)">加密 DEK 1 次，查全天解密 DEK 1 次</text>
    </g>
    <g id="patch_34">
     <path d="M 392.92875 174.105 
@@ -463,7 +463,7 @@ C 315.582076 183.61852 306.4725 182.025962 306.4725 180.365625
 C 306.4725 178.705288 315.582076 177.11273 331.794949 175.938695 
 C 348.007823 174.764659 370.000284 174.105 392.92875 174.105 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #a16207; stroke-width: 1.013625; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #a16207; stroke-width: 1.013625; stroke-linejoin: miter"/>
    </g>
    <g id="patch_35">
     <path d="M 499.06125 191.9925 
@@ -476,7 +476,7 @@ Q 490.1175 209.88 490.1175 200.93625
 L 490.1175 200.93625 
 Q 490.1175 191.9925 499.06125 191.9925 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.775125; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #a16207; stroke-width: 0.775125; stroke-linejoin: miter"/>
    </g>
    <g id="patch_36">
     <path d="M 632.025 174.105 
@@ -489,7 +489,7 @@ C 555.211751 183.61852 546.165 182.025962 546.165 180.365625
 C 546.165 178.705288 555.211751 177.11273 571.312812 175.938695 
 C 587.413872 174.764659 609.254662 174.105 632.025 174.105 
 z
-" clip-path="url(#p499dbac124)" style="fill: #ffffff; stroke: #3b6e57; stroke-width: 1.013625; stroke-linejoin: miter"/>
+" clip-path="url(#pc6fd982194)" style="fill: #ffffff; stroke: #3b6e57; stroke-width: 1.013625; stroke-linejoin: miter"/>
    </g>
    <g id="text_14">
     <text style="fill: #0f172a; font: 700 10.017px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="86.45625" y="309.55433" transform="rotate(-0 86.45625 309.55433)">① 发起查询</text>
@@ -504,22 +504,22 @@ z
     <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="224.19" y="325.726996" transform="rotate(-0 224.19 325.726996)">合并范围 → 属性集 S</text>
    </g>
    <g id="text_18">
-    <text style="fill: #7c4a03; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="309.47937" transform="rotate(-0 392.92875 309.47937)">③ CP-ABE 解封 DEK</text>
+    <text style="fill: #7c4a03; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="309.489362" transform="rotate(-0 392.92875 309.489362)">③ CP-ABE 解密 DEK</text>
    </g>
    <g id="text_19">
-    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="325.726996" transform="rotate(-0 392.92875 325.726996)">每段仅解封 1 次 · 不符拒访</text>
+    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="325.726996" transform="rotate(-0 392.92875 325.726996)">逐段解密 1 次 · 策略不符拒访</text>
    </g>
    <g id="text_20">
-    <text style="fill: #274e3d; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="639.18" y="309.489362" transform="rotate(-0 639.18 309.489362)">④ AES-GCM 批量解密</text>
+    <text style="fill: #274e3d; font: 700 9.838125px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="639.18" y="309.489362" transform="rotate(-0 639.18 309.489362)">④ AES-GCM 批量认证解密</text>
    </g>
    <g id="text_21">
-    <text style="fill: #475569; font: 8.049375px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="639.18" y="325.726996" transform="rotate(-0 639.18 325.726996)">验签解密后清零 DEK → 返回明文</text>
+    <text style="fill: #475569; font: 7.8705px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="639.18" y="325.676744" transform="rotate(-0 639.18 325.676744)">逐条认证解密 · 返回明文</text>
    </g>
    <g id="text_22">
-    <text style="fill: #7c4a03; font: 700 8.8245px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="403.66125" y="54.197858" transform="rotate(-0 403.66125 54.197858)">是 · 直接复用当日 DEK</text>
+    <text style="fill: #7c4a03; font: 700 8.8245px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="403.66125" y="54.197858" transform="rotate(-0 403.66125 54.197858)">是 · 复用当前段 DEK</text>
    </g>
    <g id="text_23">
-    <text style="fill: #7c4a03; font: 8.22825px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="262.35" y="102.563906" transform="rotate(-0 262.35 102.563906)">否（跨天/重启）</text>
+    <text style="fill: #7c4a03; font: 7.75125px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="259.36875" y="102.425129" transform="rotate(-0 259.36875 102.425129)">否（跨天/重启/恢复）</text>
    </g>
    <g id="text_24">
     <path d="M 497.820281 99.064096 
@@ -664,19 +664,19 @@ z
 " style="fill: #7c4a03"/>
    </g>
    <g id="text_25">
-    <text style="fill: #7c4a03; font: 700 10.434375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="200.427458" transform="rotate(-0 392.92875 200.427458)">密钥段头（1 份/天）</text>
+    <text style="fill: #7c4a03; font: 700 10.434375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="200.427458" transform="rotate(-0 392.92875 200.427458)">密钥段头（1 份/段）</text>
    </g>
    <g id="text_26">
-    <text style="fill: #475569; font: 8.22825px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="214.725686" transform="rotate(-0 392.92875 214.725686)">CP-ABE 密文头 + 访问策略</text>
+    <text style="fill: #475569; font: 8.22825px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="392.92875" y="214.725686" transform="rotate(-0 392.92875 214.725686)">DEK 密文 · 访问策略 · 公参标识</text>
    </g>
    <g id="text_27">
     <text style="fill: #7c4a03; font: 700 8.8245px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="512.775" y="203.856608" transform="rotate(-0 512.775 203.856608)">1 : N</text>
    </g>
    <g id="text_28">
-    <text style="fill: #475569; font: 7.75125px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="512.775" y="218.845271" transform="rotate(-0 512.775 218.845271)">seg_id 关联</text>
+    <text style="fill: #475569; font: 7.75125px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="512.775" y="218.775631" transform="rotate(-0 512.775 218.775631)">segment 引用</text>
    </g>
    <g id="text_29">
-    <text style="fill: #274e3d; font: 700 10.434375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="200.464141" transform="rotate(-0 632.025 200.464141)">采样密文（N 条/天）</text>
+    <text style="fill: #274e3d; font: 700 10.434375px 'STHeiti', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="200.464141" transform="rotate(-0 632.025 200.464141)">采样密文（N 条/段）</text>
    </g>
    <g id="text_30">
     <text style="fill: #475569; font: 8.22825px 'Hiragino Sans GB', 'Helvetica Neue', 'Arial'; text-anchor: middle" x="632.025" y="214.725686" transform="rotate(-0 632.025 214.725686)">单条 AES-GCM 密文与独立 Nonce</text>
@@ -2265,7 +2265,7 @@ z
   </g>
  </g>
  <defs>
-  <clipPath id="p499dbac124">
+  <clipPath id="pc6fd982194">
    <rect x="0" y="0" width="763.2" height="407.835"/>
   </clipPath>
  </defs>

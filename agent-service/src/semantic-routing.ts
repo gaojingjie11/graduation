@@ -5,6 +5,7 @@ import type { ModelConfig } from './config.js';
 import { deviceMentions, evidenceRequest, rollingDays } from './evidence-policy.js';
 import type { Device } from './industrial.js';
 import { createModel } from './model.js';
+import { guardedModelStream } from './model-stream.js';
 import { reasoningPayload } from './reasoning.js';
 
 const routeSchema = Type.Object({
@@ -104,19 +105,30 @@ export function parseSemanticRoute(text: string, question: string, hasFocus = fa
   return {...value,metrics,...(useFocus ? {use_focus:true} : {})};
 }
 
-export async function classifySemanticRoute(question: string, modelConfig: ModelConfig, signal: AbortSignal, hasFocus = false) {
+export async function classifySemanticRoute(question: string, modelConfig: ModelConfig, signal: AbortSignal, hasFocus = false, onRequest?: (payload: unknown) => void) {
   const { model, models } = createModel(modelConfig, 'intent-router');
   const preflightHint = semanticWorkorderCandidate(question) ? '' :
     '\n本轮未检测到明确建单请求。不要选择 workorder_preflight。翻看、查看或寻找已有维修单时选择 workorders。';
   const systemPrompt = modelInstructions + preflightHint + (hasFocus
     ? '\n当前界面已选定一台设备。对单台的趋势、近况或历史采样权限，只有在未点名且问题确实指向当前设备时，才可返回 devices:[] 与 use_focus:true。明确写出设备称呼时仍填 devices。'
     : '');
-  const result = await models.streamSimple(model, {
-    systemPrompt, messages: [{ role:'user', content:untrustedEvidence(question), timestamp:Date.now() }],
-  }, {
-    apiKey:modelConfig.api_key, signal:AbortSignal.any([signal, AbortSignal.timeout(2400)]), maxRetries:0, maxTokens:180,
-    onPayload: payload => reasoningPayload(payload, modelConfig, 'low', undefined, false, true),
-  }).result();
+  const result = await guardedModelStream({
+    run: attemptSignal => models.streamSimple(model, {
+      systemPrompt, messages:[{role:'user',content:untrustedEvidence(question),timestamp:Date.now()}],
+    }, {
+      apiKey:modelConfig.api_key,signal:attemptSignal,maxRetries:0,maxTokens:180,
+      onPayload:payload=>{
+        const prepared=reasoningPayload(payload,modelConfig,'low',undefined,false,true);
+        onRequest?.(prepared);
+        return prepared;
+      },
+    }),
+    failed: errorMessage=>({
+      role:'assistant',content:[],api:model.api,provider:model.provider,model:model.id,
+      stopReason:'error',timestamp:Date.now(),errorMessage,
+      usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},
+    }),
+  },AbortSignal.any([signal,AbortSignal.timeout(2400)]),2400,async()=>undefined).result();
   signal.throwIfAborted();
   if (result.stopReason !== 'stop' || result.content.some(part => part.type === 'toolCall')) return {usage:result.usage};
   return { route:parseSemanticRoute(result.content.filter(part => part.type === 'text').map(part => part.text).join(''),question,hasFocus),

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { arch, platform } from 'node:os';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { buildAvailableModels, type Config } from '../src/config.js';
+import { buildAvailableModels, deepSeekModel, deepSeekBackupModel, type Config } from '../src/config.js';
 import { IndustrialClient, type Device, type Point } from '../src/industrial.js';
 import { runTask } from '../src/runtime.js';
 import type { Task, TaskStore } from '../src/store.js';
@@ -22,8 +22,8 @@ const points: Record<string, Point[]> = {
   'RHF-01': [1200, 1250, 1300].map((temperature, i) => ({ time: timestamp(['00', '05', '10'][i]), values: { temperature } })),
   'IDF-01': [1120, 1080, 1040].map((rpm, i) => ({ time: timestamp(['00', '05', '10'][i]), values: { rpm } })),
 };
-const primary = 'fixture-primary';
-const backup = 'fixture-backup';
+const primary = deepSeekModel;
+const backup = deepSeekBackupModel;
 const store = { save: async (_task: Task) => {} } as TaskStore;
 
 function event(model: string, delta: Record<string, unknown>, finish: string | null = null) {
@@ -196,7 +196,7 @@ async function main() {
     const origin = `http://127.0.0.1:${address.port}`;
     const model = { model: primary, api_key: 'fixture-provider-key', base_url: origin + '/v1' };
     const config: Config = { port: address.port, industrialApiBaseUrl: origin + '/api', postgres: {},
-      mainModel: model, workerModel: model, availableModels: buildAvailableModels(model, model, [backup]) };
+      mainModel: model, workerModel: model, availableModels: buildAvailableModels(model, model) };
     async function evaluate(scenario: Scenario, iteration: number, previous?: Task) {
       const log = trace(scenario);
       active = log;

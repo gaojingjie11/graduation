@@ -79,7 +79,7 @@ import {
 } from "@element-plus/icons-vue";
 import type { Component } from "vue";
 import type { Alert, Device } from "../api/thesis";
-import { deviceAllows, hasPermission, pagePermission, permission } from "../api/thesis";
+import { canOpenPage, deviceAllows, hasPermission, pagePermission, permission } from "../api/thesis";
 import { formatDate, formatValue, statusText } from "../view/thesis/format";
 
 interface PaletteItem {
@@ -122,8 +122,7 @@ const items = computed<PaletteItem[]>(() => {
 
   const routes = pageEntries.filter((entry) => {
     if (typeof entry.to !== "string") return false;
-    const req = pagePermission(entry.to);
-    return (!req || hasPermission(req)) && matches(`${entry.title} ${entry.subtitle} ${entry.kind}`);
+    return canOpenPage(entry.to) && matches(`${entry.title} ${entry.subtitle} ${entry.kind}`);
   });
 
   const deviceItems: PaletteItem[] = props.devices
@@ -156,7 +155,11 @@ const items = computed<PaletteItem[]>(() => {
       to: `/alerts/${encodeURIComponent(alert.id)}`,
     }));
 
-  const combined = [...deviceItems, ...alertItems, ...routes];
+  const pageItems = routes.map(entry => entry.to === "/agent" && !hasPermission(permission.analysis)
+    ? { ...entry, title: "AI 对话", subtitle: "普通问答，不读取设备数据" }
+    : entry.to === "/homePage" && !hasPermission(permission.overview) && hasPermission(permission.linePreview)
+      ? { ...entry, subtitle: "三维产线工艺展示" } : entry);
+  const combined = [...deviceItems, ...alertItems, ...pageItems];
   if (hasPermission(permission.analysis) && kw.length >= 2) {
     const analyzable = props.devices.filter(device => deviceAllows(device, permission.analysis));
     const single = analyzable.length === 1 ? analyzable[0] : undefined;

@@ -52,13 +52,23 @@ func TestRecentCacheRequiresAuditAndCurrentRevision(t *testing.T) {
 	request.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
 	request.Set("account", data.User{Username: "cache-test"})
 	request.Set("access", data.Access{Revision: revision})
+	if _, _, err := a.vaultRequest(request); !errors.Is(err, data.ErrVaultPolicy) {
+		t.Fatalf("no telemetry grant: expected policy denial, got %v", err)
+	}
+
+	const code = "RHF-01"
+	request.Set("access", data.Access{
+		Revision: revision,
+		Devices: map[string]data.DeviceAccess{
+			code: {Permissions: []string{data.ReadAssets, data.ReadTelemetry}},
+		},
+	})
 	identity, record, err := a.vaultRequest(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	to := time.Now().UTC().Truncate(data.LiveSampleInterval)
 	from := to.Add(-time.Hour)
-	code := "RHF-01"
 	cache.StoreRecent(ctx, identity, code, from, to, []data.Point{{Time: to, Values: map[string]float64{"temperature": 1170}}})
 	points, hit, err := a.auditedRecent(ctx, identity, record, code, from, to)
 	if !hit || err != nil || len(points) != 1 || points[0].Values["temperature"] != 1170 {

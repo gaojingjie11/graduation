@@ -2,10 +2,10 @@ import { IndustrialToolError } from './tool-errors.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
 import { IndustrialClient, HttpError, correlateWithLag, samplingCoverage, minCorrelationSamples, metricSummary, type Device, type Point } from './industrial.js';
-import { searchMaintenanceKnowledge } from './knowledge.js';
+import { searchMaintenanceKnowledge, separateChecks } from './knowledge.js';
 import { dataReadSchemas, focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
 import { exhaustPeer } from './alert-review.js';
-import { processPeers } from './evidence-policy.js';
+import { deviceMentions, processPeers } from './evidence-policy.js';
 
 export function defineTool<P extends TSchema>(name: string, label: string, description: string, parameters: P,
   execute: (args: Static<P>, signal?: AbortSignal) => Promise<unknown>): AgentTool<P> {
@@ -100,7 +100,7 @@ export function industrialTools(api: IndustrialClient) {
       ...timing,breachLeadMinutes,...channels};
   }
 
-  async function reviewSamples(code:string, metric:string, from?:string, to?:string) {
+  async function reviewSamples(code:string, metric:string, from?:string, to?:string, peerCodes?:string[]) {
     const overview = await api.overview();
     const primary = deviceFor(overview.devices,code);
     if (!primary.permissions?.includes('analysis.use') || !primary.permissions.includes('alarms.read')) {
@@ -110,7 +110,7 @@ export function industrialTools(api: IndustrialClient) {
     const secondary = primary.metrics.find(item=>item.key!==metric);
     const fields = secondary ? [main,secondary] : [main];
     const window = bounds(from??overview.start,to??overview.end);
-    const related = processPeers(code);
+    const related = processPeers(code).filter(peer=>!peerCodes || peerCodes.includes(peer));
     const exhaust = exhaustPeer(code);
     const peers = related.flatMap(peerCode=>{
       const device = overview.devices.find(item=>item.code===peerCode && item.permissions?.includes('analysis.use'));
@@ -168,8 +168,9 @@ export function industrialTools(api: IndustrialClient) {
           summary:`共 ${alerts.length} 条授权告警`,alerts,deviceCode,...window,redacted:alerts.some(alert=>alert.value===undefined)};
       }),
     defineTool('query_alert_samples','读取告警及关联设备采样','读取告警指标、同机辅助指标和工艺关联设备，同一时窗内逐设备鉴权。',
-      Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields},strict),
-      ({deviceCode,metric,from,to})=>reviewSamples(deviceCode,metric,from,to)),
+      Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields,
+        peerCodes: Type.Optional(Type.Array(workstationCode,{maxItems:10,uniqueItems:true}))},strict),
+      ({deviceCode,metric,from,to,peerCodes})=>reviewSamples(deviceCode,metric,from,to,peerCodes)),
     defineTool('query_metric_history','分析指标采样','计算区间统计、连续越限和变化速率。受限设备返回定性诊断。',
       dataReadSchemas.query_metric_history,async ({deviceCode,metric,from,to})=>{
         const [item] = await historyEvidence(deviceCode,[metric],from,to);
@@ -220,16 +221,49 @@ export function industrialTools(api: IndustrialClient) {
   ];
 }
 
+function manualScope(focus: string, codes: string[], query: string) {
+  if (!codes.length || !query || focus === '应急处置') return;
+  // Shift and incident procedures can be relevant even when equipment is named.
+  const generalProcedure = /工单|交班|交接|值班|巡检|验收|应急|停机|上报|通报|点检周期|通用|手册目录|全部规程|所有规程/;
+  const dataQuality = /缺测|断档|缺口|漏采|没数据|没更新|不更新|断了|恢复|关闭|阈值|数据超时|不动了|没刷新|断点/;
+  const workflow = /工单.{0,8}(?:关|完成).{0,6}告警|(?:没查完|未完成|没处理完).{0,8}交班|(?:数据|采样)(?:不更新|没更新)|历史告警.{0,6}关闭.{0,10}恢复|曲线.{0,5}缺一段.{0,10}恢复/;
+  if (workflow.test(query) && !separateChecks(query) &&
+      !/联锁|联动|应急|掉速|降速|反馈|超温|温度|过流|专项|排查步骤|点检|巡检|停机|阈值|故障|原因|压力|电流|流量|转速|验收/.test(query)) {
+    return 'general' as const;
+  }
+  if (generalProcedure.test(query) || dataQuality.test(query)) return;
+  const named = new Set(deviceMentions(query).map(item => item.code));
+  // A separately requested check can be reduced to the one authorized
+  // device by the coordinator. Never add the other names back to the scope.
+  if (codes.length === 1) {
+    if (named.has(codes[0]) && (named.size === 1 || separateChecks(query)) &&
+        /掉速|降速|反馈不一致|反馈对不上|炉温过高|温度冲|过流|流量偏低/.test(query) &&
+        !/关联|联动|联锁|因果|同时|权限|申请|审批/.test(query)) return 'individual' as const;
+    return;
+  }
+  if ([...named].some(code => !codes.includes(code))) return;
+  const related = codes.every(code => processPeers(code).some(peer => codes.includes(peer)));
+  if (!related && separateChecks(query) && codes.every(code => named.has(code))) {
+    return 'individual' as const;
+  }
+  if (!related || focus === '现场SOP') return;
+  if (/联锁|转速|降速|掉速|烟道|炉温|静压|过流|电流|液压|除鳞|轧制|配方|供水|流量|变频|温度|压力|反馈|机理|复盘|越限判定|工艺关联/.test(query)) {
+    return 'equipment' as const;
+  }
+}
+
 export function maintenanceTools(api: IndustrialClient) {
   return [
     defineTool('search_knowledge','检索分级运维规程','在核验后的设备范围内查询规程。',
       Type.Object({focus,deviceCodes:limitDevices,query:Type.Optional(Type.String({maxLength:600}))},strict),async ({focus,deviceCodes,query})=>{
         const {devices}=await api.knowledgeAccess(deviceCodes);
-        const encrypted=await api.searchVaultKnowledge(focus, deviceCodes);
+        const scope = manualScope(focus, deviceCodes, query ?? '');
+        const encrypted=await api.searchVaultKnowledge(focus, deviceCodes, scope);
         if (!Array.isArray(encrypted.chunks)) throw new Error('规程检索结果无效');
         const local=await searchMaintenanceKnowledge(focus,deviceCodes,devices,query,encrypted.chunks);
         const result={
           chunks:local.chunks,
+          applicability:local.applicability,
           lockedHighClearanceCount:encrypted.lockedHighClearanceCount+local.lockedHighClearanceCount,
           lockedTelemetryCount:encrypted.lockedTelemetryCount,
           requiredClearance:[encrypted.requiredClearance,local.requiredClearance].filter(Boolean).sort()[0],
