@@ -3,10 +3,8 @@ set -euo pipefail
 umask 077
 
 root=/opt/industrial-graduation
-repository=https://github.com/gaojingjie11/graduation
 registry=ghcr.io/gaojingjie11/graduation-crypto
 services=(signer crypto backend agent web)
-export GIT_TERMINAL_PROMPT=0
 
 read -r requested
 read -r actor
@@ -19,10 +17,16 @@ exec 9>"$root/deploy.lock"
 flock -w 600 9
 
 branch_tip() {
-  git ls-remote --exit-code "$repository.git" refs/heads/main | cut -f1
+  local tip
+  tip=$(curl -fsS --retry 2 --connect-timeout 8 --max-time 15 \
+    https://api.github.com/repos/gaojingjie11/graduation/git/ref/heads/main |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
+  [[ $tip =~ ^[0-9a-f]{40}$ ]]
+  printf '%s\n' "$tip"
 }
 
-if [[ $(branch_tip) != "$requested" ]]; then
+tip=$(branch_tip)
+if [[ $tip != "$requested" ]]; then
   echo "Skipping a commit superseded on main"
   exit 0
 fi
@@ -71,7 +75,8 @@ for target in web backend agent crypto; do
   [[ $revision == "$requested" ]] || { echo "Incorrect image revision: $image" >&2; exit 1; }
 done
 
-if [[ $(branch_tip) != "$requested" ]]; then
+tip=$(branch_tip)
+if [[ $tip != "$requested" ]]; then
   echo "Skipping a commit superseded during image pull"
   if [[ $requested != "$active" && $requested != "$previous" ]]; then
     for image in "${candidate_images[@]}"; do docker image rm "$image" >/dev/null || true; done
