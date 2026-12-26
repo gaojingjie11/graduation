@@ -6,7 +6,7 @@
           <el-icon><ArrowLeft /></el-icon>返回工作台
         </RouterLink>
         <div class="board-brand">
-          <img src="/industrial-mark.svg" alt="" width="28" height="28" />
+          <ProductMark class="board-mark" />
           <h1>{{ overview?.workshop || "产线大屏" }}</h1>
         </div>
       </div>
@@ -169,6 +169,7 @@ import { ArrowLeft, FullScreen, VideoPlay } from "@element-plus/icons-vue";
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { deviceAllows, errorMessage, getOverview, hasPermission, permission, type Overview } from "../../api/thesis";
+import ProductMark from "../../compoents/identity/ProductMark.vue";
 import ThemeSwitch from "../../compoents/identity/ThemeSwitch.vue";
 import AnimatedNumber from "../../compoents/motion/AnimatedNumber.vue";
 import BoardStage from "./BoardStage.vue";

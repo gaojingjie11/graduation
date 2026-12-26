@@ -465,8 +465,6 @@ onBeforeUnmount(() => {
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  box-shadow: 0 3px 10px rgba(46, 80, 110, 0.18);
   transition: transform 220ms var(--ease-spring);
 }
 .side-brand:hover .brand-mark {

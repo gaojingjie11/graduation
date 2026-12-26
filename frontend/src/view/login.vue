@@ -136,12 +136,8 @@
           <!-- Machined Lanyard Aperture Slot -->
           <div class="lanyard-aperture" aria-hidden="true" />
 
-          <!-- Apple-Style Glossy App Squircle & Clean Display Header -->
           <div class="pass-header">
-            <div class="app-squircle" aria-hidden="true">
-              <span class="squircle-gloss" />
-              <ProductMark class="squircle-icon" />
-            </div>
+            <ProductMark class="pass-brand-mark" />
             <h1 id="login-heading">{{ isRegister ? "创建账号" : "通行验证" }}</h1>
             <p class="pass-subtitle">{{ isRegister ? "注册后可登录并申请设备权限" : "使用平台账号登录运维工作台" }}</p>
           </div>
@@ -817,8 +813,6 @@ html.dark .crystal-pill {
 .masthead-mark {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(25, 48, 74, 0.14);
 }
 .masthead-brand strong {
   font-size: 14.5px;
@@ -936,35 +930,10 @@ html.dark .lanyard-aperture {
   text-align: center;
   margin-bottom: 22px;
 }
-.app-squircle {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 54px;
-  height: 54px;
+.pass-brand-mark {
+  width: 46px;
+  height: 46px;
   margin: 0 auto 14px;
-  border-radius: 15px;
-  background: linear-gradient(180deg, #5282b0 0%, #2b4f73 100%);
-  box-shadow:
-    0 12px 24px rgba(40, 74, 108, 0.26),
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.55);
-  overflow: hidden;
-}
-html.dark .app-squircle {
-  box-shadow:
-    0 12px 26px rgba(0, 0, 0, 0.44),
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.45);
-}
-.squircle-gloss {
-  position: absolute;
-  inset: 0 0 50% 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0));
-  pointer-events: none;
-}
-.squircle-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
 }
 
 .pass-header h1 {
@@ -1234,7 +1203,7 @@ html.dark .pass-footer {
 .pass-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .signup-success { position: relative; z-index: 1; margin: 0 0 12px; color: var(--status-normal); font-size: 13px; }
 .register-stage .pass-header { margin-bottom: 14px; }
-.register-stage .app-squircle { width: 44px; height: 44px; margin-bottom: 8px; }
+.register-stage .pass-brand-mark { width: 38px; height: 38px; margin-bottom: 8px; }
 
 .sr-only {
   position: absolute;

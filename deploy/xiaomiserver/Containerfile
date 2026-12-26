@@ -10,6 +10,8 @@ COPY frontend/nginx-spa.conf /etc/nginx/conf.d/default.conf
 COPY deploy/xiaomiserver/gateway.inc /etc/nginx/graduation-gateway.inc
 RUN sed -i '/index index.html;/a\    include /etc/nginx/graduation-gateway.inc;' /etc/nginx/conf.d/default.conf
 COPY --from=frontend-build /build/dist-thesis/ /usr/share/nginx/html/
+# The deployment archive is extracted under a private umask. Only public web assets need worker access.
+RUN chmod -R a+rX /usr/share/nginx/html
 
 FROM golang:1.24-alpine AS backend-build
 WORKDIR /build
