@@ -3,13 +3,12 @@ set -euo pipefail
 umask 077
 
 root=/opt/industrial-graduation
-registry=ghcr.io/gaojingjie11/graduation-crypto
+registry=industrial-graduation
 services=(signer crypto backend agent web)
 
 read -r requested
-read -r actor
 read -r token
-[[ $requested =~ ^[0-9a-f]{40}$ && $actor =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$ && -n $token ]] || {
+[[ $requested =~ ^[0-9a-f]{40}$ && $token =~ ^[a-zA-Z0-9_]+$ ]] || {
   echo "Invalid release request" >&2
   exit 2
 }
@@ -18,7 +17,8 @@ flock -w 600 9
 
 branch_tip() {
   local tip
-  tip=$(curl -fsS --retry 2 --connect-timeout 8 --max-time 15 \
+  tip=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl --config - -H 'Cache-Control: no-cache' -fsS --retry 2 --connect-timeout 8 --max-time 15 \
     https://api.github.com/repos/gaojingjie11/graduation/git/ref/heads/main |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
   [[ $tip =~ ^[0-9a-f]{40}$ ]]
@@ -27,8 +27,8 @@ branch_tip() {
 
 tip=$(branch_tip)
 if [[ $tip != "$requested" ]]; then
-  echo "Skipping a commit superseded on main"
-  exit 0
+  echo "Current main is $tip, requested $requested. Deployment skipped." >&2
+  exit 1
 fi
 
 active=$(cat "$root/current" 2>/dev/null || true)
@@ -47,12 +47,6 @@ if (( available_kib < 1572864 )); then
   exit 1
 fi
 
-DOCKER_CONFIG=$(mktemp -d /run/graduation-docker.XXXXXXXX)
-export DOCKER_CONFIG
-trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-printf '%s' "$token" | docker login ghcr.io -u "$actor" --password-stdin >/dev/null
-unset token
-
 compose() {
   local release="$1"
   shift
@@ -66,18 +60,19 @@ curl -fsSL --retry 3 --connect-timeout 12 --max-time 60 \
   -o "$root/releases/$requested/compose.yml.tmp"
 mv "$root/releases/$requested/compose.yml.tmp" "$root/releases/$requested/compose.yml"
 compose "$requested" config -q
+echo "Receiving $requested over SSH"
+timeout 600 docker load
 candidate_images=()
 for target in web backend agent crypto; do
   image="$registry:$target-$requested"
   candidate_images+=("$image")
-  docker pull "$image"
   revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
   [[ $revision == "$requested" ]] || { echo "Incorrect image revision: $image" >&2; exit 1; }
 done
 
 tip=$(branch_tip)
 if [[ $tip != "$requested" ]]; then
-  echo "Skipping a commit superseded during image pull"
+  echo "Skipping a commit superseded during transfer"
   if [[ $requested != "$active" && $requested != "$previous" ]]; then
     for image in "${candidate_images[@]}"; do docker image rm "$image" >/dev/null || true; done
     rm -rf -- "$root/releases/$requested"
@@ -95,8 +90,8 @@ probe() {
 
 activate() {
   local release="$1"
-  compose "$release" up -d --wait --wait-timeout 160 postgres mongo minio redis signer || return 1
-  compose "$release" up -d --wait --wait-timeout 95 crypto || return 1
+  compose "$release" up -d --pull never --wait --wait-timeout 160 postgres mongo minio redis signer || return 1
+  compose "$release" up -d --pull never --wait --wait-timeout 95 crypto || return 1
   if [[ ! -f "$root/seeded" ]]; then
     compose "$release" run --no-deps --rm -T backend -seed-phase1b /opt/seed.md || return 1
     compose "$release" run --no-deps --rm -T agent node dist/export-manuals.js |
