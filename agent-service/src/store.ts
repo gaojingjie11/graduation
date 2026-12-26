@@ -18,7 +18,7 @@ export interface Evidence { id: string; actor: Actor; tool: string; title: strin
 export interface Task {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { selectedTurns?: number[]; ordinary?: boolean; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  context?: { selectedTurns?: number[]; ordinary?: boolean; deniedTopic?: '工单' | '采样' | '告警' | '采样和告警' | '规程'; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TimingBreakdown;
   modelRequests?: {total:number; thinking:number; effort?:string};
   benchmarkScheme?: BenchmarkScheme;

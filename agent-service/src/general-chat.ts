@@ -3,6 +3,7 @@ import { createModel } from './model.js';
 import { guardedModelStream } from './model-stream.js';
 import { reasoningPayload, reasoningProfiles, recordModelRequest, reasoningSummary, responseGuidance } from './reasoning.js';
 import { conversationIntent, helpAnswer, type ConversationIntent } from './assistant-help.js';
+import { deviceMentions } from './evidence-policy.js';
 import { answerText } from './answer-text.js';
 import { selectTaskRoute } from './task-routing.js';
 import { conversationContext } from './context.js';
@@ -25,6 +26,35 @@ export function requestsProtectedData(task: Task): boolean {
   const ask = /(?:查[看询找]?|核对|分析|读数|数据|趋势|状态|工况|多少|怎么了|如何|情况|正常吗|有.*[吗么]|越限|是否)/u.test(text);
   return (actual && subject && ask) ||
     /(?:创建|新建|关闭|完成|流转|修改|删除|发布|提交|导出|解密|签发).{0,14}(?:工单|告警|通报|数据|密钥|凭据|规程|审计)/u.test(text);
+}
+
+type DeniedTopic = NonNullable<Task['context']>['deniedTopic'];
+
+function requestedTopic(prompt: string): DeniedTopic {
+  if (/工单/u.test(prompt)) return '工单';
+  if (/规程|手册/u.test(prompt)) return '规程';
+  const metric = /温度|转速|采样|压力|电流|趋势|速度|流量|读数/u.test(prompt);
+  if (/告警|报警/u.test(prompt)) return metric ? '采样和告警' : '告警';
+  if (metric) return '采样';
+}
+
+// Carry only a denied request's category, never another device's evidence.
+export function deniedFollowUp(task: Task, previous?: Task) {
+  if (!previous?.context?.ordinary || !previous.context.deniedTopic ||
+      previous.turn !== (task.turn ?? 0) - 1 || previous.evidence.length ||
+      previous.deviceCode || previous.alertId || task.deviceCode || task.alertId || task.benchmarkScheme) return;
+  const target = task.prompt.replace(/\s+/gu, '').replace(/^(?:那(?:么)?|换成|再看)/u, '').replace(/(?:呢|怎么样|如何)[？?。！!]*$/u, '');
+  const mention = deviceMentions(target).find(item => item.start === 0 && item.end === target.length);
+  if (mention) return { topic: previous.context.deniedTopic, code: mention.code };
+}
+
+// Only answer from the selected, same-scope turns. A denied read produced no measurements.
+export function deniedRecall(prompt: string, selected: Task[]) {
+  const refs = referencedTurns(prompt);
+  if (!refs.length || !/(?:末值|读数|采样值|实测值|最大值|最小值|越限时间)/u.test(prompt)) return;
+  if (!refs.every(n => selected.some(t => t.turn === n && t.status === 'completed' &&
+      t.context?.ordinary && t.context.deniedTopic && !t.evidence.length))) return;
+  return '所引用的轮次没有设备读取权限，未取得采样数据，无法给出对应数值或越限时间。本轮未重新查询。';
 }
 
 // This path receives only the current question and other ordinary-chat turns
@@ -60,7 +90,11 @@ export async function runGeneralChat(task: Task, config: Config, store: TaskStor
       local = helpAnswer(intent, permissions);
     }
     const recent = scopedHistory(task, seed.history);
-    const readChat = !local && !requestsProtectedData(task);
+    const followUp = !local && !intent && !permissions.includes('analysis.use')
+      ? deniedFollowUp(task, recent.at(-1)) : undefined;
+    const readChat = !local && !followUp && !requestsProtectedData(task);
+    const deniedTopic = followUp?.topic ?? (!local && !readChat ? requestedTopic(task.prompt) : undefined);
+    if (followUp) local = `当前账号也无权查看 ${followUp.code} 的${followUp.topic}。可在「运维协同 → 协查申请」申请该设备的权限。`;
     const plainTurn = (turn: Task) => !turn.deviceCode && !turn.alertId && !turn.evidence.length &&
       !turn.proposals?.length && !turn.navigation?.length;
     const selected = readChat && intent !== 'concept' ? selectContext(task, recent.filter(plainTurn), true) : [];
@@ -76,10 +110,13 @@ export async function runGeneralChat(task: Task, config: Config, store: TaskStor
     if (readChat && referencedTurns(task.prompt).some(n => !selected.some(turn => turn.turn === n))) {
       local = '没有找到对应的普通对话记录，请核对轮次编号。';
     }
+    if (readChat && !local && !permissions.includes('analysis.use')) local = deniedRecall(task.prompt, selected);
     const context = conversationContext(selected, 6000, 11);
-    task.context = { compressed: false, throughTurn: 0, recentTurns: recent.length, ordinary: true,
+    const history = context.entries.map(({turn, question, answer}) =>
+      JSON.stringify({turn, question, answer})).join('\n');
+    task.context = { compressed: false, throughTurn: 0, recentTurns: recent.length, ordinary: true, deniedTopic,
       selectedTurns: context.usedTurns, archivedTurnCount: seed.archive?.count ?? 0,
-      characters: context.text.length };
+      characters: history.length };
     if (intent !== 'question_history') emit('start', local ? '解答使用问题' : '普通对话', 'Agent core');
     let result = local ?? permissionDenied;
     if (readChat && !local) {
@@ -95,7 +132,7 @@ export async function runGeneralChat(task: Task, config: Config, store: TaskStor
       const stream = guardedModelStream({
         run: (attemptSignal) => models.streamSimple(model, {
           systemPrompt, messages: [
-            ...(context.text ? [{ role: 'user' as const, content: '此前对话（仅供延续普通问答）：\n' + context.text, timestamp: Date.now() }] : []),
+            ...(history ? [{ role: 'user' as const, content: '此前对话（仅供延续普通问答）：\n' + history, timestamp: Date.now() }] : []),
             { role: 'user', content: task.prompt, timestamp: Date.now() },
           ],
         }, {
