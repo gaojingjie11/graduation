@@ -7,8 +7,8 @@ registry=industrial-graduation
 services=(signer crypto backend agent web)
 
 read -r requested
-read -r token
-[[ $requested =~ ^[0-9a-f]{40}$ && $token =~ ^[a-zA-Z0-9_]+$ ]] || {
+read -r protocol
+[[ $requested =~ ^[0-9a-f]{40}$ && $protocol == gzip-v1 ]] || {
   echo "Invalid release request" >&2
   exit 2
 }
@@ -17,9 +17,8 @@ flock -w 600 9
 
 branch_tip() {
   local tip
-  tip=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-    curl --config - -H 'Cache-Control: no-cache' -fsS --retry 2 --connect-timeout 8 --max-time 15 \
-    https://api.github.com/repos/gaojingjie11/graduation/git/ref/heads/main |
+  tip=$(curl -H 'Cache-Control: no-cache' -fsS --retry 2 --connect-timeout 8 --max-time 15 \
+    "https://api.github.com/repos/gaojingjie11/graduation/git/ref/heads/main?check=$(date +%s%N)" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
   [[ $tip =~ ^[0-9a-f]{40}$ ]]
   printf '%s\n' "$tip"

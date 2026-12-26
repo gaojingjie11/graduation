@@ -1,10 +1,10 @@
 # xiaomiserver 自动部署
 
-GitHub Actions 为 main 的提交构建 Linux 镜像，镜像标签由服务名和提交 SHA 组成。通过 SSH 直接发送压缩后的镜像。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
+GitHub Actions 在拉取请求和 main 推送时运行 Go、Agent 和密码服务测试。测试通过后，main 的提交会构建 Linux 镜像，镜像标签由服务名和提交 SHA 组成。通过 SSH 直接发送压缩后的镜像。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
 
 ## 首次安装
 
-服务器部署目录为 `/opt/industrial-graduation`，由 root 持有。将 `deploy.sh` 安装为该目录下 root 拥有的可执行文件，再运行 `init.py` 生成服务器独立的数据库、应用密钥及初始管理员密码。部署账号 `graduation-deploy` 的 SSH 公钥只允许运行这个入口。GitHub Actions 使用仓库 Secret `XIAOMI_DEPLOY_KEY` 和 `XIAOMI_KNOWN_HOSTS`。模型配置位于 `private/agent/models.local.yaml`。部署脚本本身更新时，需要同步安装到服务器。
+服务器部署目录为 `/opt/industrial-graduation`，由 root 持有。将 `deploy.sh` 安装为该目录下 root 拥有的可执行文件，再运行 `init.py` 生成服务器独立的数据库、应用密钥及初始管理员密码。部署账号 `graduation-deploy` 的 SSH 公钥只允许运行这个入口。GitHub Actions 使用仓库 Secret `SERVER_IP`、`SERVER_USER`、`SERVER_SSH_KEY` 和 `SERVER_KNOWN_HOSTS`。模型配置位于 `private/agent/models.local.yaml`。部署脚本本身更新时，需要同步安装到服务器。
 
 新实例使用独立数据卷，第一次启动建立密钥及演示数据。服务器管理员可在 `private/backend.env` 查阅首次生成的 admin 密码。写入操作影响服务器实例的独立数据。服务器端修改账户密码后，初始化密码不会覆盖现有密码。短信和邮件使用各自的服务端配置。
 

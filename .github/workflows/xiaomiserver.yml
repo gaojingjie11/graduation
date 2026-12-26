@@ -2,22 +2,68 @@ name: Deploy graduation to xiaomiserver
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: graduation-main
+  group: graduation-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: backend/go.sum
+      - name: Go gateway and business tests
+        working-directory: backend
+        run: go test ./router/thesis ./service/thesis
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: agent-service/package-lock.json
+      - name: Agent tests including PostgreSQL restart recovery
+        working-directory: agent-service
+        env:
+          THESIS_TEST_AGENT_CHECKPOINT_PG: postgresql://postgres:ci-only@127.0.0.1:5432/postgres
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm test
+      - name: Crypto service tests
+        working-directory: crypto-service
+        run: |
+          docker run --rm -v "$PWD:/app" -w /app python:3.12-slim-bookworm sh -ec '
+            pip install --disable-pip-version-check uv==0.9.27
+            uv run --locked --extra server --extra test pytest -q
+          '
   deploy:
-    if: github.ref == 'refs/heads/main'
+    needs: checks
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Build the four release images
@@ -32,8 +78,10 @@ jobs:
       - name: Activate the current main commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPLOY_KEY: ${{ secrets.XIAOMI_DEPLOY_KEY }}
-          KNOWN_HOSTS: ${{ secrets.XIAOMI_KNOWN_HOSTS }}
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          DEPLOY_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           umask 077
@@ -51,9 +99,9 @@ jobs:
             images+=("industrial-graduation:$target-$GITHUB_SHA")
           done
           {
-            printf '%s\n' "$GITHUB_SHA" "$GH_TOKEN"
+            printf '%s\n' "$GITHUB_SHA" gzip-v1
             docker save "${images[@]}" | gzip -1
           } | \
             ssh -F /dev/null -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
-              -o ConnectTimeout=20 -o ServerAliveInterval=15 -T graduation-deploy@42.193.104.173
+              -o ConnectTimeout=20 -o ServerAliveInterval=15 -T "$SERVER_USER@$SERVER_IP"
