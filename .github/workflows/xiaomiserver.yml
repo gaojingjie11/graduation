@@ -66,16 +66,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Build the four release images
-        run: |
-          set -euo pipefail
-          for target in web backend agent crypto; do
-            docker build -f deploy/xiaomiserver/Containerfile --target "$target" \
-              --label org.opencontainers.image.source=https://github.com/gaojingjie11/graduation \
-              --label org.opencontainers.image.revision="$GITHUB_SHA" \
-              --tag "industrial-graduation:$target-$GITHUB_SHA" .
-          done
-      - name: Activate the current main commit
+      - name: Send tracked sources and run the server deployment script
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVER_IP: ${{ secrets.SERVER_IP }}
@@ -94,13 +85,11 @@ jobs:
             echo "Superseded by $tip"
             exit 0
           fi
-          images=()
-          for target in web backend agent crypto; do
-            images+=("industrial-graduation:$target-$GITHUB_SHA")
-          done
           {
-            printf '%s\n' "$GITHUB_SHA" gzip-v1
-            docker save "${images[@]}" | gzip -1
+            printf '%s\n' "$GITHUB_SHA" source-v1
+            git archive --format=tar.gz "$GITHUB_SHA" -- .dockerignore \
+              backend frontend agent-service crypto-service deploy/xiaomiserver \
+              ':(exclude)frontend/dist.zip' ':(exclude)crypto-service/experiments'
           } | \
             ssh -F /dev/null -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \

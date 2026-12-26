@@ -64,7 +64,7 @@ services:
       retries: 18
   signer:
     <<: *app
-    image: industrial-graduation:crypto-${RELEASE:?commit required}
+    image: industrial-graduation:crypto-${CRYPTO_SHA:?commit required}
     environment:
       THESIS_VAULT_STATE: /vault
     volumes:
@@ -77,7 +77,7 @@ services:
       retries: 18
   crypto:
     <<: *app
-    image: industrial-graduation:crypto-${RELEASE:?commit required}
+    image: industrial-graduation:crypto-${CRYPTO_SHA:?commit required}
     depends_on:
       signer:
         condition: service_healthy
@@ -94,7 +94,7 @@ services:
       retries: 12
   backend:
     <<: *app
-    image: industrial-graduation:backend-${RELEASE:?commit required}
+    image: industrial-graduation:backend-${BACKEND_SHA:?commit required}
     env_file: ./private/backend.env
     volumes:
       - ./private/vault:/vault
@@ -107,7 +107,7 @@ services:
       retries: 16
   agent:
     <<: *app
-    image: industrial-graduation:agent-${RELEASE:?commit required}
+    image: industrial-graduation:agent-${AGENT_SHA:?commit required}
     environment:
       THESIS_DELEGATION_KEY_FILE: /run/graduation/delegation.key
     volumes:
@@ -120,7 +120,7 @@ services:
       retries: 16
   web:
     <<: *app
-    image: industrial-graduation:web-${RELEASE:?commit required}
+    image: industrial-graduation:web-${WEB_SHA:?commit required}
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 5s

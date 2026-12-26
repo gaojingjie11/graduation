@@ -8,7 +8,7 @@ services=(signer crypto backend agent web)
 
 read -r requested
 read -r protocol
-[[ $requested =~ ^[0-9a-f]{40}$ && $protocol == gzip-v1 ]] || {
+[[ $requested =~ ^[0-9a-f]{40}$ && $protocol == source-v1 ]] || {
   echo "Invalid release request" >&2
   exit 2
 }
@@ -50,28 +50,53 @@ compose() {
   local release="$1"
   shift
   RELEASE="$release" docker compose --project-directory "$root" \
+    --env-file "$root/releases/$release/images.env" \
     -f "$root/releases/$release/compose.yml" "$@"
 }
 
-mkdir -p "$root/releases/$requested"
-curl -fsSL --retry 3 --connect-timeout 12 --max-time 60 \
-  "https://raw.githubusercontent.com/gaojingjie11/graduation/$requested/deploy/xiaomiserver/compose.yml" \
-  -o "$root/releases/$requested/compose.yml.tmp"
-mv "$root/releases/$requested/compose.yml.tmp" "$root/releases/$requested/compose.yml"
-compose "$requested" config -q
-echo "Receiving $requested over SSH"
-timeout 600 docker load
+release_dir="$root/releases/$requested"
+mkdir -p "$release_dir"
+stage=$(mktemp -d "$root/incoming.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+echo "Receiving source for $requested"
+timeout 120 tar -xzf - --no-same-owner --no-same-permissions -C "$stage"
+cd "$stage"
+cp deploy/xiaomiserver/compose.yml "$release_dir/compose.yml"
 candidate_images=()
-for target in web backend agent crypto; do
+for target in backend crypto agent web; do
+  case "$target" in
+    backend) inputs=(backend agent-service/knowledge/03-l2-furnace-flue-interlock.md) ;;
+    crypto) inputs=(crypto-service/src crypto-service/pyproject.toml crypto-service/uv.lock) ;;
+    agent) inputs=(agent-service/src agent-service/knowledge agent-service/package.json agent-service/package-lock.json agent-service/tsconfig.json) ;;
+    web) inputs=(frontend deploy/xiaomiserver/gateway.inc) ;;
+  esac
+  digest=$(find "${inputs[@]}" .dockerignore deploy/xiaomiserver/Containerfile -type f -print0 |
+    sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+  printf '%s\n' "$digest" > "$stage/$target.digest"
   image="$registry:$target-$requested"
+  if [[ -n $active && -f "$root/releases/$active/$target.digest" ]] &&
+     cmp -s "$stage/$target.digest" "$root/releases/$active/$target.digest"; then
+    old=$(sed -n "s/^${target^^}_SHA=//p" "$root/releases/$active/images.env")
+    if [[ $old =~ ^[0-9a-f]{40}$ ]] && docker image inspect "$registry:$target-$old" >/dev/null 2>&1; then
+      echo "Reusing $target from $old"
+      printf '%s_SHA=%s\n' "${target^^}" "$old" >> "$stage/images.env"
+      continue
+    fi
+  fi
+  echo "Building $target"
+  docker buildx build --builder industrial-graduation --load --progress=plain \
+    --label "org.opencontainers.image.revision=$requested" \
+    -f deploy/xiaomiserver/Containerfile --target "$target" -t "$image" .
   candidate_images+=("$image")
-  revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
-  [[ $revision == "$requested" ]] || { echo "Incorrect image revision: $image" >&2; exit 1; }
+  printf '%s_SHA=%s\n' "${target^^}" "$requested" >> "$stage/images.env"
 done
+cp "$stage/"*.digest "$stage/images.env" "$release_dir/"
+cd "$root"
+compose "$requested" config -q
 
 tip=$(branch_tip)
 if [[ $tip != "$requested" ]]; then
-  echo "Skipping a commit superseded during transfer"
+  echo "Skipping a commit superseded during build"
   if [[ $requested != "$active" && $requested != "$previous" ]]; then
     for image in "${candidate_images[@]}"; do docker image rm "$image" >/dev/null || true; done
     rm -rf -- "$root/releases/$requested"
@@ -137,10 +162,15 @@ docker ps -a -q --filter label=com.docker.compose.project=industrial-graduation 
   --filter label=com.docker.compose.oneoff=True |
   while read -r id; do docker rm "$id" >/dev/null || true; done
 for target in web backend agent crypto; do
+  keep=$(sed -n "s/^${target^^}_SHA=//p" "$root/releases/$requested/images.env")
+  rollback=''
+  if [[ -n $previous ]]; then
+    rollback=$(sed -n "s/^${target^^}_SHA=//p" "$root/releases/$previous/images.env")
+  fi
   docker image ls "$registry" --format '{{.Tag}}' |
     while read -r tag; do
       if [[ $tag =~ ^${target}-([0-9a-f]{40})$ ]] &&
-         [[ ${BASH_REMATCH[1]} != "$requested" && ${BASH_REMATCH[1]} != "$previous" ]]; then
+         [[ ${BASH_REMATCH[1]} != "$keep" && ${BASH_REMATCH[1]} != "$rollback" ]]; then
         docker image rm "$registry:$tag" >/dev/null || true
       fi
     done
@@ -151,5 +181,6 @@ for directory in "$root"/releases/*; do
     rm -rf -- "$directory"
   fi
 done
+docker buildx prune --builder industrial-graduation --max-used-space 512MB --force
 echo "Healthy on 127.0.0.1:18092, release $requested"
 compose "$requested" ps

@@ -1,6 +1,6 @@
 # xiaomiserver 自动部署
 
-GitHub Actions 在拉取请求和 main 推送时运行 Go、Agent 和密码服务测试。测试通过后，main 的提交会构建 Linux 镜像，镜像标签由服务名和提交 SHA 组成。通过 SSH 直接发送压缩后的镜像。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
+GitHub Actions 在拉取请求和 main 推送时运行 Go、Agent 和密码服务测试。测试通过后，GitHub Actions 通过 SSH 发送该提交的源码。服务器对比各服务的构建输入，只重建有改动的服务，镜像标签由服务名和提交 SHA 组成。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
 
 ## 首次安装
 
@@ -20,4 +20,4 @@ ssh -N -L 18092:127.0.0.1:18092 xiaomiserver
 
 ## 更新与保留
 
-Compose 仅管理 `industrial-graduation` 项目。新版本探活失败时，脚本重新启动上一个已验证版本。成功后保留当前和上一版的镜像标签与发布配置，清理更旧且可删除的本项目镜像和退出的临时容器。业务数据卷、密钥目录和服务器其他项目独立保留。
+服务器使用名为 industrial-graduation 的独立 Buildx 构建器，部署后将可回收构建缓存压缩到 512 MB 以内。Compose 仅管理 `industrial-graduation` 项目。新版本探活失败时，脚本重新启动上一个已验证版本。成功后保留当前和上一版的镜像标签与发布配置，清理更旧且可删除的本项目镜像和退出的临时容器。业务数据卷、密钥目录和服务器其他项目独立保留。
