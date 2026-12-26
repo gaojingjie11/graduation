@@ -1,6 +1,6 @@
 # xiaomiserver 自动部署
 
-GitHub Actions 为 main 的提交构建 Linux 镜像，并把提交 SHA 作为镜像标签。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
+GitHub Actions 为 main 的提交构建 Linux 镜像，镜像标签由服务名和提交 SHA 组成。镜像共用一个 GHCR 包。发布任务使用受限的 SSH 密钥调用服务器上的部署入口。服务器在锁内核对 main 的当前 SHA 和镜像版本，运行 Compose 等待服务进入健康状态，再检查 Web 页面、Go 网关和 Agent 的 HTTP 响应。
 
 ## 首次安装
 

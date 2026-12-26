@@ -4,7 +4,7 @@ umask 077
 
 root=/opt/industrial-graduation
 repository=https://github.com/gaojingjie11/graduation
-registry=ghcr.io/gaojingjie11/graduation
+registry=ghcr.io/gaojingjie11/graduation-crypto
 services=(signer crypto backend agent web)
 export GIT_TERMINAL_PROMPT=0
 
@@ -62,10 +62,10 @@ curl -fsSL --retry 3 --connect-timeout 12 --max-time 60 \
   -o "$root/releases/$requested/compose.yml.tmp"
 mv "$root/releases/$requested/compose.yml.tmp" "$root/releases/$requested/compose.yml"
 compose "$requested" config -q
-had_image=()
+candidate_images=()
 for target in web backend agent crypto; do
-  image="$registry-$target:$requested"
-  had_image+=("$image")
+  image="$registry:$target-$requested"
+  candidate_images+=("$image")
   docker pull "$image"
   revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
   [[ $revision == "$requested" ]] || { echo "Incorrect image revision: $image" >&2; exit 1; }
@@ -74,7 +74,7 @@ done
 if [[ $(branch_tip) != "$requested" ]]; then
   echo "Skipping a commit superseded during image pull"
   if [[ $requested != "$active" && $requested != "$previous" ]]; then
-    for image in "${had_image[@]}"; do docker image rm "$image" >/dev/null || true; done
+    for image in "${candidate_images[@]}"; do docker image rm "$image" >/dev/null || true; done
     rm -rf -- "$root/releases/$requested"
   fi
   exit 0
@@ -114,12 +114,12 @@ if ! activate "$requested"; then
       echo "Rollback health check failed. Retaining both versions for diagnosis." >&2
       exit 1
     fi
-    for image in "${had_image[@]}"; do
+    for image in "${candidate_images[@]}"; do
       [[ $requested == "$previous" ]] || docker image rm "$image" >/dev/null || true
     done
   elif [[ -z $active ]]; then
     compose "$requested" rm -sf "${services[@]}" || true
-    for image in "${had_image[@]}"; do docker image rm "$image" >/dev/null || true; done
+    for image in "${candidate_images[@]}"; do docker image rm "$image" >/dev/null || true; done
   fi
   exit 1
 fi
@@ -138,10 +138,11 @@ docker ps -a -q --filter label=com.docker.compose.project=industrial-graduation 
   --filter label=com.docker.compose.oneoff=True |
   while read -r id; do docker rm "$id" >/dev/null || true; done
 for target in web backend agent crypto; do
-  docker image ls "$registry-$target" --format '{{.Tag}}' |
+  docker image ls "$registry" --format '{{.Tag}}' |
     while read -r tag; do
-      if [[ $tag =~ ^[0-9a-f]{40}$ && $tag != "$requested" && $tag != "$previous" ]]; then
-        docker image rm "$registry-$target:$tag" >/dev/null || true
+      if [[ $tag =~ ^${target}-([0-9a-f]{40})$ ]] &&
+         [[ ${BASH_REMATCH[1]} != "$requested" && ${BASH_REMATCH[1]} != "$previous" ]]; then
+        docker image rm "$registry:$tag" >/dev/null || true
       fi
     done
 done

@@ -33,12 +33,16 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          tag="ghcr.io/gaojingjie11/graduation-$TARGET:$GITHUB_SHA"
+          tag="ghcr.io/gaojingjie11/graduation-crypto:$TARGET-$GITHUB_SHA"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker build -f deploy/xiaomiserver/Containerfile --target "$TARGET" \
             --label org.opencontainers.image.source=https://github.com/gaojingjie11/graduation \
             --label org.opencontainers.image.revision="$GITHUB_SHA" --tag "$tag" .
-          docker push "$tag"
+          for attempt in 1 2 3; do
+            if docker push "$tag"; then exit 0; fi
+            sleep "$((attempt * 3))"
+          done
+          exit 1
   deploy:
     needs: images
     runs-on: ubuntu-latest
