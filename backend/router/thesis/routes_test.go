@@ -420,7 +420,7 @@ func (m *mutablePasswordAccounts) UpdatePersonalPassword(_ context.Context, user
 	if currentPassword == newPassword {
 		return 0, data.ErrPasswordUnchanged
 	}
-	if len(newPassword) < 8 || len(newPassword) > 72 {
+	if len(newPassword) < 6 || len(newPassword) > 72 {
 		return 0, data.ErrInvalidAccess
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.MinCost)

@@ -137,7 +137,7 @@
               class="tall-input"
               :type="showNext ? 'text' : 'password'"
               autocomplete="new-password"
-              placeholder="设置新密码（至少 8 位）"
+              placeholder="设置新密码（至少 6 位）"
             >
               <template #suffix>
                 <button type="button" class="vis-btn" @click="showNext = !showNext">
@@ -314,8 +314,8 @@ async function submitPassword() {
     pwdError.value = "请输入当前密码";
     return;
   }
-  if (newBytes.value < 8 || newBytes.value > 72) {
-    pwdError.value = "新密码长度须为 8–72 位";
+  if (newBytes.value < 6 || newBytes.value > 72) {
+    pwdError.value = "新密码长度须为 6–72 位";
     return;
   }
   if (newPassword.value !== confirmPassword.value) {

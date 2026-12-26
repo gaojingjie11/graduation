@@ -342,7 +342,7 @@
           </div>
 
           <div v-if="modal.create" class="field-item">
-            <label for="u-pwd">初始登录密码（8–72 位）</label>
+            <label for="u-pwd">初始登录密码（6–72 位）</label>
             <el-input
               id="u-pwd"
               v-model="modal.password"
@@ -1213,8 +1213,8 @@ async function submitModal() {
   try {
     if (m.kind === "reset-password") {
       const size = new TextEncoder().encode(m.password).length;
-      if (size < 8 || size > 72) {
-        modalError.value = "新密码长度须为 8–72 字节";
+      if (size < 6 || size > 72) {
+        modalError.value = "新密码长度须为 6–72 字节";
         return;
       }
       await resetAccessPassword(m.username, m.password);
@@ -1231,8 +1231,8 @@ async function submitModal() {
         modalError.value = "请填写显示姓名";
         return;
       }
-      if (m.create && (m.password.length < 8 || m.password.length > 72)) {
-        modalError.value = "初始密码长度须为 8–72 位";
+      if (m.create && (m.password.length < 6 || m.password.length > 72)) {
+        modalError.value = "初始密码长度须为 6–72 位";
         return;
       }
       if (m.entries.some((e) => !e.roleId || !e.scope)) {

@@ -9,7 +9,7 @@
       placeholder="工作台显示的名称" maxlength="50" required :disabled="registering">
     <label for="register-password">登录密码</label>
     <input id="register-password" v-model="form.password" type="password" autocomplete="new-password"
-      minlength="8" maxlength="72" placeholder="至少 8 个字符" required :disabled="registering">
+      minlength="6" maxlength="72" placeholder="至少 6 个字符" required :disabled="registering">
     <label for="register-mobile">手机号 <small>（选填）</small></label>
     <input id="register-mobile" v-model.trim="form.mobile" type="tel" inputmode="numeric"
       autocomplete="tel-national" placeholder="登录后可验证或绑定" maxlength="11" pattern="1[3-9][0-9]{9}" :disabled="registering">

@@ -85,7 +85,7 @@ func (a *Accounts) Find(ctx context.Context, username string) (User, error) {
 	return user, err
 }
 
-func validPassword(password string) bool { return len(password) >= 8 && len(password) <= 72 }
+func validPassword(password string) bool { return len(password) >= 6 && len(password) <= 72 }
 
 // ResetPassword replaces the password of an existing non-administrator account.
 func (a *Accounts) ResetPassword(ctx context.Context, username, password string) error {

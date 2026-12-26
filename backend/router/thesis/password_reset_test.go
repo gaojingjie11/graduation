@@ -104,7 +104,7 @@ func TestPasswordResetAllowsDirectLogin(t *testing.T) {
 	if got := scopedRequest(engine, http.MethodPost, reset, admin, "").Code; got != http.StatusBadRequest {
 		t.Fatalf("reset without a password returned %d", got)
 	}
-	if got := resetPassword(reset, admin, "123456"); got != http.StatusBadRequest {
+	if got := resetPassword(reset, admin, "12345"); got != http.StatusBadRequest {
 		t.Fatalf("reset with a short password returned %d", got)
 	}
 	if got := scopedRequest(engine, http.MethodGet, "/session", old, "").Code; got != http.StatusOK {
