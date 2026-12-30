@@ -148,10 +148,12 @@ func OpenVault(ctx context.Context) (*Vault, error) {
 	mongoURL, mongoErr := url.Parse(config.MongoURI)
 	cryptoURL, cryptoErr := url.Parse(config.CryptoURL)
 	minioHost, _, minioErr := net.SplitHostPort(config.MinioEndpoint)
+	allowedMongoHost := mongoURL != nil && (mongoURL.Host == "127.0.0.1:27017" || mongoURL.Host == "mongo:27017")
+	allowedMinioHost := minioHost == "127.0.0.1" || minioHost == "minio"
 	if mongoErr != nil || cryptoErr != nil || minioErr != nil ||
-		mongoURL.Scheme != "mongodb" || mongoURL.Host != "127.0.0.1:27017" || mongoURL.User == nil ||
+		mongoURL.Scheme != "mongodb" || !allowedMongoHost || mongoURL.User == nil ||
 		cryptoURL.Scheme != "http" || cryptoURL.Host != "127.0.0.1:8094" || cryptoURL.User != nil || cryptoURL.Path != "" ||
-		cryptoURL.RawQuery != "" || minioHost != "127.0.0.1" || config.MinioKey == "" || config.MinioSecret == "" {
+		cryptoURL.RawQuery != "" || !allowedMinioHost || config.MinioKey == "" || config.MinioSecret == "" {
 		return nil, errors.New("vault dependencies must use private credentials and loopback addresses")
 	}
 	token, err := readVaultPrivate(filepath.Join(root, "rpc.token"))

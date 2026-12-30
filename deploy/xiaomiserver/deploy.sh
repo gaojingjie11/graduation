@@ -84,7 +84,7 @@ for target in backend crypto agent web; do
     fi
   fi
   echo "Building $target"
-  docker buildx build --builder industrial-graduation --load --progress=plain \
+  docker build --progress=plain \
     --label "org.opencontainers.image.revision=$requested" \
     -f deploy/xiaomiserver/Containerfile --target "$target" -t "$image" .
   candidate_images+=("$image")
@@ -114,7 +114,7 @@ probe() {
 
 activate() {
   local release="$1"
-  compose "$release" up -d --pull never --wait --wait-timeout 160 postgres mongo minio redis signer || return 1
+  compose "$release" up -d --pull never --wait --wait-timeout 160 web redis signer || return 1
   compose "$release" up -d --pull never --wait --wait-timeout 95 crypto || return 1
   if [[ ! -f "$root/seeded" ]]; then
     compose "$release" run --no-deps --rm -T backend -seed-phase1b /opt/seed.md || return 1
@@ -181,6 +181,6 @@ for directory in "$root"/releases/*; do
     rm -rf -- "$directory"
   fi
 done
-docker buildx prune --builder industrial-graduation --max-used-space 512MB --force
+docker builder prune --keep-storage 512MB --force || true
 echo "Healthy on 127.0.0.1:18092, release $requested"
 compose "$requested" ps

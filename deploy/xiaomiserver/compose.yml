@@ -7,53 +7,30 @@ x-logging: &logging
     max-file: "2"
 
 x-app: &app
-  network_mode: service:postgres
+  network_mode: service:web
   restart: unless-stopped
   logging: *logging
 
 services:
-  postgres:
-    image: postgres:16-alpine
+  web:
+    image: industrial-graduation:web-${WEB_SHA:?commit required}
     restart: unless-stopped
-    env_file: ./private/postgres.env
     ports:
       - "127.0.0.1:18092:80"
-    volumes:
-      - postgres:/var/lib/postgresql/data
+    networks:
+      - shared-infra
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U graduation -d industrial_thesis"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 5s
       timeout: 3s
-      retries: 18
-  mongo:
-    <<: *app
-    image: mongo:8.0
-    env_file: ./private/mongo.env
-    command: ["mongod", "--bind_ip", "127.0.0.1", "--wiredTigerCacheSizeGB", "0.25"]
-    volumes:
-      - mongo:/data/db
-      - mongo_config:/data/configdb
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
-      interval: 7s
-      timeout: 5s
-      retries: 14
-  minio:
-    <<: *app
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    env_file: ./private/minio.env
-    command: ["server", "/data", "--address", "127.0.0.1:9000", "--console-address", "127.0.0.1:9001"]
-    volumes:
-      - minio:/data
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
-      interval: 5s
-      timeout: 3s
-      retries: 18
+      retries: 10
   redis:
     <<: *app
-    image: redis:7.4-alpine
+    image: redis:alpine
+    depends_on:
+      web:
+        condition: service_healthy
     command: ["redis-server", "--bind", "127.0.0.1", "--port", "6382", "--appendonly", "yes"]
     volumes:
       - redis:/data
@@ -65,6 +42,9 @@ services:
   signer:
     <<: *app
     image: industrial-graduation:crypto-${CRYPTO_SHA:?commit required}
+    depends_on:
+      web:
+        condition: service_healthy
     environment:
       THESIS_VAULT_STATE: /vault
     volumes:
@@ -79,6 +59,8 @@ services:
     <<: *app
     image: industrial-graduation:crypto-${CRYPTO_SHA:?commit required}
     depends_on:
+      web:
+        condition: service_healthy
       signer:
         condition: service_healthy
     environment:
@@ -95,6 +77,13 @@ services:
   backend:
     <<: *app
     image: industrial-graduation:backend-${BACKEND_SHA:?commit required}
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      crypto:
+        condition: service_healthy
     env_file: ./private/backend.env
     volumes:
       - ./private/vault:/vault
@@ -108,6 +97,11 @@ services:
   agent:
     <<: *app
     image: industrial-graduation:agent-${AGENT_SHA:?commit required}
+    depends_on:
+      web:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     environment:
       THESIS_DELEGATION_KEY_FILE: /run/graduation/delegation.key
     volumes:
@@ -118,18 +112,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 16
-  web:
-    <<: *app
-    image: industrial-graduation:web-${WEB_SHA:?commit required}
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+
+networks:
+  shared-infra:
+    external: true
 
 volumes:
-  postgres:
-  mongo:
-  mongo_config:
-  minio:
   redis:

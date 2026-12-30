@@ -76,7 +76,7 @@ export async function loadConfig(): Promise<Config> {
     const names: Record<string, string> = { dbname: 'database' };
     postgres[names[match[1]] ?? match[1]] = value;
   }
-  if (!['127.0.0.1', 'localhost', '::1'].includes(String(postgres.host)) || postgres.database !== 'industrial_thesis') {
+  if (!['127.0.0.1', 'localhost', '::1', 'sc-postgres'].includes(String(postgres.host)) || postgres.database !== 'industrial_thesis') {
     throw new Error('Agent 任务库须指向本机 industrial_thesis 数据库');
   }
   delete postgres.sslmode;
