@@ -22,7 +22,9 @@ type account = thesis.User
 
 type sessionClaims struct {
 	jwt.RegisteredClaims
-	CredentialVersion int64 `json:"credentialVersion"`
+	CredentialVersion int64  `json:"credentialVersion"`
+	TokenType         string `json:"typ,omitempty"`
+	RefreshNonce      string `json:"rtid,omitempty"`
 }
 
 type personalPasswordUpdater interface {
@@ -47,7 +49,7 @@ type api struct {
 	live           *thesis.LiveSampling
 	mail           *thesis.AlertEmail
 	mobileSMS      *thesis.MobileSMS
-	sessions       *thesis.LoginSessions
+	sessionStore   loginSessionStore
 	telemetryCache *thesis.LiveReadCache
 	vault          vaultReader
 	evaluation     string
@@ -63,6 +65,7 @@ type EngineServices struct {
 	Mail           *thesis.AlertEmail
 	MobileSMS      *thesis.MobileSMS
 	Sessions       *thesis.LoginSessions
+	sessionStore   loginSessionStore
 	TelemetryCache *thesis.LiveReadCache
 }
 
@@ -86,7 +89,12 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	dataset := thesis.NewDataset()
 	a := api{vault: vault, dataset: dataset, accounts: accounts, key: key, delegationKey: delegationKey}
 	if len(services) != 0 {
-		a.live, a.mail, a.sessions = services[0].Sampling, services[0].Mail, services[0].Sessions
+		a.live, a.mail = services[0].Sampling, services[0].Mail
+		if services[0].sessionStore != nil {
+			a.sessionStore = services[0].sessionStore
+		} else if services[0].Sessions != nil {
+			a.sessionStore = services[0].Sessions
+		}
 		a.telemetryCache = services[0].TelemetryCache
 		a.mobileSMS = services[0].MobileSMS
 	}
@@ -115,6 +123,8 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	routes.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	routes.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
 	routes.POST("/login", a.login)
+	routes.POST("/session/refresh", a.refreshSession)
+	routes.DELETE("/session", rejectDelegation, a.logout)
 	if a.evaluation == "" {
 		routes.POST("/login/sms/code", a.sendLoginSMS)
 		routes.POST("/login/sms", a.loginSMS)
@@ -123,7 +133,6 @@ func newEngine(accounts accountStore, delegationKey, key []byte, vault vaultRead
 	routes.POST("/agent/delegate", a.requireSession, requirePermission(thesis.UseAnalysis), a.exchangeDelegation)
 	secure := routes.Group("", rejectDelegation, a.requireSession)
 	secure.GET("/session", a.session)
-	secure.DELETE("/session", a.logout)
 	secure.GET("/profile", a.profile)
 	if a.evaluation == "" {
 		secure.POST("/profile/mobile/code", a.sendBindingSMS)
@@ -186,22 +195,18 @@ func (a *api) login(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "账号或密码错误")
 		return
 	}
-	token, err := a.issueSession(c.Request.Context(), user.Username, user.CredentialVersion)
+	issued, err := a.issueDualSession(c.Request.Context(), user.Username, user.CredentialVersion, detectClientType(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "暂时无法创建登录会话")
 		return
 	}
-	ok(c, gin.H{"token": token})
+	a.writeIssuedSession(c, issued)
 }
 
 func (a *api) requireSession(c *gin.Context) {
 	token, found := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 	if found && token != "" {
-		claims := &sessionClaims{}
-		parsed, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
-			return a.key, nil
-		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-		if err == nil && parsed.Valid && claims.ExpiresAt != nil && len(claims.Audience) == 0 && claims.VerifyIssuer(issuer, true) {
+		if claims, valid := a.parseSessionJWT(token, tokenTypeAccess); valid {
 			user, lookupErr := a.accounts.Find(c.Request.Context(), claims.Subject)
 			if lookupErr == nil {
 				if claims.CredentialVersion != user.CredentialVersion {
@@ -291,12 +296,12 @@ func (a *api) updatePersonalPassword(c *gin.Context) {
 		writeAccessResult(c, err)
 		return
 	}
-	token, err := a.issueSession(c.Request.Context(), user.Username, nextVersion)
+	issued, err := a.issueDualSession(c.Request.Context(), user.Username, nextVersion, detectClientType(c))
 	if err != nil {
 		fail(c, http.StatusUnauthorized, "密码已更新，请用新密码重新登录")
 		return
 	}
-	ok(c, gin.H{"token": token})
+	a.writeIssuedSession(c, issued)
 }
 
 func (a *api) profile(c *gin.Context) {

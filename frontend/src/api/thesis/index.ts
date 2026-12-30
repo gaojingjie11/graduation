@@ -3,6 +3,19 @@ import { SharedRead, subscribeToRead, type PendingRead, type RefreshMode } from 
 import { shallowRef } from "vue";
 import { createRequest } from "../../utils/httpClient";
 import { productText } from "../../utils/productText";
+import {
+  attachAuthRefresh,
+  bootstrapSession,
+  clearAuthSession,
+  ensureFreshToken,
+  onAuthClear,
+  readToken,
+  refreshAccessToken,
+  sessionEpoch,
+  setLoginSession,
+} from "./auth";
+
+export { bootstrapSession, ensureFreshToken, readToken, refreshAccessToken, sessionEpoch };
 
 export type DeviceStatus = "normal" | "warning" | "critical";
 export type ThresholdDirection = "above" | "below";
@@ -76,8 +89,6 @@ interface Response<T> {
   data: T;
 }
 
-const sessionKey = "industrial-thesis-session";
-export const readToken = () => sessionStorage.getItem(sessionKey);
 export interface Session {
   granularAccess?: boolean;
   username: string;
@@ -87,7 +98,7 @@ export interface Session {
 }
 export const activeSession = shallowRef<Session>();
 export const activeAvatarURL = shallowRef<string>();
-let avatarLoad: { token: string; result: Promise<void> } | undefined;
+let avatarLoad: { epoch: number; result: Promise<void> } | undefined;
 
 function replaceAvatar(image?: Blob) {
   if (activeAvatarURL.value) URL.revokeObjectURL(activeAvatarURL.value);
@@ -139,7 +150,7 @@ interface CachedHistoryEntry {
 }
 
 interface SessionCache {
-  token: string;
+  epoch: number;
   session?: Promise<Session>;
   checkingSession?: Promise<Session>;
   revision?: number;
@@ -151,52 +162,53 @@ interface SessionCache {
   deviceSeries: Map<string, CachedHistoryEntry[]>;
 }
 
-function createSessionCache(token: string): SessionCache {
+function createSessionCache(epoch: number): SessionCache {
   return {
-    token, overview: new SharedRead(), devices: new SharedRead(), alerts: new SharedRead(),
+    epoch, overview: new SharedRead(), devices: new SharedRead(), alerts: new SharedRead(),
     history: new Map(), pendingHistory: new Map(), deviceSeries: new Map(),
   };
 }
-let cache = createSessionCache("");
+let cache = createSessionCache(sessionEpoch());
 
 function currentCache(): SessionCache {
-  const token = readToken() ?? "";
-  if (cache.token !== token) {
-    cache = createSessionCache(token);
+  const epoch = sessionEpoch();
+  if (cache.epoch !== epoch) {
+    cache = createSessionCache(epoch);
   }
   return cache;
 }
 
-export const clearToken = () => {
+onAuthClear(() => {
   activeSession.value = undefined;
   clearAvatar();
-  cache = createSessionCache("");
-  sessionStorage.removeItem(sessionKey);
+  cache = createSessionCache(sessionEpoch());
+});
+
+export const clearToken = () => {
+  clearAuthSession(true);
 };
 
-const request = createRequest("/api/thesis", () => {
-  const token = readToken();
-  return token ? `Bearer ${token}` : "";
-}, 10_000);
+const request = createRequest(
+  "/api/thesis",
+  () => {
+    const token = readToken();
+    return token ? `Bearer ${token}` : "";
+  },
+  10_000,
+  { "X-Client-Type": "web" },
+);
+
+attachAuthRefresh(request, {
+  skipUrls: ["/login", "/login/sms", "/login/sms/code", "/registration", "/session/refresh"],
+});
 
 export async function logoutSession() {
   try {
-    if (readToken()) await request.delete("/session");
+    await request.delete("/session");
   } finally {
     clearToken();
   }
 }
-
-request.interceptors.response.use(undefined, (error: unknown) => {
-  if (isAxiosError(error) && error.response?.status === 401 && !["/login", "/login/sms", "/login/sms/code"].includes(error.config?.url ?? "")) {
-    const token = readToken();
-    if (token && error.config?.headers.Authorization === `Bearer ${token}`) {
-      clearToken();
-      window.dispatchEvent(new Event("thesis-session-expired"));
-    }
-  }
-  return Promise.reject(error);
-});
 
 export function errorMessage(error: unknown): string {
   if (isAxiosError<Response<null>>(error)) {
@@ -218,8 +230,8 @@ export async function sendLoginSMS(account: string) {
 }
 
 export async function loginBySMS(account: string, code: string) {
-  const response = await request.post<Response<{ token: string }>>("/login/sms", { account, code });
-  setLoginToken(response.data.data.token);
+  const response = await request.post<Response<{ token: string; expiresIn?: number }>>("/login/sms", { account, code });
+  setLoginSession(response.data.data.token, response.data.data.expiresIn);
 }
 
 export async function sendMobileBindingCode(mobile: string) {
@@ -228,50 +240,41 @@ export async function sendMobileBindingCode(mobile: string) {
 }
 
 export async function bindMobile(mobile: string, code: string) {
-  const response = await request.put<Response<{ token: string }>>("/profile/mobile", { mobile, code });
-  const nextToken = response.data.data.token;
-  cache = createSessionCache(nextToken);
-  sessionStorage.setItem(sessionKey, nextToken);
+  const response = await request.put<Response<{ token: string; expiresIn?: number }>>("/profile/mobile", { mobile, code });
+  setLoginSession(response.data.data.token, response.data.data.expiresIn);
   await getSession(true);
 }
 
 export async function login(username: string, password: string) {
-  const response = await request.post<Response<{ token: string }>>("/login", { username, password });
-  setLoginToken(response.data.data.token);
-}
-
-function setLoginToken(token: string) {
-  cache = createSessionCache(token);
-  activeSession.value = undefined;
-  clearAvatar();
-  sessionStorage.setItem(sessionKey, token);
+  const response = await request.post<Response<{ token: string; expiresIn?: number }>>("/login", { username, password });
+  setLoginSession(response.data.data.token, response.data.data.expiresIn);
 }
 
 export function loadProfileAvatar(): Promise<void> {
-  const token = readToken();
-  if (!token) return Promise.resolve();
-  if (avatarLoad?.token === token) return avatarLoad.result;
+  if (!readToken()) return Promise.resolve();
+  const epoch = sessionEpoch();
+  if (avatarLoad?.epoch === epoch) return avatarLoad.result;
   const result = request.get<Blob>("/profile/avatar", { responseType: "blob" }).then((response) => {
-    if (avatarLoad?.result === result && readToken() === token) {
+    if (avatarLoad?.result === result && sessionEpoch() === epoch) {
       replaceAvatar(response.status === 204 ? undefined : response.data);
     }
   }).catch((error: unknown) => {
     if (avatarLoad?.result === result) avatarLoad = undefined;
     throw error;
   });
-  avatarLoad = { token, result };
+  avatarLoad = { epoch, result };
   return result;
 }
 
 export async function uploadProfileAvatar(image: Blob): Promise<void> {
-  const token = readToken();
+  const epoch = sessionEpoch();
   try {
     const response = await request.put<Blob>("/profile/avatar", image, {
       headers: { "Content-Type": image.type },
       responseType: "blob",
     });
-    if (token && readToken() === token) {
-      avatarLoad = { token, result: Promise.resolve() };
+    if (readToken() && sessionEpoch() === epoch) {
+      avatarLoad = { epoch, result: Promise.resolve() };
       replaceAvatar(response.data);
     }
   } catch (error) {
@@ -403,13 +406,11 @@ export async function updatePersonalName(name: string): Promise<string> {
 }
 
 export async function updatePersonalPassword(currentPassword: string, newPassword: string) {
-  const response = await request.put<Response<{ token: string }>>("/session/personal-password", {
+  const response = await request.put<Response<{ token: string; expiresIn?: number }>>("/session/personal-password", {
     currentPassword,
     newPassword,
   });
-  const nextToken = response.data.data.token;
-  cache = createSessionCache(nextToken);
-  sessionStorage.setItem(sessionKey, nextToken);
+  setLoginSession(response.data.data.token, response.data.data.expiresIn);
   await getSession(true);
 }
 

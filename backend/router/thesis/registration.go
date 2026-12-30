@@ -111,12 +111,12 @@ func (a *api) loginSMS(c *gin.Context) {
 		mobileError(c, err)
 		return
 	}
-	token, err := a.issueSession(c.Request.Context(), username, version)
+	issued, err := a.issueDualSession(c.Request.Context(), username, version, detectClientType(c))
 	if err != nil {
 		mobileError(c, err)
 		return
 	}
-	ok(c, gin.H{"token": token})
+	a.writeIssuedSession(c, issued)
 }
 
 func (a *api) sendBindingSMS(c *gin.Context) {
@@ -142,10 +142,10 @@ func (a *api) bindMobile(c *gin.Context) {
 		mobileError(c, err)
 		return
 	}
-	token, err := a.issueSession(c.Request.Context(), user.Username, version)
+	issued, err := a.issueDualSession(c.Request.Context(), user.Username, version, detectClientType(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "手机号已验证，请重新登录")
 		return
 	}
-	ok(c, gin.H{"token": token})
+	a.writeIssuedSession(c, issued)
 }

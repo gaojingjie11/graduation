@@ -63,7 +63,7 @@ import "element-plus/es/components/table-column/style/css";
 import "element-plus/es/components/tabs/style/css";
 import "element-plus/es/components/tag/style/css";
 import "element-plus/theme-chalk/dark/css-vars.css";
-import { activeSession, canOpenPage, getSession, permission, readToken, type Session } from "./api/thesis";
+import { activeSession, bootstrapSession, canOpenPage, getSession, permission, readToken, type Session } from "./api/thesis";
 import { clearChunkReloadMarker, recoverFromChunkLoadError } from "./utils/chunkRecovery";
 import "./view/thesis/workbench.css";
 
@@ -157,6 +157,9 @@ function evaluateRouteGuard(to: { path: string; fullPath: string; query: Record<
 }
 
 router.beforeEach(async (to) => {
+  if (!readToken()) {
+    await bootstrapSession();
+  }
   if (to.path === "/login" || to.path === "/register") return readToken() ? "/homePage" : true;
   if (!readToken()) return { path: "/login", query: { next: to.fullPath } };
   if (to.path !== "/no-access" || !to.query.unavailable) {
@@ -245,7 +248,9 @@ router.beforeResolve((to, from) => {
 });
 
 window.addEventListener("thesis-session-expired", () => {
-  void router.replace({ path: "/login", query: { next: router.currentRoute.value.fullPath, expired: "1" } });
+  const current = router.currentRoute.value;
+  if (current.path === "/login" || current.path === "/register") return;
+  void router.replace({ path: "/login", query: { next: current.fullPath, expired: "1" } });
 });
 
 const RootApp = {

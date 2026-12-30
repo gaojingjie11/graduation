@@ -77,4 +77,40 @@ func TestRedisSessionRotationAndLogout(t *testing.T) {
 	if got := scopedRequest(engine, http.MethodGet, "/profile/alert-email", tokens[2], "").Code; got != http.StatusOK {
 		t.Fatalf("authorized email settings status %d", got)
 	}
+
+	// Verify real Redis dual-token refresh rotation + LRU eviction.
+	mobileLogin := func() (string, string) {
+		req := httptest.NewRequest(http.MethodPost, "/api/thesis/login",
+			strings.NewReader(fmt.Sprintf(`{"username":%q,"password":%q}`, user, password)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(clientHeader, "mobile")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		var body loginEnvelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK || body.Data.RefreshToken == "" {
+			t.Fatalf("mobile login status %d: %s", rec.Code, rec.Body.String())
+		}
+		return body.Data.Token, body.Data.RefreshToken
+	}
+	tokA, rtA := mobileLogin()
+	tokB, _ := mobileLogin()
+	tokC, _ := mobileLogin()
+	refReq := httptest.NewRequest(http.MethodPost, "/api/thesis/session/refresh",
+		strings.NewReader(fmt.Sprintf(`{"refreshToken":%q}`, rtA)))
+	refReq.Header.Set("Content-Type", "application/json")
+	refReq.Header.Set(clientHeader, "mobile")
+	refRec := httptest.NewRecorder()
+	engine.ServeHTTP(refRec, refReq)
+	if refRec.Code != http.StatusOK {
+		t.Fatalf("redis refresh status %d: %s", refRec.Code, refRec.Body.String())
+	}
+	tokD, _ := mobileLogin()
+	if got := scopedRequest(engine, http.MethodGet, "/session", tokB, "").Code; got != http.StatusUnauthorized {
+		t.Fatalf("redis LRU should evict B, got %d", got)
+	}
+	for _, kept := range []string{tokA, tokC, tokD} {
+		if got := scopedRequest(engine, http.MethodGet, "/session", kept, "").Code; got != http.StatusOK {
+			t.Fatalf("redis LRU should retain refreshed/newer session, got %d", got)
+		}
+	}
 }

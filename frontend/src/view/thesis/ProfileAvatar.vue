@@ -41,7 +41,7 @@ import { Camera } from "@element-plus/icons-vue";
 import { ElDialog, ElMessage } from "element-plus";
 import "element-plus/es/components/dialog/style/css";
 import { onBeforeUnmount, ref, shallowRef } from "vue";
-import { activeAvatarURL, loadProfileAvatar, readToken, uploadProfileAvatar } from "../../api/thesis";
+import { activeAvatarURL, loadProfileAvatar, readToken, sessionEpoch, uploadProfileAvatar } from "../../api/thesis";
 
 defineProps<{ name: string }>();
 
@@ -102,12 +102,12 @@ async function portrait(url: string): Promise<Blob> {
 
 async function saveAvatar() {
   if (!selected.value || saving.value) return;
-  const token = readToken();
+  const startEpoch = sessionEpoch();
   saving.value = true;
   error.value = "";
   try {
     const image = await portrait(previewURL.value);
-    if (!token || readToken() !== token) return;
+    if (!readToken() || sessionEpoch() !== startEpoch) return;
     await uploadProfileAvatar(image);
     previewOpen.value = false;
     ElMessage.success("头像已更新");

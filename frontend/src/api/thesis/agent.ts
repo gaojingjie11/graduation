@@ -3,7 +3,7 @@ export { AgentStreamError, type AgentStreamEvent } from './agentStream';
 import type { NavigationCard } from './actions';
 import { isAxiosError } from 'axios';
 import { createRequest } from '../../utils/httpClient';
-import { readToken, clearToken } from './index';
+import { attachAuthRefresh, ensureFreshToken, readToken, refreshAccessToken, sessionEpoch } from './auth';
 import { productText } from '../../utils/productText';
 export type ReasoningLevel = 'low' | 'medium' | 'high';
 export type ThinkingMode = 'effort' | 'none';
@@ -83,14 +83,11 @@ function displayTask(task: AgentTask): AgentTask {
     })),
   };
 }
-const request = createRequest('/api/agent', () => `Bearer ${readToken() ?? ''}`, 15000);
-request.interceptors.response.use(undefined, (error: unknown) => {
-  if (isAxiosError(error) && error.response?.status === 401 && error.config?.headers.Authorization === `Bearer ${readToken()}`) {
-    clearToken();
-    window.dispatchEvent(new Event('thesis-session-expired'));
-  }
-  return Promise.reject(error);
-});
+const request = createRequest('/api/agent', () => {
+  const token = readToken();
+  return token ? `Bearer ${token}` : '';
+}, 15000);
+attachAuthRefresh(request);
 interface Response<T> { code: number; message: string; data: T }
 export const getAgentStatus = async () => (await request.get<Response<AgentStatus>>('/status')).data.data;
 export const getAgentTasks = async () => (await request.get<Response<AgentTask[]>>('/tasks')).data.data;
@@ -135,24 +132,35 @@ export const resumeAgentTask = async (id:string) =>
   displayTask((await request.post<Response<AgentTask>>(`/tasks/${id}/resume`)).data.data);
 
 export async function streamAgentTask(id:string, signal:AbortSignal, onEvent:(event:AgentStreamEvent)=>void, cursor={lastId:0}) {
-  const token=readToken();
+  const startEpoch=sessionEpoch();
+  await ensureFreshToken();
+  if (signal.aborted || sessionEpoch() !== startEpoch) return;
   const controller=new AbortController();
   const stop=()=>controller.abort();
   let timer=window.setTimeout(stop,20000);
   signal.addEventListener('abort',stop,{once:true});
   try {
-    if (signal.aborted) return;
-    const headers:Record<string,string>={Authorization:`Bearer ${token ?? ''}`};
-    if(cursor.lastId) headers['Last-Event-ID']=String(cursor.lastId);
-    const response=await fetch(`/api/agent/tasks/${id}/stream?v=2`,{headers,signal:controller.signal});
+    const openStream = () => {
+      const headers:Record<string,string>={};
+      const current = readToken();
+      if (current) headers.Authorization = `Bearer ${current}`;
+      if(cursor.lastId) headers['Last-Event-ID']=String(cursor.lastId);
+      return fetch(`/api/agent/tasks/${id}/stream?v=2`,{headers,signal:controller.signal});
+    };
+    let response=await openStream();
+    if(response.status===401 && !signal.aborted && sessionEpoch()===startEpoch) {
+      const refreshed=await refreshAccessToken({notifyOnExpire:true});
+      if(refreshed==='ok' && !signal.aborted && sessionEpoch()===startEpoch) {
+        response=await openStream();
+      }
+    }
     if(!response.ok) {
-      if(response.status===401 && token===readToken()){clearToken();window.dispatchEvent(new Event('thesis-session-expired'));}
       const data=await response.json().catch(()=>({}));
       throw new AgentStreamError(data.message||'无法连接消息流，请稍后重试',response.status);
     }
     if(!response.body) throw new AgentStreamError('浏览器无法读取消息流',0);
     await readAgentStream(id,response.body,e=>{
-      if(signal.aborted || token!==readToken()) return;
+      if(signal.aborted || sessionEpoch()!==startEpoch) return;
       onEvent(e.type==='snapshot'?{type:'snapshot',task:displayTask(e.task)}:{type:'draft',text:productText(e.text)});
     },cursor,()=>{window.clearTimeout(timer);timer=window.setTimeout(stop,20000)});
   } finally {

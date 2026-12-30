@@ -1,5 +1,5 @@
 import { createRequest } from "../../utils/httpClient";
-import { readToken } from "./index";
+import { attachAuthRefresh, readToken } from "./auth";
 
 interface Response<T> { data: T }
 export type ActionStatus = "pending" | "approved" | "rejected";
@@ -26,7 +26,11 @@ export interface AccessRequestOptions {
   devices: Array<{ code: string; name: string; area: string }>;
 }
 
-const request = createRequest("/api/thesis", () => `Bearer ${readToken() ?? ""}`, 10000);
+const request = createRequest("/api/thesis", () => {
+  const token = readToken();
+  return token ? `Bearer ${token}` : "";
+}, 10000, { "X-Client-Type": "web" });
+attachAuthRefresh(request);
 
 export const getProposal = async (id: string, signal?: AbortSignal) =>
   (await request.get<Response<ActionProposal>>(`/actions/${encodeURIComponent(id)}`, { signal })).data.data;
