@@ -39,9 +39,10 @@ export function taskCredentials(deadline: number, issue: (exp: number) => Promis
   };
 }
 
-export async function delegateTask(api: IndustrialClient, key: Buffer, authorization: string, username: string, taskId: string, role: AgentRole, exp: number): Promise<DelegatedAccess> {
+export async function delegateTask(api: IndustrialClient, key: Buffer, authorization: string, username: string, taskId: string, role: AgentRole, exp: number, leaseEpoch = 0): Promise<DelegatedAccess> {
+  if (!Number.isSafeInteger(leaseEpoch) || leaseEpoch < 0) throw new Error('委派任务代次无效');
   const sessionHash = createHash('sha256').update(authorization).digest('hex');
-  const body = Buffer.from(JSON.stringify({ username, taskId, agentRole: role, exp, sessionHash })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ username, taskId, agentRole: role, exp, sessionHash, leaseEpoch })).toString('base64url');
   const assertion = body + '.' + createHmac('sha256', key).update(body).digest('base64url');
   const { token } = await api.exchange(assertion);
   return { authorization: 'Bearer ' + token, assertion, role, expiresAt: exp };

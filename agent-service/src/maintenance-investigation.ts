@@ -65,7 +65,7 @@ export function maintenanceInvestigation(options: {
 }
 
 export function maintenanceSummary(code:string, catalogId:string, canReadOrders:boolean, canReadManual:boolean,
-  {manual,orders}: {manual?:ManualRead;orders?:OrderRead}) {
+  {manual,orders}: {manual?:ManualRead;orders?:OrderRead}, includeOrders=true) {
   const work = orders ? recentRecordsSummary('workorders',orders.records,orders.evidenceId,code)
     : canReadOrders ? code + ' 工单暂时未能读取。' : '当前账号没有查看 ' + code + ' 工单的权限 [' + catalogId + ']。';
   const plain = (text:string) => text.replace(/[\r\n<>\[\]*_`]/g,' ').trim();
@@ -77,5 +77,5 @@ export function maintenanceSummary(code:string, catalogId:string, canReadOrders:
   const procedure = steps?.length ? '**核查建议**\n\n' + steps.join('\n')
     : !canReadManual ? '当前账号无权查阅该设备的规程 [' + catalogId + ']。'
       : manual ? '当前范围内无可引用的规程章节 [' + manual.evidenceId + ']。' : '本次未取得授权规程，暂时无法核对步骤。';
-  return work + '\n\n' + procedure;
+  return includeOrders ? work + '\n\n' + procedure : procedure;
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import { guardedModelStream } from '../src/model-stream.js';
+import { ModelCircuit } from '../src/model-circuit.js';
 
 function message(model: string, text: string): AssistantMessage {
   return {
@@ -124,4 +125,60 @@ test('empty text updates do not extend the idle limit after a partial reply', {t
   const stream = guardedModelStream(primary,outer,25,async () => assert.fail('already received partial text'));
   assert.equal((await stream.result()).errorMessage,'模型响应超时');
   assert.equal(outer.aborted,false);
+});
+
+test('a shared endpoint opens, admits one probe and ignores pre-outage successes',async()=>{
+  let now=100;
+  const circuit=new ModelCircuit(3,15000,()=>now);
+  const endpoint='https://fixture.invalid/v1';
+  const earlier=circuit.acquire(endpoint)!;
+  let started=0, selections=0;
+  const unavailable={
+    admit:()=>circuit.acquire(endpoint+'/'),
+    failed:(error:string)=>failed('primary',error),
+    run:()=>{
+      started++;
+      const stream=createAssistantMessageEventStream();
+      stream.push({type:'error',reason:'error',error:failed('primary','503 provider unavailable')});
+      return stream;
+    },
+  };
+  for(let i=0;i<3;i++) {
+    await guardedModelStream(unavailable,new AbortController().signal,100,async()=>{
+      selections++;
+      return undefined;
+    }).result();
+  }
+  earlier('success');
+  assert.equal(circuit.isOpen(endpoint),true);
+  const stopped=await guardedModelStream(unavailable,new AbortController().signal,100,async()=>{
+    assert.fail('an open endpoint must not switch models');
+  }).result();
+  assert.match(stopped.errorMessage ?? '',/模型上游暂时不可用/);
+  assert.equal(started,3);
+  assert.equal(selections,3);
+  assert.ok(circuit.acquire('https://other.invalid/v1'));
+  now+=15000;
+  const probe=circuit.acquire(endpoint);
+  assert.ok(probe);
+  assert.equal(circuit.acquire(endpoint),undefined);
+  probe('neutral');
+  const afterCancel=circuit.acquire(endpoint);
+  assert.ok(afterCancel);
+  afterCancel('success');
+  assert.equal(circuit.isOpen(endpoint),false);
+  assert.ok(circuit.acquire(endpoint));
+});
+
+test('classification budgets and client cancellation do not trip the model circuit',async()=>{
+  const circuit=new ModelCircuit(1);
+  const endpoint='https://fixture.invalid/v1';
+  const route={...stalls(),admit:()=>circuit.acquire(endpoint),countIdleFailure:false};
+  await guardedModelStream(route,new AbortController().signal,10,async()=>undefined).result();
+  assert.equal(circuit.isOpen(endpoint),false);
+  const controller=new AbortController();
+  const stream=guardedModelStream({...route,countIdleFailure:true},controller.signal,500,async()=>undefined);
+  controller.abort(new Error('用户取消了任务'));
+  await stream.result();
+  assert.equal(circuit.isOpen(endpoint),false);
 });

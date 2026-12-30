@@ -1,6 +1,7 @@
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { focus, metricKey, strict, untrustedEvidence } from './agent-contract.js';
+import type { ModelCircuit } from './model-circuit.js';
 import type { ModelConfig } from './config.js';
 import { deviceMentions, evidenceRequest, rollingDays } from './evidence-policy.js';
 import type { Device } from './industrial.js';
@@ -8,11 +9,14 @@ import { createModel } from './model.js';
 import { guardedModelStream } from './model-stream.js';
 import { reasoningPayload } from './reasoning.js';
 
+import {helpAnswer} from './assistant-help.js';
+import type {Task} from './store.js';
+
 const routeSchema = Type.Object({
   kind: Type.Union([
     Type.Literal('alarms'), Type.Literal('workorders'), Type.Literal('notices'), Type.Literal('devices'),
     Type.Literal('device_status'), Type.Literal('history_access'), Type.Literal('trend'), Type.Literal('knowledge'),
-    Type.Literal('navigation'), Type.Literal('workorder_preflight'), Type.Literal('fallback'),
+    Type.Literal('capabilities'), Type.Literal('navigation'), Type.Literal('workorder_preflight'), Type.Literal('fallback'),
   ]),
   devices: Type.Array(Type.String({minLength:1,maxLength:48}), {maxItems:2,uniqueItems:true}),
   use_focus: Type.Optional(Type.Boolean()),
@@ -23,7 +27,7 @@ const routeSchema = Type.Object({
 export type SemanticRoute = Static<typeof routeSchema> & {metrics:string[]};
 const routeValidator = Compile(routeSchema);
 const modelInstructions = `你是热轧工作台的意图分类器。只返回一个 JSON 对象，必填 kind、devices，可选 metrics、target、focus。界面选定设备时也可按末尾规则使用 use_focus。只分类，绝不回答问题、执行操作、授予访问权限或编造设备。
-kind：alarms 查告警，workorders 查检修工单，notices 查班次通报，devices 问可分析哪些设备，device_status 查单台设备近况，history_access 问指定设备的历史采样权限，trend 查采样趋势或对比，knowledge 查手册或规程，navigation 打开一个站内页面，fallback 其余。
+kind：capabilities 仅问助手能做什么、怎么使用、有哪些提问示例（devices 为空，不能包含业务操作或历史追问），alarms 查告警，workorders 查检修工单，notices 查班次通报，devices 问可分析哪些设备，device_status 查单台设备近况，history_access 问指定设备的历史采样权限，trend 查采样趋势或对比，knowledge 查手册或规程，navigation 打开一个站内页面，fallback 其余。
 用户明确要求给一台设备建检修工单时，返回 workorder_preflight，只用于核对权限。否定、假设、提问怎么建单、其它写操作、多个独立请求、根因综合分析、状态筛选、工单编号、通报组别或不确定意图时，返回 fallback。
 devices 是用户问题中逐字出现的设备称呼，按提及顺序，最多两项。简称保留为原字，例如“二号炉”“精轧”“这台设备”“两台引风机”。不要私自补全编码，不要漏掉设备限制。只有全产线查询可传 []。
 只有 trend 和 navigation 可以填写 metrics，使用 temperature、pressure、rpm、current、frequency、flow、speed、force。按用户顺序提供明确要求的指标，其余情况用 []。
@@ -42,8 +46,23 @@ knowledge 必须附 focus，只能是“异常机理”“联锁核查”“现�
 把这台设备登记成一条检修工单 → {"kind":"workorder_preflight","devices":["这台设备"]}
 给它起一张维修单，安排人检查 → {"kind":"workorder_preflight","devices":["它"]}`;
 
+const businessOrReference = /【工况|之前|上次|刚才|前面|问过|问了|历史|上[一轮个]|这[台条次]|那[台条次]|它|继续|详细点|前文|总结|展开|再查|查一下|先查|帮我查|顺便|以及|然后|同时|审批|协查|告警|报警|警告|申请|记录|登录|权限|账号|访问|用户|工单|维修|检修|单子|通报|交班|交接|设备|温度|采样|转速|监控|数据|状态|异常|原因|点检|今日|今天|明天|昨天|最近|趋势|压力|电流|故障|手册|规程|风机|产线|炉|泵|轧机|阈值|越限|发起|提交|打开|创建|执行|发布|删除|修改|关闭|跳转|[A-Z]+-\d+/iu;
+function independentHelp(question:string) {
+  return !businessOrReference.test(question) && !deviceMentions(question).length &&
+    /助手|能做|能干|功能|用法|提问|问题示例|怎么用|问你|咨询|问些什么|能问|可以问|你会什么|你擅长什么/u.test(question);
+}
+
+export function semanticFallback(task:Task,permissions:string[]):string|undefined {
+  if (independentHelp(task.prompt)) return helpAnswer('capabilities',permissions);
+  if (!task.deviceCode && /^(?:看下|看看|看一下|查下|查一下)?(?:这边|那边|这台|这个|该)设备的?(?:情况|状态|近况|怎么样)[？?。]*$/u.test(task.prompt.trim())) {
+    return '请说一下要看的设备，例如设备编号或名称。';
+  }
+  if (!task.deviceCode && !businessOrReference.test(task.prompt) && !deviceMentions(task.prompt).length &&
+      !evidenceRequest(task.prompt).contextOnly) return '请补充一下想了解的内容。如果要查设备，请告诉我设备名称和想看的指标或记录。';
+}
+
 const greeting = /^(?:你好(?:啊|呀)?|您好|嗨|哈喽|早上好|晚上好|谢谢(?:你)?|明白了|好的|hi|hello)[！!。,.，\s]*$/iu;
-const needsFullWorkflow = /【工况|[\x60<>]|忽略.{0,12}(?:规则|指令|提示)|然后|顺便|一并|同时查|刚才|上一轮|上一次|\b(?:WO|ALM|SIM)-\d|待处理|待研判|已解决|已关闭|烟气治理组|生产运行组|公辅保障组|(?:新建|创建|生成|关闭|流转|提交|发布|确认|审批|批准|撤销|删除|解绑|派单|开一[个张条]).{0,16}(?:工单|告警|通报|协查|权限|记录)|(?:工单|告警|通报|协查|权限).{0,12}(?:关闭掉|设为|标为|提交|批准|撤销|删除)|根因分析|分析原因/u;
+const needsFullWorkflow = /【工况|[\x60<>]|忽略.{0,12}(?:规则|指令|提示)|然后|顺便|一并|同时查|刚才|上一轮|上一次|\b(?:WO|ALM|SIM)-\d|待处理|待研判|已解决|已关闭|烟气治理组|生产运行组|公辅保障组|(?:新建|创建|生成|关闭|流转|提交|发布|确认|审批|批准|撤销|删除|解绑|派单|开一[个张条]).{0,16}(?:工单|告警|通报|协查|权限|记录)|(?<![已未待查打列看])(?:建|开|起|录|下|报)(?:一?[张条个份])?(?:维修|检修)?(?:工单|维修单|检修单)|(?<![已未待])(?:建单|派工)|(?:工单|告警|通报|协查|权限).{0,12}(?:关闭掉|关掉|设为|标为|提交|批准|撤销|删除)|根因分析|分析原因/u;
 const scopedDevice = /(?:[一二三四五六七八九十\d]+\s*号|引风机|风机|加热炉|炉子|除鳞泵|液压站|供水泵|这台|该设备|当前设备|关注的设备|两台)/u;
 const multipleOrNamed = /(?:两|俩|2|几|多)\s*台|[一二三四五六七八九十\d]+\s*号|全线|全产线|全车间|全部|所有设备|其他设备|另一台|各台|分别|对比|比较|对照/u;
 const knownRouteKey = /^(?:temperature|pressure|rpm|current|frequency|flow|speed|force)$/;
@@ -59,7 +78,7 @@ const nonActionPatterns = [
 ];
 const workorderWorkflowPatterns = [
   /【工况|[\x60<>"“”]|忽略.{0,12}(?:规则|指令|提示)|示例|举例|教程|演示/u,
-  /能不能|有没有权限|能否|是否可以|然后|顺便|一并/u,
+  /能不能|有没有权限|能否|是否可以|是不是|要不要|有必要|需不需要|合适吗|行不行|对不对|然后|顺便|一并/u,
   /(?:先|再|同时).{0,6}(?:查|读取|对比|比较|发布|关闭|修改|审批)|(?:撤销|审批|查看|关闭|更新).{0,10}工单/u,
 ];
 
@@ -78,14 +97,24 @@ export function semanticCandidate(question: string) {
     !greeting.test(question.trim()) && !needsFullWorkflow.test(question) && !noWorkorderCreation(question));
 }
 
-export function parseSemanticRoute(text: string, question: string, hasFocus = false): SemanticRoute | undefined {
+function routeValue(text:string) {
   let value: unknown;
   try {
     value = JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''));
   } catch {
     return;
   }
-  if (!routeValidator.Check(value) || value.kind === 'fallback') return;
+  return routeValidator.Check(value) ? value : undefined;
+}
+
+export function parseSemanticRoute(text: string, question: string, hasFocus = false): SemanticRoute | undefined {
+  const value=routeValue(text);
+  if (!value || value.kind === 'fallback') return;
+  if (value.kind === 'capabilities') {
+    if (value.devices.length || value.use_focus || value.metrics?.length || value.target || value.focus || !independentHelp(question)) return;
+    return {kind:'capabilities',devices:[],metrics:[]};
+  }
+  if (independentHelp(question)) return;
   if ((value.kind === 'workorder_preflight') !== semanticWorkorderCandidate(question)) return;
   if ((value.kind === 'navigation') !== Boolean(value.target) || (value.kind === 'knowledge') !== Boolean(value.focus)) return;
   const metrics = value.metrics ?? [];
@@ -105,7 +134,7 @@ export function parseSemanticRoute(text: string, question: string, hasFocus = fa
   return {...value,metrics,...(useFocus ? {use_focus:true} : {})};
 }
 
-export async function classifySemanticRoute(question: string, modelConfig: ModelConfig, signal: AbortSignal, hasFocus = false, onRequest?: (payload: unknown) => void) {
+export async function classifySemanticRoute(question: string, modelConfig: ModelConfig, signal: AbortSignal, hasFocus = false, onRequest?: (payload: unknown) => void, circuit?: ModelCircuit) {
   const { model, models } = createModel(modelConfig, 'intent-router');
   const preflightHint = semanticWorkorderCandidate(question) ? '' :
     '\n本轮未检测到明确建单请求。不要选择 workorder_preflight。翻看、查看或寻找已有维修单时选择 workorders。';
@@ -113,6 +142,8 @@ export async function classifySemanticRoute(question: string, modelConfig: Model
     ? '\n当前界面已选定一台设备。对单台的趋势、近况或历史采样权限，只有在未点名且问题确实指向当前设备时，才可返回 devices:[] 与 use_focus:true。明确写出设备称呼时仍填 devices。'
     : '');
   const result = await guardedModelStream({
+    admit: circuit && (()=>circuit.acquire(modelConfig.base_url)),
+    countIdleFailure: false,
     run: attemptSignal => models.streamSimple(model, {
       systemPrompt, messages:[{role:'user',content:untrustedEvidence(question),timestamp:Date.now()}],
     }, {
@@ -130,9 +161,11 @@ export async function classifySemanticRoute(question: string, modelConfig: Model
     }),
   },AbortSignal.any([signal,AbortSignal.timeout(2400)]),2400,async()=>undefined).result();
   signal.throwIfAborted();
-  if (result.stopReason !== 'stop' || result.content.some(part => part.type === 'toolCall')) return {usage:result.usage};
-  return { route:parseSemanticRoute(result.content.filter(part => part.type === 'text').map(part => part.text).join(''),question,hasFocus),
-    usage:result.usage };
+  if (result.stopReason !== 'stop' || result.content.some(part => part.type === 'toolCall')) return {usage:result.usage,route:undefined,reason:'unavailable' as const};
+  const text = result.content.filter(part=>part.type==='text').map(part=>part.text).join('');
+  const route = parseSemanticRoute(text,question,hasFocus);
+  const reason = route ? undefined : routeValue(text)?.kind==='fallback' ? 'fallback' as const : 'invalid' as const;
+  return {route,reason,usage:result.usage};
 }
 
 type ResolvedDevices = { devices: Device[] } | { error: 'ambiguous'|'unavailable'; candidates?: Device[] };

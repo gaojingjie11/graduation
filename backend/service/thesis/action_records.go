@@ -16,12 +16,16 @@ type AlertDisposition struct {
 	WorkorderID string
 }
 
+// During a rolling schema upgrade only legacy tasks may lack a lease.
+const activeLeaseSQL = `COALESCE((to_jsonb(t)->>'lease_epoch')::bigint,0)=$4::bigint AND
+ ($4::bigint=0 OR (to_jsonb(t)->>'lease_until')::timestamptz>clock_timestamp())`
+
 // AgentTaskActive binds worker credentials to a running task and its exact conversation scope.
-func (a *Accounts) AgentTaskActive(ctx context.Context, id, owner, scope string) (bool, error) {
+func (a *Accounts) AgentTaskActive(ctx context.Context, id, owner, scope string, epoch int64) (bool, error) {
 	var active bool
 	err := a.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_tasks t
 		JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
-		WHERE t.id=$1 AND t.owner=$2 AND t.status='running' AND c.access_tag=$3 AND c.deleted_at IS NULL)`, id, owner, scope).Scan(&active)
+		WHERE t.id=$1 AND t.owner=$2 AND t.status='running' AND c.access_tag=$3 AND c.deleted_at IS NULL AND `+activeLeaseSQL+`)`, id, owner, scope, epoch).Scan(&active)
 	return active, err
 }
 

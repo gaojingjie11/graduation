@@ -134,6 +134,9 @@
         </div>
 
         <footer v-if="!active || task.evidence.length" class="message-actions">
+          <button v-if="!readOnly && latest && task.status==='interrupted' && task.resumable" type="button" @click="emit('resume')">
+            继续只读分析
+          </button>
           <button v-if="!readOnly && ['failed', 'cancelled', 'interrupted'].includes(task.status)" type="button" @click="emit('retry')">
             <el-icon><Refresh /></el-icon>重新提问
           </button>
@@ -203,11 +206,12 @@ import { buildEvidenceChartOption, EvidenceChart, hasEvidenceChart } from './evi
 const props = defineProps<{
   task: AgentTask;
   readOnly?: boolean;
+  latest?: boolean;
   disconnected?: boolean;
   inspecting?: boolean;
   inspectTab?: 'sources' | 'process';
 }>();
-const emit = defineEmits<{ inspect: [tab: 'sources' | 'process', reference?: string, origin?: HTMLElement]; retry: [] }>();
+const emit = defineEmits<{ inspect: [tab: 'sources' | 'process', reference?: string, origin?: HTMLElement]; resume: []; retry: [] }>();
 
 const labels: Record<TaskStatus, string> = {
   running: '分析中',

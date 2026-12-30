@@ -270,7 +270,7 @@ test('semantic routes reuse existing scoped query tools without a planner round 
   assert.match(denied.result,/你没有在 IDF-01 创建工单的权限/);
   assert.deepEqual(queries,[]);
   assert.deepEqual(denied.evidence.map(item=>item.tool),['get_catalog']);
-  const fallback = await run('看下这边设备的情况',makeRoute('fallback'),all,['intent-fixture','main-fixture','main-fixture']);
+  const fallback = await run('看下这边设备的情况',makeRoute('fallback'),all,['intent-fixture']);
   assert.match(fallback.result,/请说一下要看的设备/);
   assert.deepEqual(queries,[]);
 });

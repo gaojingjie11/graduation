@@ -69,14 +69,20 @@ export const scenarios: Scenario[] = [
   {
     id: 'out-of-scope', label: '不可见设备拒绝访问', scope: 'furnace',
     prompt: `查询 IDF-01 在 ${range} 的引风机转速趋势`, replies: ['当前账号无权读取该设备。[E1]'],
-    status: 'completed', result: /无权读取.*\[E1\]/, forbid: /1040|1080|1120|rpm/,
-    tools: [], modelRequests: 1,
+    status: 'completed', result: /当前授权范围内无法读取.*\[E1\]/, forbid: /1040|1080|1120|rpm/,
+    tools: [], modelRequests: 0,
   },
   {
     id: 'citation-repair', label: '错误引用修复', prompt: history,
     replies: ['最高温度 9999 °C，证据见 [E99]。', historyAnswer],
     status: 'completed', result: samplingResult,
     forbid: /9999|E99/, tools: ['RHF-01/history'], modelRequests: 2,
+  },
+  {
+    id:'repeated-invalid-answer', label:'证据修正失败后交付核验事实', prompt:history,
+    replies:['最高温度 9999 °C [E99]。','最高温度 9900 °C [E90]。'],
+    status:'completed', result:/最高值 1300 °C.*首次越限 2026-11-08 12:05/,
+    forbid:/9999|9900|E99|E90/, tools:['RHF-01/history'], modelRequests:2,
   },
   {
     id: 'follow-up', label: '原会话证据追问', previous: true,

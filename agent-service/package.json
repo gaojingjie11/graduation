@@ -12,7 +12,8 @@
     "start": "node dist/server.js",
     "mcp": "tsx src/mcp.ts",
     "test": "tsx --test test/*.test.ts",
-    "eval:agent": "tsx evals/run.ts"
+    "eval:agent": "tsx evals/run.ts",
+    "eval:agent:live": "tsx evals/live.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.87.1",

@@ -163,6 +163,7 @@ function check(log: Trace, task: Task, lastDraft: string) {
   }
   if (scenario.scope === 'diagnostic' && log.payloads.some(payload => /1300|1250|1240/.test(payload))) issues.push('受限原始数值进入模型上下文');
   if (scenario.previous && !log.payloads[0]?.includes('H1E2')) issues.push('追问未携带原会话证据');
+  if (scenario.id === 'repeated-invalid-answer' && task.outcome!=='partial') issues.push('丢失采样已核验但补充分析未通过的状态');
   if (scenario.id === 'citation-repair' && !log.payloads[1]?.includes('不存在的证据编号')) issues.push('模型未收到错误引用修正信息');
   if (scenario.id === 'correlation-repair' && !log.payloads[1]?.includes('相关系数与 compare_metrics 证据不符')) issues.push('模型未收到相关系数修正信息');
   if (scenario.tools.includes('IDF-01/history')) {

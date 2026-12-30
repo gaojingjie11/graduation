@@ -3,6 +3,8 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Assistan
 interface ModelAttempt {
   run: (signal: AbortSignal) => AssistantMessageEventStream;
   failed: (message: string) => AssistantMessage;
+  admit?: () => ((outcome: 'success' | 'upstream_failure' | 'neutral') => void) | undefined;
+  countIdleFailure?: boolean;
 }
 
 function recoverable(message = '') {
@@ -40,6 +42,17 @@ export function guardedModelStream(
     const watchdog = new AbortController();
     const failure = () => watchdog.signal.aborted ? '模型响应超时' : '模型连接失败';
     const error = (message: string): AssistantMessageEvent => ({ type: 'error', reason: 'error', error: current.failed(message) });
+    if (signal.aborted) {
+      output.push(error(signal.reason instanceof Error ? signal.reason.message : '模型请求已取消'));
+      return;
+    }
+    const release=current.admit?.();
+    if (current.admit && !release) {
+      output.push(error('模型上游暂时不可用，请稍后再试'));
+      return;
+    }
+    let outcome: 'success' | 'upstream_failure' | 'neutral' = 'neutral';
+    let upstreamError = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resetTimer = () => {
       clearTimeout(timer);
@@ -63,10 +76,11 @@ export function guardedModelStream(
           start = event;
         } else if (event.type === 'error') {
           final = watchdog.signal.aborted && !signal.aborted ? error(failure()) : event;
-          retryReason = watchdog.signal.aborted ? failure()
-            : recoverable(event.error.errorMessage) ? '模型接口暂时不可用' : '';
+          upstreamError = recoverable(event.error.errorMessage);
+          retryReason = watchdog.signal.aborted ? failure() : upstreamError ? '模型接口暂时不可用' : '';
           break;
         } else if (event.type === 'done') {
+          outcome='success';
           if (event.reason === 'length' || event.message.content.some(part => part.type === 'toolCall' || (part.type === 'text' && part.text.trim()))) {
             if (start) output.push(start);
             for (const header of prelude) output.push(header);
@@ -94,9 +108,15 @@ export function guardedModelStream(
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : '';
       final = error(watchdog.signal.aborted ? failure() : message || failure());
-      retryReason = watchdog.signal.aborted || recoverable(message) ? failure() : '';
+      upstreamError = recoverable(message);
+      retryReason = watchdog.signal.aborted || upstreamError ? failure() : '';
     } finally {
       clearTimeout(timer);
+      if (!signal.aborted && ((watchdog.signal.aborted && current.countIdleFailure !== false) ||
+          (!watchdog.signal.aborted && upstreamError))) {
+        outcome='upstream_failure';
+      }
+      release?.(outcome);
       // Some transports keep waiting for a chunk after fetch is aborted.
       // The task must not depend on the provider finishing its iterator.
       if (attemptSignal.aborted && iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => {});

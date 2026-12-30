@@ -66,6 +66,7 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   let allowWorkorders = true;
   let linkedStatus = 'in_progress';
   let newerOrderCount = 60;
+  let associationViaDisposition = false;
   const recordReads: string[] = [];
   const pairFrom = '2026-11-08T14:20:00.000+08:00';
   const pairTo = '2026-11-08T15:20:00.000+08:00';
@@ -121,7 +122,8 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
       ];
       return json(records.filter(record => (!code || record.deviceCode === code) &&
         (!alertId || ('alertId' in record && record.alertId === alertId)) &&
-        allowed.some(device => device.code === record.deviceCode && device.permissions.includes('workorder.read'))).slice(0,60));
+        allowed.some(device => device.code === record.deviceCode && device.permissions.includes('workorder.read')))
+        .slice(0,60).map(record=>associationViaDisposition && alertId ? {...record,alertId:null} : record));
     }
     if (url.pathname === '/api/agent/records/notices') {
       assert.equal(request.headers.authorization, 'Bearer coordinator');
@@ -271,6 +273,17 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.deepEqual(knowledgeScopes, []);
   assert.equal(requests, 0);
 
+  associationViaDisposition = true;
+  replies = [{content:scopedReply}];
+  const mixed = await run(
+    '分析这条告警的变化过程、与工单的关系，以及按运维规程应先核查什么。','IDF-01',[],alert.id);
+  assert.match(mixed.result,/WO-001.*处理中/);
+  assert.match(mixed.result,/变化过程/);
+  assert.match(mixed.result,/排查步骤/);
+  assert.deepEqual(recordReads,['linked:IDF-01:ALM-001']);
+  assert.ok(mixed.evidence.some(item=>item.actor==='maintenance'));
+  associationViaDisposition = false;
+
   allowWorkorders = false;
   const deniedLink = await run(statusPrompt);
   assert.match(deniedLink.result, /无权查看这台设备的工单/);
@@ -351,8 +364,11 @@ test('viewer alert review uses the alert window and the authorized exhaust branc
   assert.deepEqual(reads,['IDF-01']);
 
   replies = [{content:'',finish:'hang'}];
-  const timedOut = await run('这是发生了什么？','IDF-01',[],alert.id,Date.now()+4000);
+  // Allow the two real MCP children to boot under concurrent CI load. The
+  // hanging response must still be attempted once and hit the task deadline.
+  const timedOut = await run('这是发生了什么？','IDF-01',[],alert.id,Date.now()+9000);
   assert.equal(timedOut.status,'completed',timedOut.error);
+  assert.equal(timedOut.outcome,'partial');
   assert.equal(requests,1);
   assert.match(timedOut.result,/变化过程/);
   assert.ok(timedOut.result.startsWith(drafts.at(-1)!));
@@ -790,7 +806,7 @@ test('verified sampling is reused across tool rounds, survives throttling and su
   const beforeBadArgs = requests.length;
   const invalidCalls = await run('fixture-bad-args');
   assert.equal(invalidCalls.status,'completed',invalidCalls.error);
-  assert.equal(requests.length - beforeBadArgs,12);
+  assert.equal(requests.length - beforeBadArgs,3);
   assert.ok(!requests.at(-1)?.tools?.length);
 
   const beforeSwitch = { ...calls, requests: requests.length };

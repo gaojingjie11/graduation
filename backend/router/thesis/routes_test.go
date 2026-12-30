@@ -118,6 +118,10 @@ func TestReplayCountsRespectAccountPermissions(t *testing.T) {
 
 type testAccounts map[string]data.User
 
+func (testAccounts) AgentTaskActive(context.Context, string, string, string, int64) (bool, error) {
+	return true, nil
+}
+
 func (a testAccounts) Find(_ context.Context, username string) (data.User, error) {
 	user, found := a[username]
 	if !found {

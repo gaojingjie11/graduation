@@ -38,7 +38,12 @@ func scopedRequest(engine *gin.Engine, method, path, token, assertion string) *h
 
 func testDelegation(t *testing.T, engine *gin.Engine, userToken, user, role string) (string, string) {
 	t.Helper()
-	payload, err := json.Marshal(delegationAssertion{Username: user, Role: role, Expires: time.Now().Add(2 * time.Minute).Unix(),
+	return testDelegationAtEpoch(t, engine, userToken, user, role, 0)
+}
+
+func testDelegationAtEpoch(t *testing.T, engine *gin.Engine, userToken, user, role string, epoch int64) (string, string) {
+	t.Helper()
+	payload, err := json.Marshal(delegationAssertion{LeaseEpoch: epoch, Username: user, Role: role, Expires: time.Now().Add(2 * time.Minute).Unix(),
 		TaskID: "26d41bed-3553-42a0-969a-60b2bddc4747", SessionHash: sha256Text("Bearer " + userToken)})
 	if err != nil {
 		t.Fatal(err)

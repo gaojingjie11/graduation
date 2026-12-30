@@ -17,7 +17,7 @@ import (
 )
 
 type actionStore interface {
-	CreateProposal(context.Context, thesis.User, string, string, string, string, thesis.ActionPayload) (thesis.Action, error)
+	CreateProposal(context.Context, thesis.User, string, string, string, string, thesis.ActionPayload, string, int64) (thesis.Action, error)
 	DecideProposal(context.Context, thesis.User, string, bool) (thesis.Action, error)
 	ReadProposal(context.Context, string, thesis.Access, string) (thesis.ActionView, error)
 	ExecuteHumanAction(context.Context, thesis.User, string, thesis.ActionPayload) (map[string]any, error)
@@ -33,8 +33,9 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 	}
 	delegated.POST("/proposals", agentRole("coordinator"), func(c *gin.Context) {
 		var input struct {
-			Type    string          `json:"actionType"`
-			Payload json.RawMessage `json:"payload"`
+			Operation string          `json:"operationId"`
+			Type      string          `json:"actionType"`
+			Payload   json.RawMessage `json:"payload"`
 		}
 		if !accessInput(c, &input) {
 			return
@@ -53,7 +54,7 @@ func registerActions(human, delegated *gin.RouterGroup, a *api) {
 			return
 		}
 		spec := c.MustGet("delegation").(delegationAssertion)
-		proposal, err := store.CreateProposal(c.Request.Context(), currentAccount(c), currentAccess(c).AgentScope(), spec.TaskID, id, input.Type, p)
+		proposal, err := store.CreateProposal(c.Request.Context(), currentAccount(c), currentAccess(c).AgentScope(), spec.TaskID, id, input.Type, p, input.Operation, spec.LeaseEpoch)
 		writeAction(c, proposal, err)
 	})
 	human.GET("/actions/:id", func(c *gin.Context) {

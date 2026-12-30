@@ -165,7 +165,15 @@ func (a *Accounts) InitializeAccess(ctx context.Context, devices []Device) error
 			}
 		}
 		if version < 15 {
-			return migrateVaultKeyPurpose(ctx, tx)
+			if err := migrateVaultKeyPurpose(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version < 16 {
+			_, err := tx.Exec(ctx, `ALTER TABLE agent_action_proposals ADD COLUMN IF NOT EXISTS operation_id text;
+        CREATE UNIQUE INDEX IF NOT EXISTS agent_action_operation ON agent_action_proposals(owner,task_id,operation_id);
+        UPDATE access_state SET schema_version=16 WHERE singleton`)
+			return err
 		}
 		return nil
 	})

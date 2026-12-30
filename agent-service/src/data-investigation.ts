@@ -33,9 +33,15 @@ export function requestsStagedInvestigation(task: Task) {
     && /告警|越限|趋势|采样|异常|波动/u.test(question);
 }
 
-const stagedSamplingLookup = /^(?:请|帮我)?先(?:查|看)(?:一下)?[A-Z][A-Z0-9]*-\d{2}[\d:年月日到至~—-]+的?告警[，,]?(?:再|然后)(?:根据|按)(?:告警|结果)(?:选择|选|挑)指标(?:查|看|查询)采样[。？?]?$/u;
+const stagedSamplingLookup = /^(?:请|帮我)?先(?:查|看)(?:一下)?[A-Z][A-Z0-9]*-\d{2}(?:在)?[\d:年月日到至~—-]+的?告警[，,]?(?:再|然后)(?:根据|按)(?:告警|结果)(?:选择|选|挑)指标(?:查|看|查询)采样[。？?]?$/u;
 
 export function stagedMaintenanceLookup(task:Task) {
+  const question=investigationQuestion(task).replace(/\s/gu,'').replace(/[。？！]+$/u,'');
+  const manual=question.match(/^(.*)[，,](?:并|再)?(?:按|参考|结合)(?:现场|运维|点检)?(?:规程|手册)(?:给出|列出)(?:核查顺序|核查步骤|排查步骤)$/u);
+  if (manual && stagedSamplingLookup.test(manual[1])) {
+    const devices=deviceMentions(manual[1]);
+    if (devices.length===1) return {deviceCode:devices[0].code,sampling:manual[1],orders:false};
+  }
   const [sampling,orders,readOnly,...extra] = task.prompt.split(/[。！？]/u).map(clause=>clause.trim());
   if (!sampling || !orders || !/^只(?:做)?查询$/u.test(readOnly ?? '') ||
       extra.some(Boolean) || !stagedSamplingLookup.test(sampling.replace(/\s/g,''))) return;
@@ -48,7 +54,7 @@ export function stagedMaintenanceLookup(task:Task) {
       !/^(?:参考|查阅|结合)(?:的)?(?:点检|运维|联锁)?(?:规程|手册|SOP)(?:说明怎么核查|列出核查步骤|给出核查建议)$/iu.test(manualShape)) return;
   const codes = [...new Set(deviceMentions(sampling).map(item=>item.code))];
   if (codes.length!==1 || codes[0]!==device.code) return;
-  return {deviceCode:codes[0],sampling};
+  return {deviceCode:codes[0],sampling,orders:true};
 }
 
 // Only close a bounded, read-only lookup. Broader analysis still needs the planner.

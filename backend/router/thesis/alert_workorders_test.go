@@ -18,7 +18,7 @@ import (
 type workorderTestAccounts struct{ *data.Accounts }
 
 // The fixture exercises normal delegation and RBAC without starting an Agent task server.
-func (workorderTestAccounts) AgentTaskActive(context.Context, string, string, string) (bool, error) {
+func (workorderTestAccounts) AgentTaskActive(context.Context, string, string, string, int64) (bool, error) {
 	return true, nil
 }
 

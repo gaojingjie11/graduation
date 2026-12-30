@@ -1,3 +1,4 @@
+import { conversationIntent } from './assistant-help.js';
 import { asksPriorLimits, deviceMentions, evidenceRequest } from './evidence-policy.js';
 import { firstQuestion, referencedTurns } from './memory.js';
 import { SHORT_TERM_TURNS } from './context.js';
@@ -47,6 +48,7 @@ export function repeatRead(task: Task, previous?: Task): TaskRoute | undefined {
 // Select before serializing evidence. A fresh query must never inherit old readings.
 export function selectContext(task: Task, recent: Task[], ordinary = false): Task[] {
   const prompt = task.prompt;
+  if (conversationIntent(task)==='capabilities') return [];
   const explicit = referencedTurns(prompt);
   if (explicit.length) return recent.filter(turn => turn.turn && explicit.includes(turn.turn));
   if (/整段对话|所有轮次|全部对话|整个会话|全会话|总结.*(?:对话|会话)/u.test(prompt)) return recent;
@@ -80,6 +82,10 @@ export function selectContext(task: Task, recent: Task[], ordinary = false): Tas
   }
   if (!ordinary && !follow && !evidenceRequest(prompt).contextOnly &&
       /工单|告警|通报|协查|权限|审批|审计|用户|账号|登录|角色|密钥|全线|全厂|所有设备|整个车间/u.test(prompt)) return [];
+  const refersBack = /再查|再看|重查|第[一二]个|刚说|上述|那条|同样|同段|上次|再来|前次|上回|前者|后者|还有呢|接下来|下一步|上面|对此|刚查|本次对话/u;
+  const rephrase = /详细点|简短点|说简单点|换个说法|再解释|说说看|说人话|重新分析|说清楚|简化|总结一下|再短点|简洁点|概括一下|一句话|给几个例子/u;
+  if (!ordinary && !follow && !evidenceRequest(prompt).contextOnly &&
+      !refersBack.test(prompt) && !rephrase.test(prompt)) return [];
   const compatible = !task.deviceCode || codes.length ? recent : recent.filter(turn => {
     const previous = subjectCodes(turn);
     return !previous.length || previous.includes(task.deviceCode);

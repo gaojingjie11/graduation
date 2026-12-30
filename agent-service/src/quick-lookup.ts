@@ -38,7 +38,13 @@ export function deviceWorkorderRequest(prompt: string) {
   const before = question.slice(0,device.start).replace(/[（(]\s*$/u,'');
   const after = question.slice(devices.at(-1)!.end).replace(/^\s*[）)]/u,'');
   const shape = (before + '@' + after).replace(/\s+/gu,'').replace(/^(?:请|麻烦)?(?:你?帮我)?/u,'');
-  if (workorderRead.test(shape)) return {mode:'read' as const, deviceCode:device.code};
+  // Keep a read request on its deterministic path when all trailing clauses
+  // explicitly forbid mutations. A second business goal still needs planning.
+  const clauses=shape.split(/[，,。；;！？]+/u).filter(Boolean);
+  if (workorderRead.test(clauses[0] ?? '') &&
+      clauses.slice(1).every(clause=>/^(?:(?:先|也)?(?:别|不要|不必|无需|不用)(?:创建|新建|建单|关闭|更新|流转)(?:任何)?(?:工单)?|只(?:做)?查询|只读)$/u.test(clause))) {
+    return {mode:'read' as const, deviceCode:device.code};
+  }
   if (workorderCreate.test(shape.replace(dispatchSuffix,''))) return {mode:'create' as const, deviceCode:device.code};
 }
 

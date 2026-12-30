@@ -251,12 +251,14 @@
               v-for="task in turns"
               :key="task.id"
               :task="task"
+              :latest="task.id === turns[turns.length - 1]?.id"
               :read-only="conversation?.readOnly"
               :disconnected="!!streamError && task.id === currentTask?.id"
               :inspecting="panelOpen && panelTask?.id === task.id"
               :inspect-tab="panelOpen && panelTask?.id === task.id ? panelTab : undefined"
               @inspect="(tab, reference, origin) => inspect(task, tab, reference, origin)"
               @retry="retryQuestion(task)"
+              @resume="resumeInterrupted(task)"
             />
           </div>
         </div>
@@ -826,8 +828,10 @@ import {
   type Alert,
   type Device,
 } from '../../api/thesis';
+import { SubmissionTickets } from '../../api/thesis/agentSubmission';
 import {
   agentError,
+  resumeAgentTask,
   AgentStreamError,
   cancelAgentTask,
   createConversation,
@@ -1772,7 +1776,8 @@ function upsert(task: AgentTask) {
   if (panelTask.value?.id === task.id) panelTask.value = task;
 }
 
-function listen(id: string) {
+const tickets = new SubmissionTickets();
+function listen(id: string, cursor = {lastId:0}) {
   haltStream();
   const version = streamVersion;
   const controller = new AbortController();
@@ -1802,7 +1807,7 @@ function listen(id: string) {
         scheduleScroll();
       });
     }
-  })
+  }, cursor)
     .then(() => {
       if (stopped || controller.signal.aborted || version !== streamVersion) return;
       if (turns.value.some((item) => item.id === id && active(item))) throw new Error('消息连接已断开，正在恢复…');
@@ -1823,7 +1828,7 @@ function listen(id: string) {
         return;
       }
       streamError.value = agentError(error);
-      reconnectTimer = setTimeout(() => listen(id), 2500);
+      reconnectTimer = setTimeout(() => listen(id, cursor), 2500);
     });
 }
 
@@ -1847,24 +1852,28 @@ async function submit(retry?: AgentTask) {
   openComposerMenu.value = null;
   sending.value = true;
   sendError.value = '';
-  let createdId = '';
+  const stillCurrent = captureAccess();
   try {
     if (!selectedId.value) {
       const created = await createConversation(deviceCode.value);
-      createdId = created.id;
+      if (!stillCurrent() || stopped) return;
       conversation.value = created;
       selectedId.value = created.id;
       await updateRoute(created.id);
     }
+    const id=selectedId.value;
+    const alert=retry ? retry.alertId : attachedContext.value?.alertId;
+    const ticket=tickets.begin(id,[outboundText,reasoningLevel.value,deviceCode.value,selectedModel.value || undefined,alert,retry?.id]);
     const task = await sendConversationMessage(
-      selectedId.value,
+      id,
       outboundText,
       reasoningLevel.value,
       deviceCode.value,
       selectedModel.value || undefined,
-      retry ? retry.alertId : attachedContext.value?.alertId,
+      alert, ticket,
     );
-    if (stopped) return;
+    tickets.finish(id,ticket);
+    if (stopped || id!==selectedId.value || !stillCurrent()) return;
     upsert(task);
     if (!retry) {
       question.value = '';
@@ -1875,12 +1884,9 @@ async function submit(retry?: AgentTask) {
     listen(task.id);
     void refreshList();
   } catch (error) {
-    if (createdId) {
-      void deleteConversation(createdId).catch(() => {});
-      selectedId.value = '';
-      conversation.value = undefined;
-      void updateRoute('');
-    }
+    // A timeout can occur after the message transaction commits. Keep both
+    // conversation and ticket so retrying cannot create a second task.
+    if (stopped || !stillCurrent()) return;
     sendError.value = agentError(error);
   } finally {
     sending.value = false;
@@ -2161,6 +2167,21 @@ function openMemoryReference(id: string) {
   if (task) void inspect(task, 'sources', id);
 }
 
+async function resumeInterrupted(task:AgentTask) {
+  if (currentTask.value || sending.value || !task.resumable) return;
+  const version=selection;
+  sending.value=true;
+  sendError.value='';
+  try {
+    const resumed=await resumeAgentTask(task.id);
+    if (stopped || version!==selection) return;
+    upsert(resumed);
+    listen(task.id);
+  } catch (error) {
+    if (!stopped && version===selection) sendError.value=agentError(error);
+  } finally { sending.value=false; }
+}
+
 function retryQuestion(task: AgentTask) {
   if (!currentTask.value && !sending.value) {
     void submit(task);
@@ -2330,6 +2351,7 @@ watch(
   [() => activeSession.value?.username, () => activeSession.value?.accessRevision],
   async ([username], [previous]) => {
     if (!previous || stopped) return;
+    tickets.clear();
     drafts.value.clear();
     removeContext();
     openComposerMenu.value = null;

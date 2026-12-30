@@ -10,7 +10,7 @@ export class TaskAccessError extends Error {
 export function discardRestrictedOutput(task: Task, reason: unknown) {
   if (!(reason instanceof TaskAccessError)) return;
   Object.assign(task, {
-    result: '', evidence: [], events: [], proposals: undefined, navigation: undefined, context: undefined,
+    result: '', evidence: [], events: [], proposals: undefined, navigation: undefined, context: undefined, execution: undefined, verifiedSection: undefined,
   });
 }
 

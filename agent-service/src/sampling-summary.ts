@@ -35,6 +35,8 @@ function describeSeries(series: Record<string, unknown>): string {
     number(series.minimum) ? `最低值 ${value(series.minimum)}` : '',
     number(series.maximum) ? `最高值 ${value(series.maximum)}` : '',
     number(series.average) ? `均值 ${value(series.average)}` : '',
+    number(series.firstValue) && number(series.lastValue) && Number(series.sampleCount)>1
+      ? `首值 ${value(series.firstValue)}，末值 ${value(series.lastValue)}` : '',
     firstAt ? `首次越限 ${firstAt}（UTC+8）` : hasThreshold && series.breachCount === 0 ? '该时段未越限' : '',
   ].filter(Boolean).join('，');
 }
@@ -52,7 +54,14 @@ function describeComparison(data: Record<string, unknown>, redacted: boolean): s
     return result ? `${label(channel.deviceCode)} ${result}`.trim() : '';
   });
   if (redacted) channels.push(order.get(String(data.sequence)) ?? '');
-  else if (number(data.correlation)) channels.push(`相关系数 ${data.correlation}`);
+  else {
+    if (number(data.alignedSamples)) channels.push(`${data.alignedSamples} 个对齐采样点`);
+    if (number(data.correlation)) channels.push(`相关系数 ${data.correlation}`);
+    if (number(data.breachLeadMinutes) && data.breachLeadMinutes!==0) {
+      const earlier=object(data.breachLeadMinutes>0?data.left:data.right);
+      if (label(earlier.deviceCode)) channels.push(`${label(earlier.deviceCode)} 先采到越限，间隔 ${Math.abs(data.breachLeadMinutes)} 分钟`);
+    }
+  }
   return channels.filter(Boolean).join('；');
 }
 

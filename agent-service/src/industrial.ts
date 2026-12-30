@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { vaultTrace, type VaultTrace } from './vault-trace.js';
 import type { KnowledgeResult, SearchChunk } from './knowledge.js';
 import { IndustrialToolError } from './tool-errors.js';
@@ -80,7 +81,11 @@ export class IndustrialClient {
     return this.get<Record<string, unknown>[]>('/agent/alerts/' + encodeURIComponent(alertId) + '/workorders', {deviceCode});
   }
   propose(actionType: string, payload: Record<string, unknown>) {
-    return this.request<Proposal>('POST','/agent/proposals',undefined,{actionType,payload});
+    // The gateway scopes this key to the authenticated owner and task. A revised
+    // title or priority must conflict with the first draft, not create another card.
+    const target = ['deviceCode','groupId','alertId','workorderId','roleId','requestId'].map(key => payload[key] ?? '');
+    const operationId = createHash('sha256').update(JSON.stringify([actionType,...target])).digest('hex');
+    return this.request<Proposal>('POST','/agent/proposals',undefined,{actionType,payload,operationId});
   }
   history(code: string, from: string, to: string) {
     return this.get<Point[]>('/agent/devices/' + encodeURIComponent(code) + '/history', { from, to });

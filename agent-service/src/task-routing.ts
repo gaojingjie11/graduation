@@ -10,6 +10,7 @@ import { conversationIntent, type ConversationIntent } from './assistant-help.js
 
 export type TaskRoute =
   | {kind:'clarify_device'}
+  | {kind:'help_and_read'; lookup:QuickLookup; deviceCode?:string}
   | {kind:'conversation'; intent:ConversationIntent}
   | {kind:'alert_review'; reference:NonNullable<ReturnType<typeof alertReference>>}
   | {kind:'alert_status'; reference:NonNullable<ReturnType<typeof alertReference>>}
@@ -108,6 +109,15 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
   }
 
   if (!task.benchmarkScheme) {
+    // Split only two self-contained goals. The second must be a supported read.
+    const pair=question.split(/[？?。，,；;]+/u).map(part=>part.trim()).filter(Boolean);
+    if (pair.length===2 && conversationIntent({...task,prompt:pair[0]})==='capabilities') {
+      const read=pair[1].replace(/^(?:顺便|另外|再|同时)?(?:帮我)?/u,'');
+      const order=deviceWorkorderRequest(read);
+      if (order?.mode==='read') return {kind:'help_and_read',lookup:'workorders',deviceCode:order.deviceCode};
+      const lookup=quickLookup(read.replace(/^查(?=最近)/u,''));
+      if (lookup) return {kind:'help_and_read',lookup};
+    }
     const business = businessReadRoute(question);
     if (business) return business;
     const workorder = deviceWorkorderRequest(task.prompt);

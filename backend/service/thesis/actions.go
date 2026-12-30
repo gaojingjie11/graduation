@@ -2,6 +2,7 @@ package thesis
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 var (
 	ErrActionDenied   = errors.New("action is not authorized")
 	ErrActionConflict = errors.New("action conflicts with current state")
+	operationPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 	actionUUID        = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 	requestIDPattern  = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 )
@@ -210,19 +212,44 @@ func (a *Accounts) actionTransaction(ctx context.Context, user User, run func(pg
 		switch dbErr.Code {
 		case "23503", "23514", "22P02":
 			return ErrInvalidAccess
-		case "23505", "40001", "40P01":
+		case "40001", "40P01":
+			return errors.Join(ErrActionConflict, dbErr)
+		case "23505":
 			return ErrActionConflict
 		}
 	}
 	return err
 }
 
-func (a *Accounts) CreateProposal(ctx context.Context, user User, scope, taskID, id, kind string, p ActionPayload) (Action, error) {
+// Only retry transactions that PostgreSQL has explicitly rolled back.
+func (a *Accounts) proposalTransaction(ctx context.Context, user User, run func(pgx.Tx, Access) error) error {
+	for i := 0; ; i++ {
+		err := a.actionTransaction(ctx, user, run)
+		var db *pgconn.PgError
+		if i >= 3 || !errors.As(err, &db) || (db.Code != "40001" && db.Code != "40P01") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(i+1) * 10 * time.Millisecond):
+		}
+	}
+}
+
+func (a *Accounts) CreateProposal(ctx context.Context, user User, scope, taskID, id, kind string, p ActionPayload, operation string, epoch int64) (Action, error) {
+	if operation == "" {
+		target, _ := json.Marshal([]string{kind, p.DeviceCode, p.GroupID, p.AlertID, p.WorkorderID, p.RoleID, p.RequestID})
+		operation = fmt.Sprintf("%x", sha256.Sum256(target))
+	}
+	if !operationPattern.MatchString(operation) {
+		return Action{}, ErrInvalidAccess
+	}
 	var action Action
 	if !validAction(kind, p) || !actionUUID.MatchString(taskID) || !actionUUID.MatchString(id) {
 		return action, ErrInvalidAccess
 	}
-	err := a.actionTransaction(ctx, user, func(tx pgx.Tx, access Access) error {
+	err := a.proposalTransaction(ctx, user, func(tx pgx.Tx, access Access) error {
 		if access.AgentScope() != scope || !slices.Contains(access.Permissions, UseAnalysis) {
 			return ErrActionDenied
 		}
@@ -232,18 +259,35 @@ func (a *Accounts) CreateProposal(ctx context.Context, user User, scope, taskID,
 		if err := validateActionRecords(ctx, tx, kind, p); err != nil {
 			return err
 		}
+		var conversation string
+		if err := tx.QueryRow(ctx, `SELECT t.conversation_id::text FROM agent_tasks t
+     JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
+     WHERE t.id=$1 AND t.owner=$2 AND c.access_tag=$3 AND t.status='running' AND c.deleted_at IS NULL AND `+activeLeaseSQL+` FOR SHARE OF t,c`, taskID, user.Username, scope, epoch).Scan(&conversation); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActionDenied
+			}
+			return err
+		}
 		title, summary := actionTitle(kind, p)
-		rows, err := tx.Query(ctx, `INSERT INTO agent_action_proposals(id,conversation_id,task_id,owner,action_type,device_code,title,summary,payload)
-			SELECT $1,t.conversation_id,t.id,t.owner,$4,NULLIF($5,''),$6,$7,$8
-			FROM agent_tasks t JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
-			WHERE t.id=$2 AND t.owner=$3 AND t.status='running' AND c.deleted_at IS NULL
-			RETURNING `+actionColumns, id, taskID, user.Username, kind, p.DeviceCode, title, summary, p)
+		rows, err := tx.Query(ctx, `INSERT INTO agent_action_proposals(id,conversation_id,task_id,owner,action_type,device_code,title,summary,payload,operation_id)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,$10)
+ ON CONFLICT(owner,task_id,operation_id) DO NOTHING
+ RETURNING `+actionColumns, id, conversation, taskID, user.Username, kind, p.DeviceCode, title, summary, p, operation)
 		if err != nil {
 			return err
 		}
 		action, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Action])
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrActionDenied
+			original, readErr := tx.Query(ctx, `SELECT `+actionColumns+` FROM agent_action_proposals
+ WHERE owner=$1 AND task_id=$2 AND operation_id=$3 AND action_type=$4 AND payload=$5::jsonb`, user.Username, taskID, operation, kind, p)
+			if readErr != nil {
+				return readErr
+			}
+			action, err = pgx.CollectExactlyOneRow(original, pgx.RowToStructByPos[Action])
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActionConflict
+			}
+			return err
 		}
 		return err
 	})
@@ -330,7 +374,7 @@ func (a *Accounts) DecideProposal(ctx context.Context, user User, id string, app
 	if !actionUUID.MatchString(id) {
 		return action, ErrInvalidAccess
 	}
-	err := a.actionTransaction(ctx, user, func(tx pgx.Tx, access Access) error {
+	err := a.proposalTransaction(ctx, user, func(tx pgx.Tx, access Access) error {
 		rows, err := tx.Query(ctx, `SELECT `+actionColumns+` FROM agent_action_proposals
 			WHERE id=$1 AND owner=$2 FOR UPDATE`, id, user.Username)
 		if err != nil {
@@ -346,6 +390,9 @@ func (a *Accounts) DecideProposal(ctx context.Context, user User, id string, app
 		desired := "rejected"
 		if approve {
 			desired = "approved"
+			if err := authorizeAction(access, action.Type, action.Payload); err != nil {
+				return err
+			}
 		}
 		if action.Status == desired {
 			return nil
@@ -359,7 +406,7 @@ func (a *Accounts) DecideProposal(ctx context.Context, user User, id string, app
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_tasks t
 				JOIN agent_conversations c ON c.id=t.conversation_id AND c.owner=t.owner
 				JOIN agent_action_proposals p ON p.task_id=t.id AND p.owner=t.owner
-				WHERE p.id=$1 AND t.status='completed' AND c.deleted_at IS NULL)`, id).Scan(&completed); err != nil {
+				WHERE p.id=$1 AND t.status='completed' AND c.deleted_at IS NULL AND c.access_tag=$2 AND (t.document->'proposals') ? p.id::text)`, id, access.AgentScope()).Scan(&completed); err != nil {
 				return err
 			}
 			if !completed {
@@ -367,9 +414,6 @@ func (a *Accounts) DecideProposal(ctx context.Context, user User, id string, app
 			}
 			if !validAction(action.Type, action.Payload) {
 				return ErrInvalidAccess
-			}
-			if err := authorizeAction(access, action.Type, action.Payload); err != nil {
-				return err
 			}
 			if err := validateActionRecords(ctx, tx, action.Type, action.Payload); err != nil {
 				return err

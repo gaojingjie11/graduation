@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { parse } from 'yaml';
+import type { ModelCircuit } from './model-circuit.js';
 
 export const serviceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const benchmarkApi = {
@@ -22,6 +23,7 @@ export interface ModelOption {
 }
 export interface Config {
   port: number;
+  modelCircuit?: ModelCircuit;
   industrialApiBaseUrl: string;
   postgres: Record<string, string | number>;
   mainModel: ModelConfig;

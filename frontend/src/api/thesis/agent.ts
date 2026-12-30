@@ -1,3 +1,5 @@
+import { AgentStreamError, readAgentStream, type AgentStreamEvent } from './agentStream';
+export { AgentStreamError, type AgentStreamEvent } from './agentStream';
 import type { NavigationCard } from './actions';
 import { isAxiosError } from 'axios';
 import { createRequest } from '../../utils/httpClient';
@@ -33,6 +35,9 @@ export interface TaskTimingBreakdown {
 export interface AgentTask {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; eventCount?: number; evidenceCount?: number;
+  resumable?: boolean;
+  sequence?: number;
+  deadline?: number;
   alertId?: string; alertReview?: boolean;
   reasoningLevel?: ReasoningLevel; modelRequests?: {total: number; thinking: number; effort?: string}; reasoningUsed?: boolean; thinkingActive?: boolean;
   context?: { selectedTurns?: number[]; ordinary?: boolean; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
@@ -104,10 +109,12 @@ export const sendConversationMessage = async (
   deviceCode?: string,
   model?: string,
   alertId?: string,
+  clientRequestId?: string,
 ) =>
   displayTask((await request.post<Response<AgentTask>>(`/conversations/${id}/messages`, {
     prompt,
     reasoningLevel,
+    clientRequestId,
     ...(deviceCode !== undefined ? { deviceCode } : {}),
     ...(model ? { model } : {}),
     ...(alertId ? { alertId } : {}),
@@ -124,42 +131,34 @@ export const getConversationMemory = async (id: string, signal?: AbortSignal) =>
   return { ...data,longTerm:{...data.longTerm,summary:productText(data.longTerm.summary || '')} };
 };
 
-export type AgentStreamEvent = { type: 'snapshot'; task: AgentTask } | { type: 'draft'; text: string };
-export class AgentStreamError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
+export const resumeAgentTask = async (id:string) =>
+  displayTask((await request.post<Response<AgentTask>>(`/tasks/${id}/resume`)).data.data);
 
-export async function streamAgentTask(id: string, signal: AbortSignal, onEvent: (event: AgentStreamEvent) => void) {
-  const token = readToken();
-  const response = await fetch(`/api/agent/tasks/${id}/stream`, { headers: { Authorization: `Bearer ${token ?? ''}` }, signal });
-  if (!response.ok) {
-    if (response.status === 401 && token === readToken()) { clearToken(); window.dispatchEvent(new Event('thesis-session-expired')); }
-    const data = await response.json().catch(() => ({}));
-    throw new AgentStreamError(data.message || '无法连接消息流，请稍后重试', response.status);
-  }
-  if (!response.body) throw new Error('浏览器无法读取消息流');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+export async function streamAgentTask(id:string, signal:AbortSignal, onEvent:(event:AgentStreamEvent)=>void, cursor={lastId:0}) {
+  const token=readToken();
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  let timer=window.setTimeout(stop,20000);
+  signal.addEventListener('abort',stop,{once:true});
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
-      let boundary: number;
-      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-        const block = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-        const lines = block.split('\n');
-        const kind = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
-        const text = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
-        if (!text) continue;
-        const data = JSON.parse(text);
-        if (kind === 'access_stopped') throw new AgentStreamError(data.message || '账号或授权已变更，任务已停止',403);
-        if (kind === 'snapshot') onEvent({ type: 'snapshot', task: displayTask(data) });
-        if (kind === 'draft') onEvent({ type: 'draft', text: productText(data.text) });
-      }
-      if (done) break;
+    if (signal.aborted) return;
+    const headers:Record<string,string>={Authorization:`Bearer ${token ?? ''}`};
+    if(cursor.lastId) headers['Last-Event-ID']=String(cursor.lastId);
+    const response=await fetch(`/api/agent/tasks/${id}/stream?v=2`,{headers,signal:controller.signal});
+    if(!response.ok) {
+      if(response.status===401 && token===readToken()){clearToken();window.dispatchEvent(new Event('thesis-session-expired'));}
+      const data=await response.json().catch(()=>({}));
+      throw new AgentStreamError(data.message||'无法连接消息流，请稍后重试',response.status);
     }
-  } finally { await reader.cancel().catch(() => {}); }
+    if(!response.body) throw new AgentStreamError('浏览器无法读取消息流',0);
+    await readAgentStream(id,response.body,e=>{
+      if(signal.aborted || token!==readToken()) return;
+      onEvent(e.type==='snapshot'?{type:'snapshot',task:displayTask(e.task)}:{type:'draft',text:productText(e.text)});
+    },cursor,()=>{window.clearTimeout(timer);timer=window.setTimeout(stop,20000)});
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener('abort',stop);
+  }
 }
 export function agentError(error: unknown) {
   return productText(isAxiosError(error) ? error.response?.data?.message || '无法连接智能分析服务，请稍后重试。' : error instanceof Error ? error.message : '请求失败，请重试。');

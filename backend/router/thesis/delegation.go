@@ -33,6 +33,7 @@ const (
 var taskIdentifier = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type delegationAssertion struct {
+	LeaseEpoch  int64  `json:"leaseEpoch,omitempty"`
 	Username    string `json:"username"`
 	TaskID      string `json:"taskId"`
 	Role        string `json:"agentRole"`
@@ -144,7 +145,7 @@ func (a *api) assertion(raw string, now time.Time) (delegationAssertion, error) 
 	if err != nil || json.Unmarshal(message, &spec) != nil {
 		return spec, errors.New("invalid assertion data")
 	}
-	if spec.Username == "" || !taskIdentifier.MatchString(spec.TaskID) ||
+	if spec.LeaseEpoch < 0 || spec.Username == "" || !taskIdentifier.MatchString(spec.TaskID) ||
 		!slices.Contains([]string{"coordinator", "data", "maintenance"}, spec.Role) ||
 		spec.Expires <= now.Unix() || spec.Expires > now.Add(delegationLifetime).Unix() {
 		return spec, errors.New("invalid assertion claims")
@@ -161,15 +162,16 @@ func rejectDelegation(c *gin.Context) {
 }
 
 type activeTaskStore interface {
-	AgentTaskActive(context.Context, string, string, string) (bool, error)
+	AgentTaskActive(context.Context, string, string, string, int64) (bool, error)
 }
 
 func (a *api) requireActiveTask(c *gin.Context, spec delegationAssertion, scope string) bool {
 	store, ok := a.accounts.(activeTaskStore)
 	if !ok {
-		return true
+		fail(c, http.StatusServiceUnavailable, "暂时无法校验委派任务")
+		return false
 	}
-	active, err := store.AgentTaskActive(c.Request.Context(), spec.TaskID, spec.Username, scope)
+	active, err := store.AgentTaskActive(c.Request.Context(), spec.TaskID, spec.Username, scope, spec.LeaseEpoch)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "暂时无法校验委派任务")
 		return false

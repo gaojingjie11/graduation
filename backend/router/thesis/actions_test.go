@@ -21,7 +21,7 @@ type humanActionAccounts struct {
 	}
 }
 
-func (a *humanActionAccounts) CreateProposal(context.Context, data.User, string, string, string, string, data.ActionPayload) (data.Action, error) {
+func (a *humanActionAccounts) CreateProposal(context.Context, data.User, string, string, string, string, data.ActionPayload, string, int64) (data.Action, error) {
 	return data.Action{}, nil
 }
 func (a *humanActionAccounts) DecideProposal(context.Context, data.User, string, bool) (data.Action, error) {

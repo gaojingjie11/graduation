@@ -43,6 +43,7 @@ export function recallMemoryTool(recall:(filter:MemoryFilter)=>Promise<unknown>)
 export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Device[]>,
   onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void,
   catalog:()=>ReturnType<IndustrialClient['catalog']> = () => api.catalog()) {
+  const delivered = new Set<string>();
   return [
     defineTool('get_catalog','读取授权目录','获取可分析设备、指标、回放边界及可申请的分组与角色组合。申请目录只用于填写协查提案。',
       Type.Object({},strict),async ()=>{
@@ -63,7 +64,13 @@ export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Devic
     defineTool('propose_action','生成待确认动作','仅生成待用户确认的动作，只有用户会话可以执行。完成工单需记录用户提供的实际处理结果。',
       action,async ({actionType,payload})=>{
         const proposal=await api.propose(actionType,payload);
-        onProposal(proposal.id);
+        if (!proposal?.id || proposal.status !== 'pending' || proposal.actionType !== actionType) {
+          throw new Error('未收到有效的待确认操作回执');
+        }
+        if (!delivered.has(proposal.id)) {
+          onProposal(proposal.id);
+          delivered.add(proposal.id);
+        }
         return {kind:'proposal',title:proposal.title,source:'审批网关',summary:'等待用户确认执行',id:proposal.id};
       }),
     defineTool('propose_navigation','生成联动导航','根据授权目录生成站内导航，填写设备、指标和时间窗口。',

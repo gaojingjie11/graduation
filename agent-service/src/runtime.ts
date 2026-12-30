@@ -1,3 +1,6 @@
+import {TaskScheduler,matchesProposal,serializedCheckpoints,rememberHistory,reusableHistory} from './scheduler.js';
+import {bindProposalAction,classifyWriteIntent,proposalPolicy,rawUserQuestion,writeIntentCandidate} from './write-intent.js';
+import {semanticFallback} from './semantic-routing.js';
 import { formatEvidenceReferences } from './answer-text.js';
 import { requestsSetting, type ManualFit } from './knowledge.js';
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
@@ -56,7 +59,7 @@ const instructions = `你是钢铁厂热轧一线的工业运维分析主控。�
 定性证据只描述状态、趋势、时长档位和先后顺序，缺少授权时说明无法给出读数、曲线或相关系数。用户明确要求创建工单等业务动作时才生成待确认提案。询问告警怎么解决时给出排查建议。站内定位用 propose_navigation。输出简洁的 Markdown，可用小标题和表格，避免装饰性emoji和HTML标签。`;
 
 export async function runTask(task: Task, token: string, config: Config, store: TaskStore, signal: AbortSignal,
-  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}, deadline = Date.now() + reasoningProfiles[task.reasoningLevel ?? 'medium'].timeoutSeconds * 1000, timing = new TaskTiming(), permissions: string[] = []) {
+  onDraft: (text: string) => void = () => {}, seed: ContextSeed = { history: [] }, onUpdate: () => void = () => {}, verifyAccess: () => Promise<void> = async () => {}, deadline = Date.now() + reasoningProfiles[task.reasoningLevel ?? 'medium'].timeoutSeconds * 1000, timing = new TaskTiming(), permissions: string[] = [], resumeReads?: Task) {
   const recent = scopedHistory(task, seed.history);
   const relatedScope = impliedRelatedScope(task);
   const comparisonDevices = explicitComparisonDevices(task.prompt);
@@ -94,6 +97,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   if (route.kind === 'conversation') {
     return runGeneralChat(task, config, store, signal, onDraft, seed, onUpdate, verifyAccess, timing, permissions, route.intent);
   }
+  const scheduler = new TaskScheduler(task,route.kind,deadline,signal,resumeReads);
+  deadline=scheduler.deadline;
   const selected = ['planner','semantic'].includes(route.kind) ? selectContext(task, recent) : [];
   const history = conversationContext(selected.map(turn=>focusPriorTurn(task.prompt,turn)));
   let creationDevice = route.kind === 'workorder' && route.request.mode === 'create' ? route.request.deviceCode : undefined;
@@ -107,12 +112,12 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   const dataKey = (name: string, args: Record<string,unknown>) =>
     JSON.stringify([name,Object.entries(args).sort(([left],[right])=>left.localeCompare(right))]);
   const agents = new Set<Agent>();
+  const saves=serializedCheckpoints(snapshot=>timing.measure('storageMs',()=>store.save(snapshot)));
   const checkpoints = taskCheckpoints(async () => {
     if (signal.aborted || task.status !== 'running') return;
-    await timing.measure('storageMs', () => store.save({ ...task }));
+    await saves.write(task);
   }, () => console.warn('Agent task progress save failed', task.id));
-  let callCount = 0;
-  let delegated = 0;
+
   if (route.kind === 'alert_review') task.alertReview = true;
   const taskEvent = (event: Omit<TaskEvent, 'id' | 'at'>): TaskEvent =>
     ({ ...event, id: task.events.length + 1, at: new Date().toISOString() });
@@ -140,12 +145,13 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   function observed(tool: AgentTool<any>, actor: Actor): AgentTool<any> {
     return {...tool, execute:async (id,args,toolSignal)=>{
       signal.throwIfAborted();
-      if (++callCount>profile.toolCalls) throw new Error('达到工具调用上限');
+      scheduler.tool();
       const start=Date.now();
       emit({actor,type:'tool_start',title:tool.label,tool:tool.name});
       try {
         const value=await tool.execute(id,args,toolSignal);
         signal.throwIfAborted();
+        if (task.leaseEpoch && task.status==='running') await saves.write(task);
         emit({actor,type:'tool_end',title:tool.label,tool:tool.name,durationMs:Date.now()-start});
         return value;
       } catch(error) {
@@ -158,6 +164,17 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   async function readDataTool(name: string, args: Record<string,unknown>,
     toolSignal: AbortSignal, beforeEvidence?: Promise<unknown>): Promise<Record<string,unknown>> {
     toolSignal.throwIfAborted();
+    if (resumeReads) {
+      const saved=reusableHistory(task,resumeReads,name,args,await getDevices());
+      if (saved) {
+        await beforeEvidence;
+        await verifyAccess();
+        toolSignal.throwIfAborted();
+        const result=registerEvidence('data',name,saved);
+        rememberHistory(task,name,args,result,true);
+        return result;
+      }
+    }
     const bridge = await getBridge('data');
     const payload = await timing.measureMcp(onTrace =>
       bridge.call(name,args,toolSignal,onTrace)) as Record<string,unknown>;
@@ -175,6 +192,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     }
     const { extraHistory,...rest } = payload;
     const evidence = registerEvidence('data',name,rest);
+    rememberHistory(task,name,args,evidence);
     if (name === 'compare_metrics' && extraHistory && typeof extraHistory === 'object') {
       const supplement = registerEvidence('data','query_metric_history',extraHistory as Record<string,unknown>);
       return {...evidence,extraHistoryId:supplement.evidenceId};
@@ -201,16 +219,15 @@ export async function runTask(task: Task, token: string, config: Config, store: 
   }
 
   async function worker(role: Exclude<Actor,'coordinator'>, name:string, label:string, args:Record<string,unknown>, beforeEvidence?: Promise<unknown>) {
-    if (++delegated>8) throw new Error('本轮达到专业委派上限');
     const run=defineTool(name,label,'执行授权范围内的固定查询。',Type.Object({},strict),
       async ()=>role==='data' ? readDataTool(name,args,signal,beforeEvidence) : readManual(args,signal,beforeEvidence));
-    const at=Date.now();
-    emit({actor:role,type:'delegate_start',title:role==='data' ? '数据诊断开始' : '运维规程核查开始',summary:label});
-    await verifyAccess();
-    const evidence=(await observed(run,role).execute(name,{},signal)).details as Record<string,unknown>;
-    emit({actor:role,type:'delegate_end',title:role==='data' ? '数据诊断完成' : '运维规程核查完成',
-      summary:Array.isArray(evidence.items) ? evidence.items.map(item=>item.evidenceId).join('、') : String(evidence.evidenceId),durationMs:Date.now()-at});
-    return evidence;
+    return scheduler.delegate(role,'fixed',role==='data'?'数据诊断开始':'运维规程核查开始',emit,async()=>{
+      await verifyAccess();
+      return (await observed(run,role).execute(name,{},signal)).details as Record<string,unknown>;
+    },evidence=>({
+      title:role==='data'?'数据诊断完成':'运维规程核查完成',status:'completed',
+      refs:Array.isArray(evidence.items)?evidence.items.map(item=>item.evidenceId):[String(evidence.evidenceId)],
+    }),label);
   }
 
   function dataCall(job: DataTask) {
@@ -244,13 +261,17 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         const attempt = (settings: ModelConfig) => {
           const { model, models } = createModel(settings, actor);
           return {
+            admit: config.modelCircuit && (()=>config.modelCircuit!.acquire(settings.base_url)),
             failed: (message: string) => ({
               role: 'assistant' as const, content: [], api: model.api, provider: model.provider, model: model.id,
               usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
               stopReason: 'error' as const, timestamp: Date.now(), errorMessage: message,
             }),
-            run: (attemptSignal: AbortSignal) => models.streamSimple(model, context, { ...options, signal: attemptSignal, apiKey: settings.api_key,
+            run: (attemptSignal: AbortSignal) => {
+              const request=scheduler.model(actor,settings!==initial?'fallback':
+                actor!=='coordinator'?'investigation':groundingRetries?'repair':conciseAnswer?'shorten':'answer');
+              const output=models.streamSimple(model, context, { ...options, signal: attemptSignal, apiKey: settings.api_key,
               maxRetries: 0, maxTokens: actor === 'coordinator' ? profile.maxTokens : Math.min(profile.maxTokens, 3072),
               onPayload: async (payload, selectedModel) => {
                 const original = await options?.onPayload?.(payload, selectedModel) ?? payload;
@@ -263,19 +284,25 @@ export async function runTask(task: Task, token: string, config: Config, store: 
                   if (finalOnly || !tools.some(tool=>tool.name===required)) required=undefined;
                 }
                 const prepared = reasoningPayload(original, settings, task.reasoningLevel ?? 'medium', required, actor !== 'coordinator', conciseAnswer);
+                if (required) request.forced(required);
                 recordModelRequest(task, prepared);
+                if (task.leaseEpoch) await saves.write(task);
                 return prepared;
               },
-            }),
+              });
+              void output.result().then(result=>request.finish(result.stopReason==='length'?'truncated':
+                result.stopReason==='aborted'?'cancelled':result.stopReason==='error'?'failed':'completed'),()=>request.finish('failed'));
+              return output;
+            },
           };
         };
         const stop = timing.begin('llmMs');
         const attemptSignal = AbortSignal.any([signal, ...[options?.signal, explanationSignal].filter((item):item is AbortSignal => !!item)]);
         const stream = guardedModelStream(attempt(activeModels[actor]), attemptSignal, idleMs, async reason => {
-          if (conciseAnswer || activeModels[actor] !== initial || task.benchmarkScheme || task.proposals?.length ||
+          if (scheduler.remainingRequests<=(actor==='coordinator'?0:1) || conciseAnswer || activeModels[actor] !== initial || task.benchmarkScheme || task.proposals?.length ||
               deadline - Date.now() < 5000 || turns >= (actor === 'coordinator' ? profile.requests : maintenanceLimits.requests)) return;
           const backup = backupFor(config, initial, actor === 'coordinator' ? actor : 'maintenance');
-          if (!backup) return;
+          if (!backup || config.modelCircuit?.isOpen(backup.base_url)) return;
           await verifyAccess();
           attemptSignal.throwIfAborted();
           turns++;
@@ -293,7 +320,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       },
       toolExecution: 'sequential',
       beforeToolCall: async ({ toolCall }) => {
-        if (signal.aborted || callCount >= profile.toolCalls) return { block: true, reason: signal.aborted ? '任务已取消' : '达到工具调用上限', terminate: signal.aborted || finalOnly };
+        if (signal.aborted || !scheduler.toolsAvailable) return { block: true, reason: signal.aborted ? '任务已取消' : '达到工具调用上限', terminate: signal.aborted || finalOnly };
         if (actor !== 'coordinator' && (explanationSignal?.aborted || finished?.() ||
             ++workerAttempts > (actor==='data' ? dataInvestigationLimits.tools : maintenanceLimits.tools))) {
           return {block:true,terminate:true,reason:'本次排查已结束'};
@@ -303,7 +330,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       },
       finishTurn: async ({ message, toolResults }) => {
         if (actor !== 'coordinator' && (finished?.() || (actor==='data' && stagedAnswer) || turns >= requestLimit ||
-            workerAttempts >= (actor==='data' ? dataInvestigationLimits.tools : maintenanceLimits.tools) || callCount >= profile.toolCalls)) {
+            workerAttempts >= (actor==='data' ? dataInvestigationLimits.tools : maintenanceLimits.tools) || !scheduler.toolsAvailable)) {
           return {action:'end'};
         }
         // Compatible providers may use "stop" for a forced tool call; validate only a final text reply.
@@ -313,7 +340,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         if (requestedArchive && !task.evidence.some(item=>item.tool==='recall_memory')) issues.push('请先调取本会话早期归档');
         if (!issues.length) return;
         groundingRetries++;
-        if (turns >= requestLimit || groundingRetries > (conciseAnswer ? 0 : 2)) throw new ModelReplyError('结果证据核验未通过：' + issues.join('；'));
+        if (turns >= requestLimit || conciseAnswer || !scheduler.claimRepair()) throw new ModelReplyError('结果证据核验未通过：' + issues.join('；'));
         agent.followUp({ role: 'user', content: [{ type: 'text', text: '请修正当前结果的证据问题：' + issues.join('；') +
           '。可用引用编号为：' + [...task.evidence, ...history.evidence].map((item) => item.id).join('、') +
           '。需要新数据时调用工具补查；仅总结前文可直接引用历史证据。' +
@@ -323,11 +350,11 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       prepareNextTurnWithContext: async ({context,toolResults}) => {
         if (actor !== 'coordinator' || finalOnly || !context.tools?.length) return;
         const repeatedRead = toolResults.length > 0 && task.evidence.length === evidenceAtTurnStart &&
-          toolResults.every(result => !result.isError && ['get_catalog','consult_data','consult_maintenance','query_platform_records'].includes(result.toolName));
+          toolResults.every(result => result.isError || ['get_catalog','consult_data','consult_maintenance','query_platform_records'].includes(result.toolName));
         repeatedReadTurns = repeatedRead ? repeatedReadTurns + 1 : 0;
-        const ready = repeatedReadTurns >= 2 && !requiredEvidenceTool(task,history) &&
+        const ready = repeatedReadTurns >= 2 &&
           (!requestedArchive || task.evidence.some(item => item.tool === 'recall_memory'));
-        const exhausted = turns >= requestLimit - 1 || callCount >= profile.toolCalls || (actor === 'coordinator' && delegated >= 8);
+        const exhausted = scheduler.remainingRequests<=1 || turns >= requestLimit - 1 || !scheduler.toolsAvailable || (actor === 'coordinator' && !scheduler.canDelegate);
         if (!ready && !exhausted) return;
         finalOnly = true;
         return { context:{...context,tools:[]}, messages:[{role:'user', timestamp:Date.now(),
@@ -394,7 +421,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     const lease = (role: AgentRole) => taskCredentials(deadline, async exp => {
       signal.throwIfAborted();
       await verifyAccess();
-      return delegateTask(userApi,key,token,task.owner,task.id,role,exp);
+      return delegateTask(userApi,key,token,task.owner,task.id,role,exp,task.leaseEpoch);
     });
     const credentials = { coordinator:lease('coordinator'), data:lease('data'), maintenance:lease('maintenance') };
     const coordinatorApi=new IndustrialClient(config.industrialApiBaseUrl,'',signal,undefined,credentials.coordinator);
@@ -462,12 +489,11 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       const requested = investigationScope(task,await getCatalog());
       if (!requested) return {status:'scope_unavailable',summary:'请确认要排查的设备和时间，或说明要巡检全线。'};
       const remaining = Math.min(dataInvestigationLimits.timeoutMs,deadline-Date.now()-1000);
-      if (remaining <= 250 || delegated >= 8 || callCount >= profile.toolCalls) {
+      if (remaining <= 250 || !scheduler.canDelegate || !scheduler.toolsAvailable) {
         return {status:'unavailable',summary:'本轮无法继续补查，请依据已核验的结果回答。'};
       }
-      delegated++;
+      return scheduler.delegate('data','adaptive','数据智能体开始排查',emit,async()=>{
       const budget = AbortSignal.timeout(remaining);
-      const at = Date.now();
       const eventStart = task.events.length;
       const used = new Set<string>();
       const refs = new Set<string>();
@@ -498,7 +524,6 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         const result = await tool.execute(id,input,toolSignal);
         return {...result,content:[{type:'text' as const,text:untrustedEvidence(result.details)}]};
       }}));
-      emit({actor:'data',type:'delegate_start',title:'数据智能体开始排查'});
       let interrupted = false;
       try {
         await invoke('data',untrustedEvidence({
@@ -530,9 +555,12 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         ...(interrupted || hadToolError ? {summary:'部分查询受限或未完成，请按已取得的证据说明覆盖范围。'} : {}),
         evidence:evidence.map(item=>({id:item.id,tool:item.tool,summary:item.summary,data:compactEvidence(item).data})),
       };
-      emit({actor:'data',type:'delegate_end',title:evidence.length ? '数据排查返回证据' : '本次排查未取到证据',
-        summary:evidence.map(item=>item.id).join('、'),durationMs:Date.now()-at});
       return completedInvestigation;
+      },result=>({
+        status:result.status==='completed'?'completed':result.status==='partial'?'partial':'empty',
+        title:result.status==='no_evidence'?'本次排查未取到证据':'数据排查返回证据',
+        refs:(result.evidence as {id:string}[]).map(e=>e.id),
+      }));
     }
     const adaptiveDataTools = allowInvestigation ? [defineTool('investigate_data','委派数据智能体排查',
       '用于下一步查询依赖前一步结果的排查。数据智能体依据用户问题、已授权设备和时间范围自主选择只读工具。本轮至多委派一次。明确的单项读取使用 consult_data。',
@@ -540,10 +568,8 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     let maintenancePlanned = false;
     async function investigateMaintenance(deviceCodes:string[], topic:MaintenanceTask['focus'],
         diagnostics:Record<string,unknown>[], manualAllowed:boolean, ordersAllowed=false) {
-      if (++delegated>8) throw new Error('本轮达到专业委派上限');
-      checkRelatedCodes(deviceCodes);
-      const at = Date.now();
-      emit({actor:'maintenance',type:'delegate_start',title:'运维智能体开始核查'});
+        checkRelatedCodes(deviceCodes);
+      return scheduler.delegate('maintenance','adaptive','运维智能体开始核查',emit,async()=>{
       const review = maintenanceInvestigation({
         verify:verifyAccess, diagnostics,
         manual:manualAllowed ? (focus,readSignal)=>readManual({focus,deviceCodes},readSignal) : undefined,
@@ -584,26 +610,28 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       }
       await verifyAccess();
       signal.throwIfAborted();
-      const result=review.result();
-      const refs=[result.orders?.evidenceId,result.manual?.evidenceId].filter(Boolean);
-      emit({actor:'maintenance',type:'delegate_end',title:'运维核查结束',summary:refs.join('、') || '没有可用证据',durationMs:Date.now()-at});
-      return result;
+      return review.result();
+      },result=>{
+        const refs=[result.orders?.evidenceId,result.manual?.evidenceId].filter((id):id is string=>!!id);
+        return {title:'运维核查结束',refs,status:!refs.length?'empty':refs.length<Number(manualAllowed)+Number(ordersAllowed)?'partial':'completed'};
+      });
     }
 
-    async function reviewMaintenance(code:string, useDiagnostics=false) {
+    async function reviewMaintenance(code:string, useDiagnostics=false, includeOrders=true) {
       const catalog = await tools.find(tool=>tool.name==='get_catalog')!.execute('maintenance-catalog',{},signal);
       const {evidenceId} = catalog.details as {evidenceId:string};
       const device = (await getDevices()).find(item=>item.code===code);
       const permissions = new Set(device?.permissions);
       if (!permissions.has('analysis.use')) return code+' 不在当前账号可分析的设备范围内 ['+evidenceId+']。';
-      const orders = permissions.has('workorder.read') || permissions.has('workorder.manage');
+      const orders = includeOrders && (permissions.has('workorder.read') || permissions.has('workorder.manage'));
       const manual = ['knowledge.read','knowledge.l2','knowledge.l3'].some(p=>permissions.has(p));
       const topic = /应急/.test(task.prompt) ? '应急处置' : /联锁/.test(task.prompt) ? '联锁核查'
         : /机理|原因/.test(task.prompt) ? '异常机理' : '现场SOP';
       const diagnostics = useDiagnostics && device
         ? maintenanceEvidence(task.evidence.filter(item=>item.actor==='data'),[device]).slice(-4) : [];
       const result = await investigateMaintenance([code],topic,diagnostics,manual,orders);
-      return maintenanceSummary(code,evidenceId,orders,manual,result);
+      if ((includeOrders && !result.orders) || !result.manual?.chunks.length) task.outcome='partial';
+      return maintenanceSummary(code,evidenceId,orders,manual,result,includeOrders);
     }
 
     const consultMaintenance=defineTool('consult_maintenance','委派运维规程核查','使用授权设备及本轮历史采样、对齐比较或巡检的 E 编号查规程。告警列表和目录不作为委派输入。仅查规程可传空 evidenceIds。',maintenanceTask,
@@ -653,6 +681,9 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     }));
     const tools=[...coordinatorRoleTools,consultData,...adaptiveDataTools,consultMaintenance].map(tool=>observed({...tool,execute:async(id,input,toolSignal)=>{
       const params = input as { actionType?: string; payload?: { deviceCode?: string }; deviceCode?: string; peerCode?: string } | undefined;
+      if (tool.name==='propose_action' && !matchesProposal(task,scheduler.proposal,params?.actionType,params?.payload)) {
+        throw new Error('操作、目标或处理结果与用户请求不一致');
+      }
       const requested = tool.name==='query_platform_records' ? platformRecordRequests(task.prompt) : [];
       const kind = (input as {kind?:string} | undefined)?.kind;
       if (requested.length && !requested.some(record=>record.kind===kind) &&
@@ -741,6 +772,11 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     async function showFacts(facts: string) {
       await verifyAccess();
       signal.throwIfAborted();
+      if (task.leaseEpoch) {
+        task.verifiedSection=facts;
+        await saves.write(task);
+        signal.throwIfAborted();
+      }
       onDraft(facts);
     }
 
@@ -749,15 +785,20 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         const tool = tools.find(tool => tool.name === 'query_platform_records')!;
         const output = await tool.execute('recent-platform-records', {kind, ...(deviceCode ? {deviceCode} : {})}, signal);
         const result = output.details as {records: Record<string, unknown>[]; evidenceId: string; availability?:string};
-        if (result.availability==='denied') return '你没有查看 ' + deviceCode + ' 工单的权限 ['+result.evidenceId+']。';
+        if (result.availability==='denied') {
+          task.outcome=route.kind==='workorder_list'?'partial':'denied';
+          return '你没有查看 ' + deviceCode + ' 工单的权限 ['+result.evidenceId+']。';
+        }
         return recentRecordsSummary(kind, result.records, result.evidenceId, deviceCode);
       } catch (error) {
         signal.throwIfAborted();
         await verifyAccess();
+        task.outcome='partial';
         if (deviceCode && error instanceof HttpError && error.status === 403) {
+          if (route.kind!=='workorder_list') task.outcome='denied';
           return '你没有查看 ' + deviceCode + ' 工单的权限。';
         }
-        return '暂时无法读取' + (kind === 'workorders' ? '检修工单' : '班次通报') + '，请稍后再试。';
+        return '暂时无法读取' + (deviceCode ? deviceCode+' 的' : '') + (kind === 'workorders' ? '检修工单' : '班次通报') + '，请稍后再试。';
       }
     }
 
@@ -960,6 +1001,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
 
     function creationDenied(code: string, device?: Device) {
       if (device?.permissions?.includes('workorder.manage') && device.permissions.includes('analysis.use')) return;
+      task.outcome='denied';
       const check = registerEvidence('coordinator','get_catalog',{
         kind:'device_permission',title:'建单权限检查',source:'授权目录',
         summary:code+' 未获 AI 创建检修工单授权',deviceCode:code,
@@ -1160,33 +1202,45 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         lastSampleAt:snapshot.end, url:'/alerts/'+encodeURIComponent(id),
       });
       const status = advice ? alertAdviceSummary(alert,evidence.evidenceId) : alertStatusSummary(alert,snapshot.end,evidence.evidenceId);
-      if (!canReadWorkorders) return status + '\n\n当前账号无权查看这台设备的工单。';
-      let linked: Record<string, unknown>[];
+      return status + '\n\n' + await readLinkedOrders(alert,Boolean(canReadWorkorders),canManageWorkorders,advice);
+    }
+
+    async function readLinkedOrders(alert:Alert, canRead:boolean, canManage=false, advice=false) {
+      if (!canRead) {
+        task.outcome='partial';
+        return '当前账号无权查看这台设备的工单。';
+      }
+      const {id,deviceCode}=alert;
+      const read=defineTool('query_platform_records','核对告警关联工单','只查询与选定告警关联的工单。',Type.Object({},strict),
+        async ()=>{
+          const rows=await coordinatorApi.alertWorkorders(id,deviceCode);
+          await verifyAccess();
+          signal.throwIfAborted();
+          // Go also associates orders via alert_dispositions.workorder_id.
+          const linked=rows.filter(row=>row.deviceCode===deviceCode);
+          return registerEvidence('coordinator','query_platform_records',{
+            kind:'platform_records',recordType:'workorders',deviceCode,alertId:id,
+            title:'关联工单',source:'业务网关',summary:`取得 ${linked.length} 条可查看的关联工单`,
+            records:linked.slice(0,8).map(({id,deviceCode,title,status,updatedAt})=>({id,deviceCode,title,status,updatedAt})),
+            hasMore:linked.length>8,
+          });
+        });
+      let receipt: {records:Record<string,unknown>[]; evidenceId:string; hasMore:boolean};
       try {
-        linked = await coordinatorApi.alertWorkorders(id, deviceCode);
-      } catch (error) {
+        receipt=(await observed(read,'coordinator').execute('linked-workorders',{},signal)).details as typeof receipt;
+      } catch(error) {
         signal.throwIfAborted();
-        const message = error instanceof HttpError && error.status === 403
+        await verifyAccess();
+        task.outcome='partial';
+        return error instanceof HttpError && error.status===403
           ? '当前账号无权查看这台设备的工单。'
           : '暂时无法核对关联工单，请稍后再试。';
-        return status + '\n\n' + message;
       }
-
-      await verifyAccess();
-      signal.throwIfAborted();
-      const workorderEvidence = registerEvidence('coordinator', 'query_platform_records', {
-        kind:'platform_records', recordType:'workorders', deviceCode, alertId:id,
-        title:'关联工单', source:'业务网关', summary:`取得 ${linked.length} 条可查看的关联工单`,
-        records:linked.slice(0,8).map(({id,deviceCode,title,status,updatedAt})=>({id,deviceCode,title,status,updatedAt})),
-        hasMore:linked.length > 8,
-      });
-      if (advice) {
-        return status+'\n\n'+linkedWorkorderAdvice(workorderEvidence.records,workorderEvidence.evidenceId,workorderEvidence.hasMore,canManageWorkorders);
-      }
-      const workorders = linked.length
-        ? recentRecordsSummary('workorders', workorderEvidence.records, workorderEvidence.evidenceId)
-        : `当前可查看的工单中没有与这条告警关联的记录 [${workorderEvidence.evidenceId}]。`;
-      return status + '\n\n**关联工单**\n\n' + workorders;
+      if (advice) return linkedWorkorderAdvice(receipt.records,receipt.evidenceId,receipt.hasMore,canManage);
+      const summary=receipt.records.length
+        ? recentRecordsSummary('workorders',receipt.records,receipt.evidenceId)
+        : `当前可查看的工单中没有与这条告警关联的记录 [${receipt.evidenceId}]。`;
+      return '**关联工单**\n\n'+summary;
     }
 
     async function reviewAlert(ref: AlertReference) {
@@ -1217,17 +1271,25 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       const readKnowledge = device.permissions?.includes('knowledge.read')
         ? optional(()=>worker('maintenance','search_knowledge','分级规程核查',
           {focus:'异常机理',deviceCodes:[device.code],alertTitle:alert.title},readSampling)) : undefined;
-      const [sampleResult,knowledge] = await Promise.all([readSampling,readKnowledge]);
+      const orderClause=ref.question.split(/[，,。；;！？\n]/u)
+        .find(clause=>/(?:关联|对应|相关)(?:的)?(?:检修)?工单|与.{0,4}工单.{0,8}关系|工单(?:的)?(?:关联|关系|状态|进度)/u.test(clause));
+      const wantsOrders=orderClause && !/别|不要|不用|无需|不查|不核对/u.test(orderClause);
+      const readOrders=wantsOrders ? readLinkedOrders(alert,Boolean(device.permissions?.some(
+        permission=>permission==='workorder.read' || permission==='workorder.manage'))) : undefined;
+      const [sampleResult,knowledge,orders] = await Promise.all([readSampling,readKnowledge,readOrders]);
       const sampling = sampleResult as AlertSamples | undefined;
       const peerLimitation = peerCodes && peerCodes.filter(code=>!devices.some(item=>item.code===code && item.permissions?.includes('analysis.use')));
-      const facts = [heading,alertSamplingFacts(alert,sampling,task.evidence),
+      const facts = [heading,...(orders?[orders]:[]),alertSamplingFacts(alert,sampling,task.evidence),
         ...(peerLimitation?.length ? ['当前分析权限不覆盖 '+peerLimitation.join('、')+'，无法核实其影响 [E1]。'] : []),
         alertChecks(alert,String(alarm.evidenceId),sampling,knowledge),
         ...(readKnowledge && !knowledge ? ['本轮未能取得现场规程。以上步骤供核查时参考。'] : [])].join('\n\n');
       await showFacts(facts);
       const remaining = Math.min(profile.explanationMs,deadline-Date.now()-1500);
-      if (remaining<=0 || !sampling?.items.some(item=>item.kind==='history'||item.kind==='diagnostic')) {
-        return facts;
+      if (!sampling?.items.some(item=>item.kind==='history'||item.kind==='diagnostic')) return facts;
+      if (remaining<=0 || scheduler.remainingRequests<=0) {
+        task.outcome='partial';
+        emit({actor:'coordinator',type:'tool_error',title:'保留已核验结果',summary:'剩余时间或请求次数不足，未启动补充解释'});
+        return facts+'\n\n本轮未继续生成原因假设，以上为已核验的观测与待核查事项。';
       }
 
       const source = task.evidence.filter(item=>item.tool!=='get_catalog')
@@ -1243,6 +1305,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       } catch (error) {
         signal.throwIfAborted();
         await verifyAccess();
+        task.outcome='partial';
         emit({actor:'coordinator',type:'tool_error',title:'原因假设未完成，保留已核验结果',
           summary:explanationSignal.aborted ? '补充解释已到时限' : safeError(error,config)});
       }
@@ -1251,7 +1314,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     }
     const rollingPair = route.kind === 'prefetch' && route.rolling;
     let fastQuery = route.kind === 'prefetch' ? route.query : undefined;
-    let comparisonDenied: string | undefined;
+    let prefetchDenied: string | undefined;
     if (fastQuery || rollingPair) {
       try {
         await verifyAccess();
@@ -1259,11 +1322,19 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         if (comparisonDevices) {
           const devices = await getDevices();
           const missing = comparisonDevices.filter(code=>!devices.some(device=>device.code===code));
-          if (missing.length) comparisonDenied = `当前授权范围内无法分析 **${missing.join('、')}**，本次无法完成指定设备的对比 [E1]。`;
+          if (missing.length) prefetchDenied = `当前授权范围内无法分析 **${missing.join('、')}**，本次无法完成指定设备的对比 [E1]。`;
         }
         if (rollingPair) fastQuery = directRollingComparison(task);
         const unavailable = unavailableScope(task);
-        if (!comparisonDenied && fastQuery && !unavailable.outside && !unavailable.channels.length) {
+        if (!prefetchDenied && !task.benchmarkScheme && fastQuery?.taskKind==='single_trend' &&
+            !/规程|手册|再查|同时|顺便|并查|工单|告警|通报|权限|导航|回放/u.test(task.prompt)) {
+          const devices=await getDevices();
+          const missing=fastQuery.deviceCodes?.find(code=>!devices.some(device=>device.code===code));
+          if (missing) {
+            prefetchDenied='当前授权范围内无法读取 '+missing+' 的采样，请核对设备名称和分析权限 [E1]。';
+          }
+        }
+        if (!prefetchDenied && fastQuery && !unavailable.outside && !unavailable.channels.length) {
           await tools.find(tool => tool.name==='consult_data')!.execute('direct-data',fastQuery);
         }
       } catch {
@@ -1398,14 +1469,16 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         });
         if (investigation && stagedAnswer) {
           if (!stagedMaintenance) return stagedAnswer;
-          const review = await reviewMaintenance(stagedMaintenance.deviceCode,true);
+          await showFacts(stagedAnswer);
+          const review = await reviewMaintenance(stagedMaintenance.deviceCode,true,stagedMaintenance.orders);
           return stagedAnswer+'\n\n'+review;
         }
         if (investigation) plannerPrompt += '\n\n数据智能体的排查证据：' + untrustedEvidence(investigation);
       }
-      const ready = rollingPair && fastQuery && directEvidence.length > 0 && !requiredEvidenceTool(task,history);
-      const facts = ready ? verifiedSamplingSummary(task.evidence) : undefined;
-      if (facts) await showFacts(facts + coverageNote(facts,task.evidence,true));
+      const hasRequestedEvidence = Boolean(fastQuery && directEvidence.length && !requiredEvidenceTool(task,history));
+      const ready = rollingPair && hasRequestedEvidence;
+      const facts = hasRequestedEvidence && !task.benchmarkScheme ? verifiedSamplingSummary(directEvidence) : undefined;
+      if (facts) await showFacts(facts + coverageNote(facts,directEvidence,rollingPair));
       // For an explicit handbook-only question avoid speculative live reads.
       const manualOnly = explicitKnowledgeDevices(task).length>1 &&
         /分别|各自|分开/.test(task.prompt) &&
@@ -1471,6 +1544,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
             // Render numeric facts in code. Give the model the observed states
             // and the applicable manuals for the explanation below the facts.
             const prefix = readings ? readings.text+'\n\n' : '';
+            if (prefix) await showFacts(prefix);
             const manualPrompt = readings
               ? '用户的原问题（采样结果由系统先回答）：\n'+task.prompt+
                 '\n你的任务是续写规程分析和现场核查步骤。读数、时刻和先后顺序已经单独给出。'+
@@ -1485,7 +1559,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
               return prefix + explanation;
             } catch (error) {
               if (error instanceof ModelReplyError && task.reasoningLevel==='low' &&
-                  error.message.startsWith('结果证据核验未通过')) {
+                  error.message.startsWith('结果证据核验未通过') && scheduler.claimRepair()) {
                 await verifyAccess();
                 onDraft('');
                 const corrected = await invoke('coordinator',manualPrompt,[],guidance+'\n'+error.message+'。仅引用已有证据，不重写采样统计。',true,{prefix});
@@ -1498,9 +1572,39 @@ export async function runTask(task: Task, token: string, config: Config, store: 
           }
         }
       }
-      const plannerTools = manualOnly
+      // Dual-LLM / CaMeL isolated write-intent gate: inspect only the user's
+      // raw prompt before exposing propose_action to the coordinator planner.
+      if (!ready && !archiveOnly && !manualOnly && !readOnly && !task.resumeOnly && !task.benchmarkScheme) {
+        if (creationDevice) {
+          const bound = bindProposalAction({ ...task, deviceCode: creationDevice }, 'create_workorder');
+          scheduler.setProposal(bound, bound ? 'preset' : 'deny');
+        } else if (!writeIntentCandidate(task)) {
+          scheduler.setProposal(undefined, 'deny');
+        } else if (config.intentModel && scheduler.remainingRequests > 1 && !config.modelCircuit?.isOpen(config.intentModel.base_url)) {
+          const gateReq = scheduler.model('coordinator', 'classification');
+          if (task.leaseEpoch) await saves.write(task);
+          const verdict = await optional(() => timing.measure('llmMs', () =>
+            classifyWriteIntent(rawUserQuestion(task), config.intentModel!, signal, payload => recordModelRequest(task, payload), config.modelCircuit)));
+          gateReq.finish(verdict ? 'completed' : 'unavailable');
+          if (verdict) {
+            task.usage.input += verdict.usage.input;
+            task.usage.output += verdict.usage.output;
+            const bound = verdict.decision === 'allow' && verdict.action
+              ? bindProposalAction(task, verdict.action)
+              : undefined;
+            scheduler.setProposal(bound, bound ? 'allow' : 'deny');
+          } else {
+            scheduler.setProposal(proposalPolicy(task), 'fallback');
+          }
+        } else {
+          scheduler.setProposal(proposalPolicy(task), 'fallback');
+        }
+      } else {
+        scheduler.setProposal(undefined, 'deny');
+      }
+      const plannerTools = (manualOnly
         ? tools.filter(tool=>tool.name==='get_catalog' || tool.name==='consult_maintenance')
-        : tools;
+        : tools).filter(tool=>tool.name!=='propose_action' || Boolean(scheduler.proposal));
       const explainPrior = archiveOnly && priorEvidenceOnly && !requestedArchive && history.evidence.length>0 && asksPriorLimits(task.prompt);
       if (explainPrior) plannerPrompt += '\n聚焦上轮提问的原始现象。规程的适用章节标题说明核查对象，不能把另一台设备的核查项移过来。只回答提问涉及的设备。用两三句话区分采样能说明什么、缺什么记录、哪些推断不能成立。引用原轮次证据，不重复排查清单。';
       async function synthesize() {
@@ -1522,11 +1626,14 @@ export async function runTask(task: Task, token: string, config: Config, store: 
       try {
         return await synthesize();
       } catch (error) {
-        if (!facts || !(error instanceof ModelReplyError)) throw error;
+        const groundingFailure=error instanceof ModelReplyError && /^结果证据核验未通过/.test(error.message);
+        if (!facts || !(error instanceof ModelReplyError) ||
+            (!ready && !(groundingFailure && !completionIssues(task,facts,history).length))) throw error;
+        task.outcome='partial';
         await verifyAccess();
         signal.throwIfAborted();
-        emit({actor:'coordinator',type:'tool_error',title:'模型答复未完成，已保留对比统计',summary:safeError(error,config)});
-        return facts;
+        emit({actor:'coordinator',type:'tool_error',title:'模型答复未完成，已保留采样统计',summary:safeError(error,config)});
+        return facts+'\n\n补充分析未通过证据核验，以上为可确认的采样事实。';
       }
     }
     async function answerRoute(): Promise<string | undefined> {
@@ -1563,10 +1670,16 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         return code+' '+(fit?.limitation ?? '无法从所查资料确定现场调整值，请核对经审批的现场文件。')+' ['+record.evidenceId+']';
       }
       switch (route.kind) {
-        case 'clarify_device': return '请指定要查询的设备，避免把不同设备的记录混在一起。';
+        case 'clarify_device': task.outcome='clarification'; return '请指定要查询的设备，避免把不同设备的记录混在一起。';
         case 'alert_review': return reviewAlert(route.reference);
         case 'alert_status': return lookupAlertStatus(route.reference);
         case 'alert_advice': return lookupAlertStatus(route.reference, true);
+        case 'help_and_read': {
+          const introduction=helpAnswer('capabilities',permissions);
+          await showFacts(introduction);
+          const records=route.deviceCode ? await listRecords('workorders',route.deviceCode) : await runLookup(route.lookup);
+          return introduction+'\n\n'+records;
+        }
         case 'quick_lookup': return runLookup(route.lookup);
         case 'maintenance_review': return reviewMaintenance(route.deviceCode);
         case 'handover_records': return handoverRecords();
@@ -1578,7 +1691,10 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         case 'permission_check': return checkDevicePermissions(route.devices,route.audit);
         case 'workorder_list': {
           const sections: string[] = [];
-          for (const code of route.devices) sections.push(await listRecords('workorders',code));
+          for (const code of route.devices) {
+            sections.push(await listRecords('workorders',code));
+            if (sections.length < route.devices.length) await showFacts(sections.join('\n\n'));
+          }
           return sections.join('\n\n');
         }
         case 'notice_and_requests': return handoverRecords(route.pendingOnly,true);
@@ -1591,19 +1707,30 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         case 'semantic': {
           const model = config.intentModel;
           if (!model) return;
-          const classified = await optional(()=>timing.measure('llmMs',()=>classifySemanticRoute(task.prompt,model,signal,Boolean(task.deviceCode),payload=>recordModelRequest(task,payload))));
-          if (!classified) return;
+          const request=scheduler.model('coordinator','classification');
+          if (task.leaseEpoch) await saves.write(task);
+          const classified = await optional(()=>timing.measure('llmMs',()=>classifySemanticRoute(task.prompt,model,signal,Boolean(task.deviceCode),payload=>recordModelRequest(task,payload),config.modelCircuit)));
+          request.finish(classified ? classified.reason ?? 'completed':'unavailable');
+          scheduler.trace.semantic=classified?.route?.kind ?? classified?.reason ?? 'unavailable';
+          if (!classified) {
+            task.outcome='clarification';
+            return semanticFallback(task,permissions) ?? '暂时无法判断查询目标，请补充设备和要查询的内容。';
+          }
           task.usage.input += classified.usage.input;
           task.usage.output += classified.usage.output;
-          if (!classified.route) return;
-          const answer = await runSemantic(classified.route);
+          const answer = !classified.route ? semanticFallback(task,permissions) ??
+            (classified.reason==='fallback'?undefined:'暂时无法判断查询目标，请补充设备和要查询的内容。')
+            : classified.route.kind==='capabilities' ? helpAnswer('capabilities',permissions) : await runSemantic(classified.route);
+          if (answer && !classified.route && /请补充|请说一下/.test(answer)) task.outcome='clarification';
           if (answer !== undefined && task.model !== model.model) {
             task.requestedModel ??= task.model;
             task.model = model.model;
           }
           return answer;
         }
-        case 'prefetch': return comparisonDenied;
+        case 'prefetch':
+          if (prefetchDenied) task.outcome='denied';
+          return prefetchDenied;
         case 'planner': return;
       }
     }
@@ -1623,7 +1750,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
         await verifyAccess();
         signal.throwIfAborted();
         if (updated && updated!==memory) {
-          await timing.measure('storageMs', () => store.saveMemory(scope.id,task.owner,scope.tag,updated));
+          await timing.measure('storageMs', () => store.saveMemory(scope.id,task.owner,scope.tag,updated,task));
           memory=updated;
           task.context={...task.context!,compressed:true,throughTurn:updated.throughTurn,updatedAt:updated.updatedAt};
           emit({actor:'coordinator',type:'memory_end',title:'早期归档摘要已更新',summary:`覆盖至第 ${updated.throughTurn} 轮`});
@@ -1635,6 +1762,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     }
     if (nextArchived && task.context) task.context.archivedTurnCount=(archive?.count??0)+1;
     await checkpoints.stop();
+    await saves.drain();
     await verifyAccess();
     signal.throwIfAborted();
     const completed: Task = {
@@ -1655,6 +1783,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     onUpdate();
   } catch (error) {
     await checkpoints.stop();
+    await saves.drain();
     onDraft('');
     let failure = error;
     let partial = '';
@@ -1708,6 +1837,7 @@ export async function runTask(task: Task, token: string, config: Config, store: 
     onUpdate();
   } finally {
     await checkpoints.stop();
+    await saves.drain();
     signal.removeEventListener('abort', cancel);
     cancel();
     await Promise.allSettled([...retiredBridges,...[...bridges.values()].map(entry=>entry.bridge)].map(bridge=>bridge.close()));
