@@ -49,6 +49,7 @@ func (a *api) agentCatalog(c *gin.Context) {
 	devices := a.catalog(currentAccess(c), false)
 	start, end, cadence := a.availableSampling()
 	catalog := gin.H{"workshop": thesis.Workshop, "start": start, "end": end,
+		"datasetStart": a.dataset.Start, "replayEnd": a.dataset.End,
 		"sampleMinutes": cadence, "deviceCount": len(devices), "devices": devices}
 	if c.MustGet("delegation").(delegationAssertion).Role == "coordinator" {
 		options, err := a.accounts.RequestableGroups(c.Request.Context())
@@ -78,6 +79,7 @@ func (a *api) agentOverview(c *gin.Context) {
 	}
 	start, end, cadence := a.availableSampling()
 	ok(c, gin.H{"workshop": thesis.Workshop, "start": start, "end": end,
+		"datasetStart": a.dataset.Start, "replayEnd": a.dataset.End,
 		"sampleMinutes": cadence, "deviceCount": len(devices), "devices": devices, "alerts": alerts})
 }
 

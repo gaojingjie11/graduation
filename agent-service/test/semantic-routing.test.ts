@@ -336,7 +336,7 @@ test('summary and earlier-history alarm follow-ups bypass stateless 24h shortcut
   assert.equal((full.alerts as unknown[]).length, 12);
   assert.deepEqual((full.stats as Record<string, unknown>).totalCount, 12);
   assert.deepEqual((full.stats as Record<string, unknown>).resolvedCount, 3);
-  assert.deepEqual(full.datasetRange, { start: '2026-11-01T00:00:00Z', end: '2026-12-08T01:00:00Z' });
+  assert.deepEqual(full.datasetRange, { start: '2026-11-01T00:00:00.000Z', end: '2026-12-08T01:00:00Z' });
 
   const compacted = compactEvidence({
     id: 'E1', actor: 'data', tool: 'query_alarms', title: '授权告警记录', source: '告警中心', summary: '共 12 条', data: full,
@@ -346,4 +346,28 @@ test('summary and earlier-history alarm follow-ups bypass stateless 24h shortcut
   const beforeStart = (await queryAlarms.execute('q2', { to: '2026-10-01T00:00:00Z' })).details as Record<string, unknown>;
   assert.equal((beforeStart.alerts as unknown[]).length, 0);
   assert.match(String(beforeStart.summary), /早于平台最早记录/);
+
+  // Live sampling active: overview.start is recent liveStart (Dec 7), while historical
+  // alerts live in November (datasetStart Nov 2). Omitting `from` must NOT hide Nov alerts.
+  const mixedAlarms = industrialTools({
+    overview: async () => ({
+      start: '2026-12-07T08:20:00Z',
+      datasetStart: '2026-11-02T00:00:00Z',
+      end: '2026-12-08T01:00:00Z',
+      devices: [fan, mill],
+      alerts: [
+        { id: 'SIM-1208', deviceCode: 'FM-01', deviceName: '精轧机组', title: '带钢速度低于下限', severity: 'critical', occurredAt: '2026-12-08T01:00:00Z', dispositionStatus: 'unacknowledged' },
+        { id: 'ALM-1109', deviceCode: 'IDF-01', deviceName: '1 号炉烟气引风机', title: '烟气引风机转速低于下限', severity: 'critical', occurredAt: '2026-11-08T06:30:00Z', dispositionStatus: 'unacknowledged' },
+        { id: 'ALM-1107', deviceCode: 'FM-01', deviceName: '精轧机组', title: '精轧带钢速度偏低', severity: 'warning', occurredAt: '2026-11-07T03:20:00Z', dispositionStatus: 'unacknowledged' },
+      ],
+    }),
+  } as never).find(tool => tool.name === 'query_alarms')!;
+
+  const allMixed = (await mixedAlarms.execute('q3', {})).details as Record<string, unknown>;
+  assert.equal((allMixed.alerts as unknown[]).length, 3);
+  assert.equal((allMixed.datasetRange as Record<string, unknown>).start, '2026-11-02T00:00:00.000Z');
+  assert.equal((allMixed.datasetRange as Record<string, unknown>).liveStart, '2026-12-07T08:20:00Z');
+
+  const earlierMixed = (await mixedAlarms.execute('q4', { to: '2026-12-07T01:00:00Z' })).details as Record<string, unknown>;
+  assert.equal((earlierMixed.alerts as unknown[]).length, 2);
 });

@@ -22,7 +22,7 @@ export interface Alert {
   dispositionStatus?: string; workorderId?: string; severity?: string;
 }
 export interface Overview {
-  workshop: string; start: string; end: string; sampleMinutes: number;
+  workshop: string; start: string; end: string; datasetStart?: string; replayEnd?: string; sampleMinutes: number;
   deviceCount: number; sampleCount: number; devices: Device[]; alerts: Alert[];
 }
 export interface AccessLevel { level: number; levels?: number[]; groupId: string; telemetry?: boolean }

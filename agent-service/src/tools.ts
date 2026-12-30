@@ -161,12 +161,29 @@ export function industrialTools(api: IndustrialClient) {
         const allowedCodes = new Set(overview.devices.filter(device => device.permissions?.includes('alarms.read')).map(device => device.code));
         if (deviceCode && !allowedCodes.has(deviceCode)) throw new HttpError(403, '当前账号无该设备告警权限');
         if (!allowedCodes.size) throw new HttpError(403, '当前账号无告警权限');
-        const datasetRange = { start: overview.start, end: overview.end };
-        const beforeDataset = !alertId && !from && Boolean(to) && Number.isFinite(Date.parse(to!)) &&
-          Number.isFinite(Date.parse(overview.start)) && Date.parse(to!) < Date.parse(overview.start);
-        const window=alertId || beforeDataset ? undefined : bounds(from??overview.start,to??overview.end);
-        const alerts=beforeDataset ? [] : overview.alerts.filter(alert=>allowedCodes.has(alert.deviceCode) && (!deviceCode || alert.deviceCode===deviceCode) &&
-          (alertId ? alert.id===alertId : window && Date.parse(alert.occurredAt)>=Date.parse(window.from) && Date.parse(alert.occurredAt)<=Date.parse(window.to)));
+        if ((from !== undefined && !Number.isFinite(Date.parse(from))) ||
+            (to !== undefined && !Number.isFinite(Date.parse(to))) ||
+            (from !== undefined && to !== undefined && Date.parse(from) > Date.parse(to))) {
+          throw new IndustrialToolError('INVALID_WINDOW');
+        }
+        const authorizedAlerts = overview.alerts.filter(alert => allowedCodes.has(alert.deviceCode) && (!deviceCode || alert.deviceCode === deviceCode));
+        const earliestCandidates = [overview.datasetStart, overview.start, ...authorizedAlerts.map(alert => alert.occurredAt)]
+          .filter((value): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)));
+        const earliestMs = earliestCandidates.length ? Math.min(...earliestCandidates.map(value => Date.parse(value))) : NaN;
+        const earliestStart = Number.isFinite(earliestMs) ? new Date(earliestMs).toISOString() : overview.start;
+        const datasetRange = {
+          start: earliestStart,
+          end: overview.end,
+          ...(overview.datasetStart && overview.start && Date.parse(overview.datasetStart) < Date.parse(overview.start)
+            ? { liveStart: overview.start } : {}),
+        };
+        const beforeDataset = !alertId && from === undefined && to !== undefined &&
+          Number.isFinite(earliestMs) && Date.parse(to) < earliestMs;
+        const window = alertId || beforeDataset ? undefined : bounds(from ?? earliestStart, to ?? overview.end);
+        const alerts = beforeDataset ? [] : authorizedAlerts.filter(alert =>
+          alertId ? alert.id === alertId
+            : (!from || Date.parse(alert.occurredAt) >= Date.parse(from)) &&
+              (!to || Date.parse(alert.occurredAt) <= Date.parse(to)));
         const byDeviceMap = new Map<string, { deviceCode: string; deviceName: string; count: number }>();
         let critical = 0, warning = 0, pendingCount = 0, resolvedCount = 0;
         for (const alert of alerts) {
