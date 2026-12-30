@@ -19,6 +19,16 @@ export function compactEvidence(item: Evidence, id = item.id): Evidence {
   if (data.kind === 'overview') {
     data.devices = (Array.isArray(data.devices) ? data.devices : []).map((value: Record<string, unknown>) => ({ code: value.code, name: value.name }));
   }
+  if (data.kind === 'alarms') {
+    const raw = item.data as { alerts?: Record<string, unknown>[]; stats?: { byDevice?: unknown[] } } | undefined;
+    if (Array.isArray(raw?.alerts)) {
+      data.alerts = raw.alerts.slice(0, 20).map(alert => compact(alert, 2));
+      if (raw.alerts.length > 20) data.alertsTruncated = true;
+    }
+    if (Array.isArray(raw?.stats?.byDevice) && data.stats && typeof data.stats === 'object') {
+      (data.stats as Record<string, unknown>).byDevice = raw.stats.byDevice.slice(0, 10).map(row => compact(row, 2));
+    }
+  }
   if (data.kind === 'knowledge' && Array.isArray(data.chunks)) data.chunks = data.chunks.slice(0, 3);
   return { ...item, id, summary: item.summary.slice(0, 240), data: { ...data, evidenceId: id } };
 }

@@ -71,7 +71,10 @@ function mentionedMetrics(prompt: string) {
 }
 
 export function evidenceRequest(prompt = '') {
-  const lookup = /最新|现在|当前|实时|重新核对|重新查询|查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
+  const refersPrior = /刚才|上一轮|前一轮|前[一两二三四五\d]+轮|前文|上文|上个回答/u.test(prompt);
+  const freshRecordSummary = !refersPrior &&
+    /(?:最近|近期|近来|更早|再早|历史|全部|所有|今天|昨天|昨日|近\s*\d+\s*天).{0,8}(?:告警|报警|警告|警报|工单|通报|协查|异常)/u.test(prompt);
+  const lookup = freshRecordSummary || /最新|现在|当前|实时|重新核对|重新查询|查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
   const contextOnly = explicitlyUsesPriorEvidence(prompt) || (!lookup && /总结|摘要|整理|归纳|复述|解释|刚才.*(?:什么|哪个|哪台|说)|上一轮.*(?:结论|结果)/.test(prompt));
   const correlation = !contextOnly && /相关系数|相关性|计算.*相关|关联分析/.test(prompt);
   const history = !contextOnly && (correlation || (recentManualRead(prompt) && new Set(deviceMentions(prompt).map(m=>m.code)).size===1) || dayCount.test(prompt) || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));

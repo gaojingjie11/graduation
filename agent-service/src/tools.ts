@@ -154,18 +154,43 @@ export function industrialTools(api: IndustrialClient) {
   }
 
   return [
-    defineTool('query_alarms','查询设备告警','查询授权告警和业务研判状态。',
+    defineTool('query_alarms','查询设备告警','查询授权告警和业务研判状态。省略 from/to 返回完整授权时间跨度内的全部告警及汇总统计。',
       Type.Object({deviceCode:Type.Optional(workstationCode),alertId:Type.Optional(Type.String({pattern:'^[A-Za-z0-9_-]{1,80}$'})),...windowFields},strict),
       async ({deviceCode,alertId,from,to})=>{
         const overview=await api.overview();
-        const window=alertId ? undefined : bounds(from??overview.start,to??overview.end);
         const allowedCodes = new Set(overview.devices.filter(device => device.permissions?.includes('alarms.read')).map(device => device.code));
         if (deviceCode && !allowedCodes.has(deviceCode)) throw new HttpError(403, '当前账号无该设备告警权限');
         if (!allowedCodes.size) throw new HttpError(403, '当前账号无告警权限');
-        const alerts=overview.alerts.filter(alert=>allowedCodes.has(alert.deviceCode) && (!deviceCode || alert.deviceCode===deviceCode) &&
+        const datasetRange = { start: overview.start, end: overview.end };
+        const beforeDataset = !alertId && !from && Boolean(to) && Number.isFinite(Date.parse(to!)) &&
+          Number.isFinite(Date.parse(overview.start)) && Date.parse(to!) < Date.parse(overview.start);
+        const window=alertId || beforeDataset ? undefined : bounds(from??overview.start,to??overview.end);
+        const alerts=beforeDataset ? [] : overview.alerts.filter(alert=>allowedCodes.has(alert.deviceCode) && (!deviceCode || alert.deviceCode===deviceCode) &&
           (alertId ? alert.id===alertId : window && Date.parse(alert.occurredAt)>=Date.parse(window.from) && Date.parse(alert.occurredAt)<=Date.parse(window.to)));
+        const byDeviceMap = new Map<string, { deviceCode: string; deviceName: string; count: number }>();
+        let critical = 0, warning = 0, pendingCount = 0, resolvedCount = 0;
+        for (const alert of alerts) {
+          if (alert.severity === 'critical') critical++;
+          else if (alert.severity === 'warning') warning++;
+          if (alert.dispositionStatus === 'resolved') resolvedCount++;
+          else pendingCount++;
+          const row = byDeviceMap.get(alert.deviceCode) ?? { deviceCode: alert.deviceCode, deviceName: alert.deviceName, count: 0 };
+          row.count++;
+          byDeviceMap.set(alert.deviceCode, row);
+        }
+        const times = alerts.map(a => Date.parse(a.occurredAt)).filter(Number.isFinite);
+        const byDevice = [...byDeviceMap.values()].sort((a, b) => b.count - a.count);
         return {kind:'alarms',title:'授权告警记录',source:'工业平台告警中心',url:'/alerts',
-          summary:`共 ${alerts.length} 条授权告警`,alerts,deviceCode,...window,redacted:alerts.some(alert=>alert.value===undefined)};
+          summary:beforeDataset ? '查询截止时刻早于平台最早记录，共 0 条授权告警' : `共 ${alerts.length} 条授权告警`,
+          alerts,deviceCode,...(window ?? (to ? { to } : {})),
+          datasetRange,
+          stats: {
+            totalCount: alerts.length, pendingCount, resolvedCount,
+            bySeverity: { critical, warning },
+            byDevice,
+            ...(times.length ? { earliestAt: new Date(Math.min(...times)).toISOString(), latestAt: new Date(Math.max(...times)).toISOString() } : {}),
+          },
+          redacted:alerts.some(alert=>alert.value===undefined)};
       }),
     defineTool('query_alert_samples','读取告警及关联设备采样','读取告警指标、同机辅助指标和工艺关联设备，同一时窗内逐设备鉴权。',
       Type.Object({deviceCode:workstationCode,metric:metricKey,...windowFields,

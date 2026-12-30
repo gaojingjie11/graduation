@@ -274,3 +274,76 @@ test('semantic routes reuse existing scoped query tools without a planner round 
   assert.match(fallback.result,/请说一下要看的设备/);
   assert.deepEqual(queries,[]);
 });
+
+test('summary and earlier-history alarm follow-ups bypass stateless 24h shortcuts and keep context', async () => {
+  const { selectTaskRoute } = await import('../src/task-routing.js');
+  const { selectContext } = await import('../src/turn-plan.js');
+  const { evidenceRequest } = await import('../src/evidence-policy.js');
+  const { industrialTools } = await import('../src/tools.js');
+  const { compactEvidence } = await import('../src/context.js');
+  const latest = Date.parse('2026-12-08T01:00:00Z');
+  const now = Date.parse('2026-12-08T08:40:00Z');
+
+  for (const question of [
+    '总结下最近的报警',
+    '更早的报警呢',
+    '还有别的报警吗',
+    '全部报警有哪些',
+    '已关闭的告警呢',
+    '统计一下最近的告警分布',
+    '为什么最近老报警',
+  ]) {
+    assert.equal(semanticCandidate(question), false, question);
+    const route = selectTaskRoute({ prompt: question, deviceCode: '', evidence: [] } as unknown as Task,
+      { readingArchive: false, semanticEnabled: true });
+    assert.equal(route.kind, 'planner', question);
+  }
+  for (const question of ['更早的报警呢', '历史告警', '全部报警', '以前的报警', '再早一点的告警']) {
+    assert.equal(semanticWindow(question, latest, now), undefined, question);
+  }
+  assert.equal(evidenceRequest('总结下最近的报警').contextOnly, false);
+  assert.equal(evidenceRequest('总结上一轮结论').contextOnly, true);
+
+  const priorTurn = {
+    id: 't5', owner: 'admin', conversationId: 'chat', turn: 5, deviceCode: '',
+    prompt: '最近有什么报警吗', status: 'completed', result: '回看 24 小时，有 1 条告警 [E2]。',
+    evidence: [{ id: 'E2', actor: 'data', tool: 'query_alarms', title: '授权告警记录', source: '告警中心', summary: '共 1 条',
+      data: { kind: 'alarms', from: '2026-12-07T01:00:00.000Z', to: '2026-12-08T01:00:00.000Z', alerts: [] } }],
+  } as unknown as Task;
+  const followTask = (prompt: string) => ({ ...priorTurn, id: 't7', turn: 7, prompt, status: 'running', evidence: [] }) as Task;
+  assert.deepEqual(selectContext(followTask('更早的报警呢'), [priorTurn]).map(t => t.turn), [5]);
+  assert.deepEqual(selectContext(followTask('还有别的报警吗'), [priorTurn]).map(t => t.turn), [5]);
+
+  const sampleAlerts = Array.from({ length: 12 }, (_, idx) => ({
+    id: `ALM-${idx + 1}`,
+    deviceCode: idx % 2 === 0 ? 'FM-01' : 'IDF-01',
+    deviceName: idx % 2 === 0 ? '精轧机组' : '1 号炉烟气引风机',
+    title: idx % 2 === 0 ? '带钢速度低于下限' : '转速低于下限',
+    severity: idx < 4 ? 'critical' : 'warning',
+    occurredAt: new Date(latest - idx * 2 * 86_400_000).toISOString(),
+    dispositionStatus: idx > 8 ? 'resolved' : 'unacknowledged',
+  }));
+  const queryAlarms = industrialTools({
+    overview: async () => ({
+      start: '2026-11-01T00:00:00Z',
+      end: '2026-12-08T01:00:00Z',
+      devices: [fan, mill],
+      alerts: sampleAlerts,
+    }),
+  } as never).find(tool => tool.name === 'query_alarms')!;
+
+  const full = (await queryAlarms.execute('q1', {})).details as Record<string, unknown>;
+  assert.equal((full.alerts as unknown[]).length, 12);
+  assert.deepEqual((full.stats as Record<string, unknown>).totalCount, 12);
+  assert.deepEqual((full.stats as Record<string, unknown>).resolvedCount, 3);
+  assert.deepEqual(full.datasetRange, { start: '2026-11-01T00:00:00Z', end: '2026-12-08T01:00:00Z' });
+
+  const compacted = compactEvidence({
+    id: 'E1', actor: 'data', tool: 'query_alarms', title: '授权告警记录', source: '告警中心', summary: '共 12 条', data: full,
+  });
+  assert.equal(((compacted.data as Record<string, unknown>).alerts as unknown[]).length, 12);
+
+  const beforeStart = (await queryAlarms.execute('q2', { to: '2026-10-01T00:00:00Z' })).details as Record<string, unknown>;
+  assert.equal((beforeStart.alerts as unknown[]).length, 0);
+  assert.match(String(beforeStart.summary), /早于平台最早记录/);
+});

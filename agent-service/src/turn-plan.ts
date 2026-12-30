@@ -73,7 +73,7 @@ export function selectContext(task: Task, recent: Task[], ordinary = false): Tas
     }));
     if (prior) return [prior];
   }
-  const follow = /前文|上文|之前|刚刚|接着|继续|同期|同一|那个|那台|对照|基于|沿用|前面|再说|它|这[台个条次]|怎么处理|怎么办|为什么|原因|再简短|展开|^那/u.test(prompt);
+  const follow = /前文|上文|之前|以前|刚刚|接着|继续|同期|同一|那个|那台|对照|基于|沿用|前面|再说|它|这[台个条次]|怎么处理|怎么办|为什么|原因|再简短|展开|更早|再早|早一点|早些|往前|还有(?:别的|其他|其余|什么|哪些|吗|没|呢)?|别的|除了|^那/u.test(prompt);
   if (codes.length) {
     if (!follow && !evidenceRequest(prompt).contextOnly) return [];
     if (!/同期|同一|对照|比较|对比/u.test(prompt)) {
@@ -83,7 +83,7 @@ export function selectContext(task: Task, recent: Task[], ordinary = false): Tas
   if (!ordinary && !follow && !evidenceRequest(prompt).contextOnly &&
       /工单|告警|通报|协查|权限|审批|审计|用户|账号|登录|角色|密钥|全线|全厂|所有设备|整个车间/u.test(prompt)) return [];
   const refersBack = /再查|再看|重查|第[一二]个|刚说|上述|那条|同样|同段|上次|再来|前次|上回|前者|后者|还有呢|接下来|下一步|上面|对此|刚查|本次对话/u;
-  const rephrase = /详细点|简短点|说简单点|换个说法|再解释|说说看|说人话|重新分析|说清楚|简化|总结一下|再短点|简洁点|概括一下|一句话|给几个例子/u;
+  const rephrase = /详细点|简短点|说简单点|换个说法|再解释|说说看|说人话|重新分析|说清楚|简化|总结一下|总结下|汇总下|再短点|简洁点|概括一下|概括下|一句话|给几个例子/u;
   if (!ordinary && !follow && !evidenceRequest(prompt).contextOnly &&
       !refersBack.test(prompt) && !rephrase.test(prompt)) return [];
   const compatible = !task.deviceCode || codes.length ? recent : recent.filter(turn => {
