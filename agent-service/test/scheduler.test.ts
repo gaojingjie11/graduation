@@ -114,3 +114,35 @@ test('periodic and durable saves never race and are drained before the terminal 
   await Promise.all([first,second]);
   assert.deepEqual(order,['a','b']);
 });
+
+test('the entire user result must survive closing, including negations, signs and part numbers', () => {
+  for (const [source, altered] of [
+    ['未更换传感器', '已更换传感器'], ['已经更换传感器', '未更换传感器'],
+    ['没有更换传感器', '更换传感器'], ['已更换12号热电偶', '已更换2号热电偶'],
+    ['更换了 2 号热电偶', '更换了 2 号热电偶并复位'], ['已校准至 -1.25', '已校准至 1.25'],
+    ['未更换传感器，已紧固 12 号接头','已紧固 12 号接头'], ['已更换传感器','已更换传感器并复位'],
+  ]) {
+    const item=task('请把 IDF-01 的工单 WO-EVAL-17 关掉，处理结果：'+source);
+    const policy=proposalPolicy(item);
+    const check=(note:string,deviceCode='IDF-01')=>matchesProposal(item,policy,'update_workorder',
+      {deviceCode,workorderId:'WO-EVAL-17',status:'closed',note});
+    assert.equal(check(source),true,source);
+    assert.equal(check(altered),false,altered);
+    assert.equal(check(source,'RHF-01'),false);
+  }
+  const item=task('请关闭工单 WO-101');
+  assert.equal(matchesProposal(item,proposalPolicy(item),'update_workorder',
+    {workorderId:'WO-101',status:'closed',note:'关闭工单'}),false);
+});
+
+test('create binds one alert target and ignores identifiers in quoted notes',()=>{
+  const proposed=(item:Task,alertId?:string)=>matchesProposal(item,proposalPolicy(item),'create_workorder',{deviceCode:'RHF-01',alertId});
+  const request=task('给 RHF-01 的告警 ALM-01 建工单，备注「请参考 ALM-02」');
+  assert.equal(proposed(request,'ALM-01'),true);
+  assert.equal(proposed(request,'ALM-02'),false);
+  assert.equal(proposed(request),false);
+  assert.equal(proposed({...request,alertId:'ALM-03'},'ALM-03'),false);
+  const noAlert=task('给 RHF-01 建个工单，备注“参考 ALM-02”');
+  assert.equal(proposed(noAlert,'ALM-02'),false);
+  assert.equal(proposed(noAlert),true);
+});

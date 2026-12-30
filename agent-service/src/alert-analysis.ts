@@ -137,16 +137,25 @@ export function alertChecks(alert: Alert, source: string, sampling: AlertSamples
   const history = sampling?.items.filter(item=>item.kind === 'history') ?? [];
   const primary = history.find(item=>item.metric === alert.metric);
   const secondary = history.find(item=>item.metric !== alert.metric);
-  const topics = Array.isArray(knowledge?.chunks) ? knowledge.chunks.map(item=>label(object(item).title)).filter(Boolean).slice(0,3) : [];
+  const chapters = Array.isArray(knowledge?.chunks) ? knowledge.chunks.map(object) : [];
+  const topics = chapters.map(item=>label(item.title)).filter(Boolean).slice(0,3);
+  const title = label(alert.title);
+  const relevant = title ? chapters.find(item=>label(item.title).endsWith(title)) : undefined;
+  const content = typeof relevant?.content==='string' ? relevant.content.split('。')[0] : '';
+  const firstStep = content.length<=160 ? sentence(label(content)) : '';
   const steps = [action ? `${action} [${source}]。` : '核对告警前后的当班运行记录，确认是否有工况切换。'];
+  if (firstStep) {
+    steps.unshift('《'+label(relevant?.title)+'》 ['+knowledge?.evidenceId+'] '+firstStep+'。');
+  }
   if (primary && secondary) {
     const metricName = (item: Record<string, unknown>) => label(item.title).split(' · ').at(-1);
     steps.push(`对照本机的${metricName(primary)}和${metricName(secondary)}曲线，检查两项读数是否同步变化 [${primary.evidenceId}][${secondary.evidenceId}]。`);
   }
-  return ['**排查步骤**',
+  const text=['**排查步骤**',
     steps.map((step,index)=>`${index + 1}. ${step}`).join('\n'),
-    topics.length ? `可参考「${topics.join('」「')}」 [${knowledge?.evidenceId}]。` : '',
+    topics.length && !firstStep ? `可参考「${topics.join('」「')}」 [${knowledge?.evidenceId}]。` : '',
   ].filter(Boolean).join('\n\n');
+  return {text,hasFirstStep:Boolean(firstStep)};
 }
 
 export function alertHypotheses(raw: string, evidence: Evidence[]) {
@@ -169,4 +178,32 @@ export function alertHypotheses(raw: string, evidence: Evidence[]) {
     lines.push(`- ${reason}。${action} ${[...new Set(sources)].map(id=>`[${id}]`).join('')}。`);
   }
   return lines.length ? '**待验证的原因**\n\n'+lines.join('\n') : '';
+}
+
+// A question about what the previous incident proved needs the recorded
+// observation and the missing checks, without a fresh diagnostic request.
+export function incidentLimits(question:string, evidence:Evidence[]) {
+  if (!/(?:能|可以|是否|能否|可否).{0,5}(?:确定|确认|判断|查明|证实)(?:故障)?(?:根因|原因)/u.test(question) ||
+      /对比|比较|逐条|分别|列出|工单|通报|查询|重新|最新|再查|读数|最高|最低|趋势|计算|多少|几条|原因是|是不是/u.test(question)) return;
+  const alarms=evidence.filter(e=>e.tool==='query_alarms');
+  if (alarms.length!==1) return;
+  const rows=(alarms[0].data as {alerts?:Alert[]}).alerts;
+  if (rows?.length!==1) return;
+  const alert=rows[0];
+  const sample=evidence.find(e=>{
+    const data=object(e.data);
+    return e.tool==='query_metric_history' && data.deviceCode===alert.deviceCode && data.metric===alert.metric &&
+      data.kind==='history' && !data.redacted;
+  });
+  if (!sample) return;
+  const data=object(sample.data);
+  const manual=evidence.find(e=>e.tool==='search_knowledge' && (object(e.data).deviceCodes as string[]|undefined)?.includes(alert.deviceCode));
+  const title=label(alert.title);
+  const warning=Number(object(data.coverage).gapCount)>0 ? '采样还有空档，' : '';
+  const checks=alert.metric==='rpm'
+    ? '先核实当班运行记录、变频器指令与反馈，再对照同一时段的电机电流和转速，区分工况变化与测量偏差。'
+    : '先核对当班操作记录、设备运行状态和测点质量，再结合现场检查判断异常原因。';
+  return '不能确定根因。上一轮记录了 '+alert.deviceCode+' 的“'+title+'” ['+alarms[0].id+']。'+warning+
+    '现有读数只能说明观测到的变化 ['+sample.id+']。\n\n'+checks+
+    (manual ? ' 规程提供了排查线索 ['+manual.id+']。' : '');
 }

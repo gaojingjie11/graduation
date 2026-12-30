@@ -135,6 +135,8 @@ set -o pipefail
 THESIS_TEST_AGENT_LIVE_PG="$TEST_DATABASE_URL" npm run eval:agent:live -- --repeats 2 --out /tmp/agent-live-eval.json
 ```
 
+本轮对话验收可附加 `--phase p0`、`--phase p1` 或 `--phase p2`。三个场景集分别检查提案及参数、多轮告警查询、复合问题与回答证据。评测会提交测试消息并检查 SSE 终态，提案只发往本机模拟网关。使用 --phase body 可复测无引号正文和复合查询后的告警追问。相同会话的追问依赖前面的轮次，使用 `--cases` 时应同时选择前置问题。
+
 数据库连接应为本机隔离库，允许创建临时 schema。可指定 `--model 1214`、`--level low` 或 `--cases sampling,comparison,cooperation` 缩小复测范围。输出路径须为新文件。
 
 Agent 实例按模型入口统计上游异常。连续三次可重试的连接错误、限流、5xx 或模型流空闲超时后，暂停新模型请求 15 秒，随后只放行一次探测。用户取消、语义分类本身的短时限和权限拒绝不触发熔断。能力说明和可直接查询的业务读操作仍能执行。当前熔断状态位于各进程内，可通过已鉴权的 `/api/agent/status` 查看默认模型连接状态。

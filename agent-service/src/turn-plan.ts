@@ -1,3 +1,4 @@
+import { alarmContext } from './alarm-plan.js';
 import { conversationIntent } from './assistant-help.js';
 import { asksPriorLimits, deviceMentions, evidenceRequest } from './evidence-policy.js';
 import { firstQuestion, referencedTurns } from './memory.js';
@@ -65,6 +66,8 @@ export function selectContext(task: Task, recent: Task[], ordinary = false): Tas
     return recent.filter(turn => turn === last || turn.evidence.some(e => references.has('H' + turn.turn + e.id)));
   }
   if (/换个话题|另一个问题|重新开始|忽略前文/u.test(prompt)) return [];
+  const alarmTurns = ordinary ? undefined : alarmContext(task,recent);
+  if (alarmTurns) return alarmTurns;
   const codes = deviceMentions(prompt).map(m => m.code);
   if (/上一台|前一台/u.test(prompt)) {
     const prior = [...recent].reverse().find(turn => turn.evidence.some(item => {

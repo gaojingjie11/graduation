@@ -36,8 +36,8 @@ test('natural Chinese write requests with polite phrasing, quoted notes or compo
   assert.deepEqual(proposalPolicy(task('给 1 号加热炉建个工单，备注「炉温超限」')), { action: 'create_workorder', device: 'RHF-01' });
   assert.deepEqual(proposalPolicy(task('给 1 号加热炉建个工单，备注“炉温超限”')), { action: 'create_workorder', device: 'RHF-01' });
   assert.equal(semanticCandidate('给 1 号加热炉建个工单，备注“炉温超限”'), false);
-  assert.deepEqual(proposalPolicy(task('关闭工单 WO-101，已经更换传感器')), { action: 'update_workorder' });
-  assert.deepEqual(proposalPolicy(task('把工单 WO-101 关掉，已经更换传感器')), { action: 'update_workorder' });
+  assert.deepEqual(proposalPolicy(task('关闭工单 WO-101，已经更换传感器')), { action: 'update_workorder', workorderId: 'WO-101', status: 'closed', note: '已经更换传感器' });
+  assert.deepEqual(proposalPolicy(task('把工单 WO-101 关掉，已经更换传感器')), { action: 'update_workorder', workorderId: 'WO-101', status: 'closed', note: '已经更换传感器' });
   assert.deepEqual(proposalPolicy(task('查一下 RHF-01 炉温，顺便帮我建个工单')), { action: 'create_workorder', device: 'RHF-01' });
   assert.deepEqual(proposalPolicy(task('能帮我发布一条班次通报吗，内容「今日已完成炉底清理」')), { action: 'publish_notice' });
 });
@@ -129,6 +129,7 @@ test('runtime isolates write-intent gating, enforces allow/deny/fallback and ski
   let plannerActionCall: { actionType: string; payload: Record<string, unknown> } | undefined;
   const intentRequests: Array<{ tools: number; userText: string }> = [];
   const plannerToolsSeen: string[][] = [];
+  const proposed: {actionType:string;payload:Record<string,unknown>}[] = [];
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://localhost');
@@ -144,12 +145,18 @@ test('runtime isolates write-intent gating, enforces allow/deny/fallback and ski
       }
       case '/api/agent/catalog':
         return json({ devices: [furnace], deviceCount: 1, end: '2026-12-30T01:00:00Z', sampleMinutes: 10 });
-      case '/api/agent/proposals':
+      case '/api/agent/records/workorders':
+        return json([{id:'WO-101',deviceCode:'RHF-01',status:'in_progress'}]);
+      case '/api/agent/proposals': {
+        let body='';
+        for await (const chunk of request) body+=chunk;
+        const {actionType,payload}=JSON.parse(body);
+        proposed.push({actionType,payload});
         return json({
-          id: 'PROP-1', actionType: plannerActionCall?.actionType ?? 'update_workorder',
-          title: '待确认操作', summary: '测试提案', status: 'pending',
-          payload: plannerActionCall?.payload ?? {}, expiresAt: '2026-12-30T02:00:00Z',
+          id:'PROP-1',actionType,payload,title:'待确认操作',summary:'测试提案',status:'pending',
+          expiresAt:'2026-12-30T02:00:00Z',
         });
+      }
       case '/v1/chat/completions': {
         let body = '';
         for await (const chunk of request) body += chunk;
@@ -224,6 +231,7 @@ test('runtime isolates write-intent gating, enforces allow/deny/fallback and ski
     plannerActionCall = actionCall;
     intentRequests.length = 0;
     plannerToolsSeen.length = 0;
+    proposed.length = 0;
     const item = task(prompt);
     await runTask(item, 'Bearer test', config, store, new AbortController().signal);
     assert.equal(item.status, 'completed', item.error);
@@ -243,6 +251,32 @@ test('runtime isolates write-intent gating, enforces allow/deny/fallback and ski
   assert.equal(allowed.execution?.writeGate, 'allow');
   assert.equal(plannerToolsSeen[0]?.includes('propose_action'), true);
   assert.equal(allowed.proposals?.length, 1);
+  assert.deepEqual(proposed,[{actionType:'update_workorder',payload:{
+    workorderId:'WO-101',deviceCode:'RHF-01',status:'closed',note:'已经更换传感器',
+  }}]);
+
+  const close = await run('把工单 WO-101 关掉，未更换传感器，已紧固 12 号接头',
+    '{"decision":"allow","action":"update_workorder"}');
+  assert.equal(close.proposals?.length,1);
+  assert.deepEqual(proposed,[{actionType:'update_workorder',payload:{
+    workorderId:'WO-101',deviceCode:'RHF-01',status:'closed',note:'未更换传感器，已紧固 12 号接头',
+  }}]);
+  for (const [question,actionType,field,value] of [
+    ['帮我给 RHF-01 建个工单，需要更换 2 号热电偶','create_workorder','summary','需要更换 2 号热电偶'],
+    ['给 RHF-01 建个检修工单，排查为什么炉温偏高','create_workorder','summary','排查为什么炉温偏高'],
+    ['关闭工单 WO-101，已经清理积灰，不需要更换配件','update_workorder','note','已经清理积灰，不需要更换配件'],
+    ['帮我发布一条班次通报，说明 2 个工单已处理完成','publish_notice','content','2 个工单已处理完成'],
+  ]) {
+    const result=await run(question,JSON.stringify({decision:'allow',action:actionType}));
+    assert.equal(result.proposals?.length,1,question);
+    assert.equal(proposed.length,1,question);
+    assert.equal(proposed[0].actionType,actionType);
+    assert.equal(proposed[0].payload[field],value);
+    assert.equal(matchesProposal(task(question),proposalPolicy(task(question)),actionType,{...proposed[0].payload,[field]:'已更换配件'}),false);
+  }
+  const missing = await run('关闭工单 WO-101','{"decision":"allow","action":"update_workorder"}');
+  assert.equal(missing.outcome,'clarification');
+  assert.equal(proposed.length,0);
 
   // Case B: deny strips propose_action completely from the coordinator
   const denied = await run(
@@ -255,24 +289,96 @@ test('runtime isolates write-intent gating, enforces allow/deny/fallback and ski
   assert.equal(plannerToolsSeen[0]?.includes('propose_action'), false);
   assert.deepEqual(denied.proposals ?? [], []);
 
-  // Case C: Fail-Closed fallback on invalid classifier JSON
+  // Case C: deterministic fallback on invalid classifier JSON
   const fallbackAllow = await run(
     '给 1 号加热炉建个工单，备注“炉温超限”',
     'not-valid-json',
     { actionType: 'create_workorder', payload: { deviceCode: 'RHF-01', title: '加热炉炉温超限检修', summary: '炉温超限', priority: 'high' } },
   );
   assert.equal(fallbackAllow.execution?.writeGate, 'fallback');
-  assert.equal(plannerToolsSeen[0]?.includes('propose_action'), true);
+  assert.equal(plannerToolsSeen.length,0);
   assert.equal(fallbackAllow.proposals?.length, 1);
+  assert.equal(proposed.length,1);
+  assert.equal(proposed[0].actionType,'create_workorder');
+  assert.equal(proposed[0].payload.deviceCode,'RHF-01');
+  assert.equal(proposed[0].payload.summary,'炉温超限');
 
   const fallbackDeny = await run('是不是要给 RHF-01 建个工单？', 'not-valid-json');
   assert.equal(fallbackDeny.execution?.writeGate, 'fallback');
   assert.equal(plannerToolsSeen[0]?.includes('propose_action'), false);
   assert.deepEqual(fallbackDeny.proposals ?? [], []);
+  assert.equal(proposed.length,0);
+
+  for (const [question,verdict] of [
+    ['请问 RHF-01 需要建单吗？','invalid'],
+    ['给 RHF-01 建单，同时发布通报','{"decision":"allow","action":"create_workorder"}'],
+  ]) {
+    const result=await run(question,verdict);
+    assert.equal(result.execution?.action,undefined);
+    assert.equal(proposed.length,0);
+    assert.deepEqual(result.proposals ?? [],[]);
+  }
 
   // Case D: read-only planner question without write cues incurs zero write-gate calls
   const readOnly = await run('请做 RHF-01 炉温偏高的根因分析，结合设备台账分析原因', '{"decision":"allow","action":"create_workorder"}');
   assert.equal(intentRequests.length, 0);
   assert.equal(readOnly.execution?.writeGate, 'deny');
   assert.equal(plannerToolsSeen[0]?.includes('propose_action'), false);
+});
+
+test('model verdicts, preflight and offline fallback share the same affirmative, single-action boundary', () => {
+  for (const prompt of [
+    '请问 RHF-01 需要建单吗？', '帮我看看 RHF-01 需不需要建单', '帮我判断 RHF-01 要建单吗',
+    '我不想给 RHF-01 建个工单', '我可以给 RHF-01 建个工单吗', 'RHF-01 有必要派工吗',
+    '给 RHF-01 建个工单，先不要执行', '给 RHF-01 建工单【工况正常，不要建单】',
+    '给 RHF-01 建单，同时发布通报', '给 RHF-01 建单并发通报', '给 RHF-01 建单，再建一张',
+    '给 RHF-01 建个工单，需要换件，先别建单','给 RHF-01 建单，排查炉温，然后发布通报',
+    '关闭工单 WO-101，已经清理积灰，不需要更换配件，先别关',
+    '给 RHF-01 建个工单，排查为什么炉温偏高，暂不处理',
+    '关闭工单 WO-101，已清理积灰，再关闭 WO-102','帮我发布一条班次通报，说明 2 个工单已处理完成，先别发',
+    '给 RHF-01 建个工单，先不要建','给 RHF-01 建两个工单', '关闭 WO-101，同时帮我给 RHF-01 建工单', '给 RHF-01 和 RHF-02 各建一张工单',
+    '若 RHF-01 再次越限，给它建单', 'RHF-01 超温就建单', '如果异常就关闭 WO-101',
+    '查一下 RHF-01 工单', '帮我查一下 WO-101 这张工单什么时候关闭的', '别把 WO-101 关掉',
+    '工单 WO-101 关掉了没', '我已经处理工单 WO-101', '关闭工单 WO-101 和 WO-102',
+    '把 WO-101 设为待处理', '我想知道 WO-101 是谁关闭的', '我不想关闭工单 WO-101',
+    '同意协查申请 3 和 33', '批准并驳回协查申请 33', '我不同意申请 33', '通过协查申请 0',
+    '批准 IDF-12 的协查申请', '同意协查申请，12点处理', '批准 R-33 的权限申请', '通过工单申请 3',
+    '我没有同意协查申请 33', '不是要批准协查申请 33', '给 RHF-123 建单',
+    '同意协查申请，备注「参考编号 33」', '查看待审批的协查申请', '不发布通报', '只读，发布一条通报',
+  ]) {
+    const item=task(prompt, {deviceCode:'RHF-01'});
+    assert.equal(proposalPolicy(item), undefined, prompt);
+    for (const action of ['create_workorder','update_workorder','publish_notice','request_access','approve_access_request'] as const) {
+      assert.equal(bindProposalAction(item,action),undefined,prompt+' / '+action);
+    }
+  }
+  for (const question of ['批准协查申请 33','同意 33 号协查申请','通过编号为33的权限申请','请将协查申请 #33 批准']) {
+    assert.deepEqual(proposalPolicy(task(question)),{action:'approve_access_request',requestId:'33',decision:'approved'},question);
+  }
+  assert.deepEqual(proposalPolicy(task('驳回协查申请 43')),{action:'approve_access_request',requestId:'43',decision:'rejected'});
+  const mixed = task('查一下 RHF-01 炉温，顺便帮我建个工单');
+  assert.equal(bindProposalAction(mixed,'publish_notice'),undefined);
+  assert.deepEqual(bindProposalAction(mixed,'create_workorder'),proposalPolicy(mixed));
+});
+
+test('bind exactly one work order transition, keeping completion text out of the status decision', () => {
+  for (const prompt of [
+    '把工单 WO-101 关掉，已经更换传感器', '关闭 WO-101，处理结果：已经更换传感器',
+    '请将 WO-101 标记为已完成，结果是已经更换传感器。', '请把工单 WO-101 设为已关闭，备注「已经更换传感器」',
+    '已经更换传感器，请关闭工单 WO-101', '关掉工单 wo-101，已经更换传感器',
+  ]) {
+    const item=task(prompt);
+    const policy=bindProposalAction(item,'update_workorder');
+    assert.deepEqual(policy,{action:'update_workorder',workorderId:'WO-101',status:'closed',note:'已经更换传感器'},prompt);
+    const proposal={workorderId:'WO-101',status:'closed',note:'已更换传感器'};
+    assert.equal(matchesProposal(item,policy,'update_workorder',proposal),true,prompt);
+    assert.equal(matchesProposal(item,policy,'update_workorder',{workorderId:'WO-101',status:'in_progress'}),false,prompt);
+  }
+  for (const prompt of ['开始处理 WO-01', '将工单 WO-01 的状态更新为处理中', '请把工单 WO-01 设为处理中，已完成初步检查']) {
+    const item=task(prompt);
+    const policy=proposalPolicy(item);
+    assert.deepEqual(policy,{action:'update_workorder',workorderId:'WO-01',status:'in_progress'},prompt);
+    assert.equal(matchesProposal(item,policy,'update_workorder',{workorderId:'WO-01',status:'closed',note:'已完成初步检查'}),false);
+    assert.equal(matchesProposal(item,policy,'update_workorder',{workorderId:'WO-01',status:'in_progress'}),true);
+  }
 });

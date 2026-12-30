@@ -199,7 +199,7 @@ export function industrialTools(api: IndustrialClient) {
         const byDevice = [...byDeviceMap.values()].sort((a, b) => b.count - a.count);
         return {kind:'alarms',title:'授权告警记录',source:'工业平台告警中心',url:'/alerts',
           summary:beforeDataset ? '查询截止时刻早于平台最早记录，共 0 条授权告警' : `共 ${alerts.length} 条授权告警`,
-          alerts,deviceCode,...(window ?? (to ? { to } : {})),
+          alerts,deviceCode,...(alertId ? {alertId} : {}),...(window ?? (to ? { to } : {})),
           datasetRange,
           stats: {
             totalCount: alerts.length, pendingCount, resolvedCount,

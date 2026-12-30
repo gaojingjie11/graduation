@@ -3,7 +3,7 @@ import type {Device} from './industrial.js';
 import {reasoningProfiles} from './reasoning.js';
 import type {Actor, Task, TaskEvent} from './store.js';
 import type {TaskRoute} from './task-routing.js';
-import {proposalPolicy, rawUserQuestion, type ProposalAction, type ProposalPolicy} from './write-intent.js';
+import {proposalPolicy, type ProposalAction, type ProposalPolicy} from './write-intent.js';
 
 export {proposalPolicy, type ProposalAction, type ProposalPolicy} from './write-intent.js';
 
@@ -28,66 +28,34 @@ export interface ExecutionTrace {
   reads:{key:string;id:string;reused:boolean}[];
 }
 
-const genericNoteTerms = new Set([
-  '已经', '完成', '处理', '结果', '关闭', '工单', '备注', '现场', '进行', '通过',
-  '问题', '情况', '记录', '说明', '故障', '检修', '维修', '正常', '确认', '恢复',
-  '设备', '异常', '检查', '核查', '核对', '处理完', '完毕', '目前',
-]);
-
-function noteCoreTokens(text: string): string[] {
-  const normalized = text.toLowerCase().replace(/[\s，,。；;：:、！？!?“”"'「」『』（）()【】\[\]-]+/gu, '');
-  const tokens: string[] = [];
-  for (const piece of normalized.match(/[a-z0-9]+|[\u4e00-\u9fff]{2,}/g) ?? []) {
-    if (/^[\u4e00-\u9fff]+$/.test(piece)) {
-      for (let i = 0; i < piece.length - 1; i++) {
-        const bg = piece.slice(i, i + 2);
-        if (!genericNoteTerms.has(bg)) tokens.push(bg);
-      }
-    } else if (piece.length >= 2) {
-      tokens.push(piece);
-    }
-  }
-  return [...new Set(tokens)];
+// Keep the entire result, including polarity, units, signs and component numbers.
+// Only tolerate formatting and equivalent completed-aspect phrasing.
+function normalizedClosureNote(note: string) {
+  return note.trim().replace(/[。！!]+$/u, '')
+    .replace(/^[“「『"]([^”」』"]+)[”」』"]$/u,'$1')
+    .replace(/(?<![A-Za-z0-9])\s+|\s+(?![A-Za-z0-9])/gu,'')
+    .replace(/^已经/u,'已')
+    .replace(/^(?:已)?(更换|清理|检查|维修|复位|修复|调整|校准|紧固)了/u,'已$1');
 }
 
-// Allow light phrasing polish on a closure note while still rejecting fabricated
-// repair actions, altered numbers or notes invented when the user gave no outcome.
-function isGroundedClosureNote(question: string, note: string): boolean {
-  const cleanNote = note.trim();
-  if (cleanNote.length < 2) return false;
-  const compactQuestion = question.toLowerCase().replace(/[\s，,。；;：:、！？!?“”"'「」『』（）()【】\[\]-]+/gu, '');
-  const compactNote = cleanNote.toLowerCase().replace(/[\s，,。；;：:、！？!?“”"'「」『』（）()【】\[\]-]+/gu, '');
-  if (compactNote && compactQuestion.includes(compactNote)) return true;
-  const questionNoOrderId = question.replace(/WO-[A-Z0-9_-]+/ig, ' ');
-  const noteDigits = cleanNote.replace(/WO-[A-Z0-9_-]+/ig, ' ').match(/\d+(?:\.\d+)?/g) ?? [];
-  if (noteDigits.some(num => !questionNoOrderId.includes(num))) return false;
-  const tokens = noteCoreTokens(cleanNote);
-  if (!tokens.length) return false;
-  const hits = tokens.filter(token => compactQuestion.includes(token)).length;
-  return hits >= 1 && hits * 2 >= tokens.length;
-}
-
-// Hard entity bindings stay strictly locked in code; free-text closure notes
-// allow light formatting polish while staying grounded in the user's words.
 export function matchesProposal(task:Task, policy:ProposalPolicy | undefined, action?:string, payload?:Record<string,unknown>) {
   if (!policy || action!==policy.action || !payload || (policy.device && payload.deviceCode!==policy.device)) return false;
-  const question=rawUserQuestion(task);
-  if (action==='approve_access_request') {
-    const id=question.match(/\d+/)?.[0];
-    const approve=/同意|批准/.test(question);
-    const reject=/驳回|拒绝/.test(question);
-    return approve!==reject && payload.requestId===id && payload.decision===(approve?'approved':'rejected');
+  if (policy.action==='approve_access_request') {
+    return payload.requestId===policy.requestId && payload.decision===policy.decision;
   }
-  if (action==='update_workorder') {
-    const ids=question.match(/WO-[A-Z0-9_-]+/ig);
-    if (ids?.length!==1 || payload.workorderId!==ids[0]) return false;
-    if (/关闭|完成|结单/.test(question)) {
-      return payload.status==='closed' && typeof payload.note==='string' && isGroundedClosureNote(question, payload.note);
-    }
-    return payload.status==='in_progress';
+  if (policy.action==='update_workorder') {
+    if (payload.workorderId!==policy.workorderId || payload.status!==policy.status) return false;
+    if (policy.status==='in_progress') return payload.note===undefined;
+    return !!policy.note && typeof payload.note==='string' &&
+      normalizedClosureNote(policy.note)===normalizedClosureNote(payload.note);
   }
-  if (action==='create_workorder' && payload.alertId!==undefined) {
-    return payload.alertId===task.alertId || (typeof payload.alertId==='string' && question.split(/[^A-Za-z0-9_-]/).includes(payload.alertId));
+  if (policy.action==='publish_notice' && policy.content) {
+    return payload.content===policy.content && !payload.groupId && payload.deviceCode===policy.device;
+  }
+  if (policy.action==='create_workorder') {
+    if (policy.summary && policy.summary!==payload.summary) return false;
+    if (policy.alertId && task.alertId && policy.alertId!==task.alertId) return false;
+    return payload.alertId === (policy.alertId ?? task.alertId ?? undefined);
   }
   return true;
 }

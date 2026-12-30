@@ -1,3 +1,4 @@
+import { matchesAlarmFilter, type AlarmPlan } from './alarm-plan.js';
 import type { Alert } from './industrial.js';
 import type { Task } from './store.js';
 
@@ -90,6 +91,18 @@ export function referencedAlert(results: unknown, ref: NonNullable<ReturnType<ty
 
 const adviceQuestion = /^(?:那[，,]?|所以[，,]?)?(?:你觉得)?(?:接下来|下一步)?(?:这条告警|这个告警|这件事)?(?:我)?(?:该|应该|可以|要)?(?:怎么(?:办|做|排查|处理)|如何(?:排查|处理)|先做什么|下一步(?:呢)?)(?:呢|好)?$/u;
 
+// A list can supply a single incident only when its displayed filter is unambiguous.
+export function singleListedAlarm(previous:Task) {
+  if (previous.outcome === 'clarification' || previous.outcome === 'denied' ||
+      previous.evidence.some(e=>!['get_catalog','query_alarms'].includes(e.tool))) return;
+  const reads=previous.evidence.filter(e=>e.tool==='query_alarms' && e.actor==='data');
+  if (reads.length!==1) return;
+  const data=reads[0].data as {alerts?:Alert[];filter?:AlarmPlan['filter'];alertsTruncated?:boolean;stats?:{totalCount:number}};
+  if (!data?.alerts || data.alertsTruncated || (data.stats && data.stats.totalCount!==data.alerts.length)) return;
+  const rows=data.alerts.filter(row=>matchesAlarmFilter(row,data.filter));
+  if (rows.length===1 && /^[A-Za-z0-9_-]{1,80}$/u.test(rows[0].id)) return rows[0];
+}
+
 export function alertAdviceReference(task: Task, previous?: Task): AlertReference | undefined {
   if (!previous || previous.status !== 'completed' || task.alertId || task.benchmarkScheme ||
     previous.benchmarkScheme || previous.owner !== task.owner || previous.conversationId !== task.conversationId ||
@@ -99,13 +112,12 @@ export function alertAdviceReference(task: Task, previous?: Task): AlertReferenc
   const attachment = alertReference(previous.prompt);
   const ref = previous.alertId
     ? {question:'', deviceCode:previous.deviceCode, alertId:previous.alertId} : attachment;
-  if (!ref) return;
   const alarms = previous.evidence.flatMap(item=>{
     if (item.actor !== 'data' || item.tool !== 'query_alarms') return [];
     const data = item.data as {alerts?: unknown} | null;
     return Array.isArray(data?.alerts) ? data.alerts : [];
   });
-  const alarm = referencedAlert(alarms,ref);
+  const alarm = ref ? referencedAlert(alarms,ref) : singleListedAlarm(previous);
   if (!alarm || !/^[A-Za-z0-9_-]{1,80}$/.test(alarm.id) ||
     (task.deviceCode && alarm.deviceCode !== task.deviceCode)) return;
   return {question:task.prompt,deviceCode:alarm.deviceCode,alertId:alarm.id};

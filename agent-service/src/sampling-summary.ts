@@ -1,3 +1,4 @@
+import { minCorrelationSamples } from './industrial.js';
 import type { Evidence } from './store.js';
 
 const states = new Map([
@@ -161,4 +162,43 @@ export function recentReadings(evidence: readonly Evidence[], expected = 2) {
     text: ['**近期采样（UTC+8）**', rows.map(row => row.text).join('\n'), sequence].filter(Boolean).join('\n\n'),
     observations: rows.map(row => row.observation),
   };
+}
+
+// Exact statistics already computed by the data agent need no second interpretation.
+// Keep open-ended analyses, other requested metrics and additional tasks in the planner.
+export function directStatistics(question:string, evidence:Evidence[]) {
+  if (evidence.length!==1) return;
+  const item=evidence[0];
+  const data=object(item.data);
+  const text=question.replace(/\s/gu,'').replace(/[，,。！？?、]/gu,'');
+  const intent=text.replace(/[A-Z]{2,5}-\d{2}/giu,'')
+    .replace(/\d{4}-\d\d-\d\d\d{1,2}:\d\d(?:至|到|~|～|—|-)(?:\d{4}-\d\d-\d\d)?\d{1,2}:\d\d/u,'')
+    .replace(/均热段温度|炉温|(?<!最高)温度|风机转速|转速|压力|电流|频率|流量|速度|轧制力|查询|计算|对比|比较|查一下|看看|请|帮我|在|的|和|与|及|并|判断|说明|给出/gu,'');
+  if (item.tool==='compare_metrics' && data.kind==='comparison' && !data.redacted &&
+      intent==='相关系数越限先后' && number(data.correlation) && number(data.alignedSamples) &&
+      data.alignedSamples>=minCorrelationSamples && number(data.breachLeadMinutes) && data.breachLeadMinutes!==0) {
+    const left=object(data.left),right=object(data.right);
+    const first=data.breachLeadMinutes>0 ? left : right;
+    const second=first===left ? right : left;
+    const firstTime=Date.parse(String(object(first.firstBreach).time));
+    const secondTime=Date.parse(String(object(second.firstBreach).time));
+    if (!Number.isFinite(firstTime) || !Number.isFinite(secondTime) ||
+        secondTime-firstTime!==Math.abs(data.breachLeadMinutes)*60000) return;
+    const time=(ms:number)=>new Date(ms+8*3600000).toISOString().slice(0,16).replace('T',' ');
+    return '两项指标有 '+data.alignedSamples+' 个对齐采样点，**相关系数为 '+data.correlation+'** ['+item.id+']。'+
+      '\n\n'+label(first.deviceCode)+' 在 '+time(firstTime)+' 先采到越限，比 '+label(second.deviceCode)+'（'+time(secondTime)+'）早 **'+Math.abs(data.breachLeadMinutes)+
+      ' 分钟**（UTC+8）['+item.id+']。这个先后顺序和相关系数无法单独证明因果关系。';
+  }
+  if (item.tool!=='query_metric_history' || data.kind!=='history' || data.redacted ||
+      !/^趋势最高(?:温度|值)?首次越限(?:时刻|时间)$/u.test(intent) ||
+      !number(data.firstValue) || !number(data.lastValue) || !number(data.maximum) || !number(data.sampleCount) ||
+      data.sampleCount<2 || Number(object(data.coverage).gapCount)>0) return;
+  const first=object(data.firstBreach);
+  const at=typeof first.time==='string' ? Date.parse(first.time) : NaN;
+  if (!Number.isFinite(at)) return;
+  const unit=label(data.unit);
+  const time=new Date(at+8*3600000).toISOString().slice(0,16).replace('T',' ');
+  const change=data.firstValue===data.lastValue ? '首末读数相同' : data.firstValue<data.lastValue ? '首末读数上升' : '首末读数下降';
+  return label(item.title)+'的 '+data.sampleCount+' 个采样点中，'+change+'，由 '+data.firstValue+' '+unit+' 变为 '+data.lastValue+' '+unit+
+    '，**最高值 '+data.maximum+' '+unit+'** ['+item.id+']。\n\n首次采到越限的时刻为 **'+time+'（UTC+8）** ['+item.id+']。';
 }

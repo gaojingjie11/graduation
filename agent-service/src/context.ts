@@ -26,7 +26,9 @@ export function compactEvidence(item: Evidence, id = item.id): Evidence {
       if (raw.alerts.length > 20) data.alertsTruncated = true;
     }
     if (Array.isArray(raw?.stats?.byDevice) && data.stats && typeof data.stats === 'object') {
-      (data.stats as Record<string, unknown>).byDevice = raw.stats.byDevice.slice(0, 10).map(row => compact(row, 2));
+      const stats = data.stats as Record<string, unknown>;
+      stats.byDevice = raw.stats.byDevice.slice(0, 10).map(row => compact(row, 2));
+      if (raw.stats.byDevice.length > 10) stats.byDeviceTruncated = true;
     }
   }
   if (data.kind === 'knowledge' && Array.isArray(data.chunks)) data.chunks = data.chunks.slice(0, 3);
@@ -84,6 +86,26 @@ export function conversationContext(history: Task[], maxCharacters = SHORT_TERM_
 function briefContextData(id:string, data:unknown) {
   if (!data || typeof data!=='object') return {evidenceId:id};
   const source=data as Record<string,unknown>;
+  if (source.kind==='alarms') {
+    // Preserve the query cursor even when detailed alerts exceed a turn's budget.
+    // Whitelist metadata only. Redacted readings must not reappear here.
+    const fields = (value:unknown, keys:string[]) => {
+      const entries = value && typeof value==='object' ? Object.entries(value) : [];
+      return Object.fromEntries(entries.filter(([key,item]) => keys.includes(key) &&
+        (typeof item==='number' || (typeof item==='string' && item.length<=40))));
+    };
+    const stats = source.stats as {bySeverity?:unknown;byDevice?:unknown[];byDeviceTruncated?:boolean} | undefined;
+    const devices = Array.isArray(stats?.byDevice) ? stats.byDevice : [];
+    const leaders = devices.slice(0,4).map(row => fields(row,['deviceCode','count']));
+    return {
+      evidenceId:id,kind:'alarms',...fields(source,['from','to','deviceCode','filter']),
+      datasetRange:fields(source.datasetRange,['start','end','liveStart']),
+      stats:{...fields(stats,['totalCount','pendingCount','resolvedCount','earliestAt','latestAt']),
+        bySeverity:fields(stats?.bySeverity,['critical','warning']),
+        ...(leaders.length ? {byDevice:leaders} : {}),
+        ...(devices.length>leaders.length || stats?.byDeviceTruncated ? {byDeviceTruncated:true} : {})},
+    };
+  }
   if (source.kind!=='history' || source.redacted) return {evidenceId:id};
   const facts:Record<string,unknown>={evidenceId:id};
   for (const key of ['deviceCode','metric','unit','from','to','sampleCount','lastValue','breachCount','threshold','thresholdDirection']) {

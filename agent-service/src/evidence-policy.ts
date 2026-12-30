@@ -31,7 +31,15 @@ export function asksPriorLimits(prompt:string) {
       !/查|当前|最新|现在|实时|补充|刷新|创建|提交|打开|派工|申请|工单|再看|调取|对比/.test(prompt);
 }
 
+// "不要重新查采样" limits one source. It does not prohibit a requested manual lookup.
+export function manualWithoutSampling(prompt:string) {
+  return /(?:不(?:要|用|必)?|无需|别|禁止)(?:再|重新|重复|补)?(?:查(?:询)?|读(?:取)?|调取)(?:新的?|实时|历史)?(?:采样|读数|曲线)/u.test(prompt) &&
+    /(?:按|结合|参考|依据|查阅|查找|检索|查询).{0,14}(?:规程|手册|SOP)/iu.test(prompt) &&
+    !/(?:只|仅)(?:根据|依据|使用|用|引用)(?:刚才|上[一]?轮|前[一]?轮|已有|原有|前文)/u.test(prompt);
+}
+
 export function explicitlyUsesPriorEvidence(prompt: string) {
+  if (manualWithoutSampling(prompt)) return false;
   const clauses = prompt.split(/[，,。；;？！?!\n]+/u).map(text=>text.trim()).filter(Boolean);
   if (asksPriorLimits(prompt)) return true;
   const oldOnly = /^(?:请)?(?:只|仅)(?:根据|依据|使用|用|引用)(?:刚才|上[一]?轮|前[一]?轮|已有|原有|前文|历史对话)|^(?:不|不要|无需|不用|别)(?:再查|查新|重新(?:查询|查|取数)|新增(?:查询|数据))/u;
@@ -70,6 +78,8 @@ function mentionedMetrics(prompt: string) {
   return metrics.filter(([, re]) => [...prompt.matchAll(re)].length).map(([key]) => key);
 }
 
+const readAndCreate = /(?:查|看|核对).{0,28}(?:炉温|温度|转速|压力|电流).{0,20}(?:建单|建.{0,6}工单)/u;
+
 export function evidenceRequest(prompt = '') {
   const refersPrior = /刚才|上一轮|前一轮|前[一两二三四五\d]+轮|前文|上文|上个回答/u.test(prompt);
   const freshRecordSummary = !refersPrior &&
@@ -77,7 +87,7 @@ export function evidenceRequest(prompt = '') {
   const lookup = freshRecordSummary || /最新|现在|当前|实时|重新核对|重新查询|查询|继续查|再查|补查|调取|拉取|查一下|查下|检索|计算|对比|比较/.test(prompt);
   const contextOnly = explicitlyUsesPriorEvidence(prompt) || (!lookup && /总结|摘要|整理|归纳|复述|解释|刚才.*(?:什么|哪个|哪台|说)|上一轮.*(?:结论|结果)/.test(prompt));
   const correlation = !contextOnly && /相关系数|相关性|计算.*相关|关联分析/.test(prompt);
-  const history = !contextOnly && (correlation || (recentManualRead(prompt) && new Set(deviceMentions(prompt).map(m=>m.code)).size===1) || dayCount.test(prompt) || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));
+  const history = !contextOnly && !manualWithoutSampling(prompt) && (readAndCreate.test(prompt) || correlation || (recentManualRead(prompt) && new Set(deviceMentions(prompt).map(m=>m.code)).size===1) || dayCount.test(prompt) || /历史|同期|采样|曲线|趋势|变化|窗口|分布|昨天|昨日|首次越限|越限先后/.test(prompt));
   return { contextOnly, correlation, metrics: history ? mentionedMetrics(prompt) : [],
     trend: !contextOnly && (correlation || /变化|趋势|曲线/.test(prompt)) };
 }
@@ -600,6 +610,9 @@ export function knowledgeDeliveryIssue(task: Task, cited: Evidence[], answer: st
 }
 
 export function requestedRecordKinds(prompt = '') {
+  // A read verb in the sampling clause does not request a list of existing orders.
+  if (readAndCreate.test(prompt) &&
+      !/(?:查看|列出|查询|核对|查一下).{0,12}(?:已有|现有|关联|历史|最近)工单/u.test(prompt)) return [];
   if (/(?:新建|创建|生成|发布|提交|更新|填写|关闭|撤销|批准|拒绝)(?:一个|一份|一条|这条|本次)?\s*(?:检修工单|工单|班次通报|交接班通报|协查申请|权限申请)/.test(prompt)) return [];
   if (!/最近|有(?:哪些|什么|没有)|有哪些|查看|查(?:询|一下|下)|列出|待审批|待处理|进度|状态|内容|详情/.test(prompt)) return [];
   const kinds = [];

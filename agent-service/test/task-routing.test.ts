@@ -97,3 +97,24 @@ test('the same-window two-device request includes navigation without requiring t
   assert.equal(selectTaskRoute(task(q),live).kind,'comparison_trend');
   assert.notEqual(selectTaskRoute(task(q+'再说说可能的根因。'),live).kind,'comparison_trend');
 });
+
+test('a single visible incident can be used for the next turn, with no guessing across devices or topics',async()=>{
+  const { alarmCreation }=await import('../src/workorder-flow.js');
+  const scope={owner:'operator',conversationId:'chat'};
+  const alert={id:'ALM-123',deviceCode:'IDF-01',title:'转速偏低',occurredAt:'2026-11-08T04:10:00Z'};
+  const previous=task('最近有报警吗？',{...scope,turn:1,status:'completed',evidence:[{
+    id:'E2',tool:'query_alarms',actor:'data',title:'告警',source:'告警中心',summary:'共 1 条',data:{alerts:[alert]},
+  }]});
+  const next=task('那就给这条报警建个工单',{...scope,turn:2});
+  assert.deepEqual(alarmCreation(next,previous),{alert});
+  assert.deepEqual(alarmCreation({...next,turn:3},previous),{clarify:true});
+  assert.deepEqual(alarmCreation({...next,deviceCode:'RHF-01'},previous),{clarify:true});
+  for (const prompt of ['要不要给这条报警建工单？','先别给这条告警建单','这条告警怎么建单？','给这条报警建单再发个通报']) {
+    assert.equal(alarmCreation({...next,prompt},previous),undefined);
+  }
+  const follow={...next,prompt:'那这条告警怎么处理？'};
+  assert.equal(alertAdviceReference(follow,previous)?.alertId,alert.id);
+  const multiple={...previous,evidence:[{...previous.evidence[0],data:{alerts:[alert,{...alert,id:'ALM-124'}]}}]};
+  assert.deepEqual(alarmCreation(next,multiple),{clarify:true});
+  assert.equal(alertAdviceReference(follow,multiple),undefined);
+});
