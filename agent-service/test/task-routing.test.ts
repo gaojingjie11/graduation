@@ -118,15 +118,3 @@ test('a single visible incident can be used for the next turn, with no guessing 
   assert.deepEqual(alarmCreation(next,multiple),{clarify:true});
   assert.equal(alertAdviceReference(follow,multiple),undefined);
 });
-
-test('an order entry is scoped to its validated pair and a compound question retains both goals',()=>{
-  const order='\n\n【工况：IDF-01 · WO-101｜设备 IDF-01，检修工单编号 WO-101】';
-  const query='查一下这张工单的处理状态和已有处理记录。';
-  assert.deepEqual(selectTaskRoute(task(query+order),live),{kind:'order_detail',deviceCode:'IDF-01',workorderId:'WO-101'});
-  assert.equal(selectTaskRoute(task(query+order.replace('WO-101','WO-102')),live).kind,'planner');
-  assert.equal(selectTaskRoute(task(query+order,{deviceCode:'RHF-01'}),live).kind,'planner');
-  assert.equal(selectTaskRoute(task('结合这张工单和运维手册，列出需要核对的检修项目。'+order),live).kind,'planner');
-  for (const question of ['查一下一号引风机的报警和工单','给我看看班次通报以及最近工单']) {
-    assert.equal(selectTaskRoute(task(question),live).kind,'planner');
-  }
-});

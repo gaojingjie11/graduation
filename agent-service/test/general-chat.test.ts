@@ -17,8 +17,6 @@ test('ordinary chat accepts explanations and rejects identifiable operational qu
   for (const prompt of [
     'IDF-01 最近的转速如何？',
     '最近有什么告警？',
-    '一号炉 2026-11-01 的告警',
-    '查一下 RHF-01 炉温，顺便帮我建个工单',
     '帮我查一下 RHF-02 的工单',
     '帮我创建一个检修工单',
   ]) {

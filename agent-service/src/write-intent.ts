@@ -19,7 +19,7 @@ export type ProposalAction =
   | 'approve_access_request';
 
 export type ProposalPolicy = { device?: string } & (
-  | { action: 'create_workorder'; device: string; alertId?: string; summary?: string; priority?: 'low'|'medium'|'high'|'urgent' }
+  | { action: 'create_workorder'; device: string; alertId?: string; summary?: string }
   | { action: 'publish_notice'; content?: string }
   | { action: 'request_access' }
   | { action: 'update_workorder'; workorderId: string; status: 'closed' | 'in_progress'; note?: string }
@@ -29,7 +29,6 @@ export type ProposalPolicy = { device?: string } & (
 type WriteTask = Pick<Task, 'prompt' | 'deviceCode' | 'resumeOnly' | 'benchmarkScheme'>;
 
 const writeIntentSchema = Type.Object({
-  reference: Type.Optional(Type.Literal('last_alarm')),
   decision: Type.Union([Type.Literal('allow'), Type.Literal('deny')]),
   action: Type.Union([
     Type.Literal('create_workorder'),
@@ -45,7 +44,6 @@ const writeIntentValidator = Compile(writeIntentSchema);
 
 const writeGatePrompt = `你是工业运维平台的写操作门控分类器。只根据用户的原始提问判断：用户是否在明确要求助手发起一项待确认写操作提案。
 只返回一个严格 JSON 对象：{"decision":"allow"|"deny","action":操作类型或null}。
-仅当用户明确要求为刚提到的那条告警建单时，加上 "reference":"last_alarm"。例如“就刚查出来的那次故障帮我开个工单”。不得猜测设备、编号或从历史推断操作。其余情况省略 reference。
 可选 action：create_workorder（新建检修工单）、update_workorder（处理或关闭已有工单）、publish_notice（发布班次通报）、request_access（发起协查权限申请）、approve_access_request（同意或驳回协查申请）。
 
 放行规则（decision="allow"）：
@@ -77,7 +75,7 @@ const explicitAlertId = /\b(?:ALM|SIM)-[A-Z0-9]+(?:[-_][A-Z0-9]+)*\b/ig;
 const workorderId = /\bWO-[A-Z0-9]+(?:[-_][A-Z0-9]+)*\b/ig;
 
 const actionPatterns: [ProposalAction, RegExp][] = [
-  ['create_workorder', /(?:(?<![已未待])(?:新建|创建|登记|生成|发起|下发|开具|录入).{0,24}(?:工单|维修单|检修单)|(?<![已未待查打列看])(?:开|建|起|(?<!一)下|录|报)(?:一?[张条个份])?(?:(?:关于|针对|给|为)?(?:这条|这个|刚才那条|刚才那个|刚才的|那条|那个|它)(?:告警|报警|警报)?(?:的)?|[A-Z]{2,5}-\d\d(?:的)?)?(?:维修|检修)?(?:工单|维修单|检修单)|(?:把|将)?(?:这条|这个|那条|它)(?:告警|报警|警报)?转(?:成|为)(?:一?[张条个份])?(?:检修|维修)?(?:工单|维修单|检修单)|(?<![已未待])(?:建单|派工))/u],
+  ['create_workorder', /(?:(?<![已未待])(?:新建|创建|登记|生成|发起|下发|开具|录入).{0,24}(?:工单|维修单|检修单)|(?<![已未待查打列看])(?:开|建|起|下|录|报)(?:一?[张条个份])?(?:(?:关于|针对|给|为)?(?:这条|这个|刚才那条|刚才那个|刚才的|那条|那个|它)(?:告警|报警|警报)?(?:的)?|[A-Z]{2,5}-\d\d(?:的)?)?(?:维修|检修)?(?:工单|维修单|检修单)|(?<![已未待])(?:建单|派工))/u],
   ['update_workorder', /(?:关掉|关闭|完成|结单|办结|开始处理|接单|处理|更新为|设为|改为|标记为|转为).{0,25}WO-|WO-.{0,40}(?:关掉|关闭|完成|结单|办结|开始处理|接单|更新为|设为|改为|标记为|转为)/iu],
   ['publish_notice', /(?<![已未待])(?:发布|发一|发个|发送|发(?=通报|班次通报)|生成|新建|创建|拟一|起草).{0,24}通报/u],
   ['approve_access_request', /(?:(?<![已未待])(?:同意|批准|通过|驳回|拒绝|审批|审核).{0,22}(?:协查|申请)|(?:申请|协查).{0,14}(?<![已未待])(?:批准|通过|驳回|拒绝))/u],
@@ -141,7 +139,7 @@ export function bindProposalAction(task: WriteTask, action: ProposalAction): Pro
 
 // Separate a completed instruction from its free-text field. A new command,
 // cancellation or condition on the operation still applies to the whole request.
-export function instructionAndBody(raw:string) {
+function instructionAndBody(raw:string) {
   const split=/^(.*?(?:工单|检修单|维修单|建单|通报|WO-[A-Z0-9_-]+|关掉|关闭|结单|办结|完成)[吗么呢？?！!]*)[，,。；;\n]\s*(.+)$/isu.exec(raw);
   if (!split) return {instruction:raw};
   const [,instruction,tail]=split;
@@ -158,7 +156,7 @@ export function instructionAndBody(raw:string) {
       actionPatterns.some(([,pattern])=>pattern.test(text))) return {instruction:raw};
   if (action==='update_workorder' && /\bWO-/iu.test(text)) return {instruction:raw};
   if (/(?:^|[，,。；;])(?:先|再|然后|另外|顺便|同时|并)?(?:帮我|请)?(?:确认|核对|看看|查一下|查询|查看|查查|统计|列出|对比|分析|打开|告诉我)/u.test(text)) return {instruction:raw};
-  if (action==='create_workorder' && !(/它|这条|那条|这个|那个/u.test(head) && /^安排人(?:检查|检修|排查)[。！!]*$/u.test(text)) && /(?:优先级|紧急|加急|派人|安排人|指派|分配给|负责人|截止|同时查|再查|顺便查|查询|查看|查一下|对比|分析|规程|手册|检查清单)/u.test(text)) return {instruction:raw};
+  if (action==='create_workorder' && /(?:优先级|紧急|加急|派人|安排人|指派|分配给|负责人|截止|同时查|再查|顺便查|查询|查看|查一下|对比|分析|规程|手册|检查清单)/u.test(text)) return {instruction:raw};
   if (action==='publish_notice' && /^(?:先|再|然后|顺便|另外|同时|并|请|帮我|不要|别|假如|如果|是否|要不要|需要|建议|考虑|暂时|查|查看|核对|确认|分析|问)/u.test(text)) return {instruction:raw};
   if (action==='update_workorder' && !/^(?:处理结果|处理说明|结果|原因|备注|说明|结单原因|关闭原因|已|未|没有|现场|完成|更换|清理|修复|复测|检查|确认|排除|恢复|重新|紧固|检修|试运行|调试|校准|故障|设备|无需|不需要|不必)/u.test(text)) return {instruction:raw};
   const value=body.replace(/^(?:备注|故障描述|描述|说明|内容|正文|写明|写上|通报内容)\s*[：:为是]?\s*/u,'')
@@ -167,27 +165,7 @@ export function instructionAndBody(raw:string) {
   return {instruction,body:value};
 }
 
-// A request can be understood before its target is resolved. Only a bound
-// ProposalPolicy may be exposed to the scheduler or a tool.
-type ProposalRequest = ProposalPolicy | {
-  action: 'create_workorder'; device?: undefined; alertId?: string; summary?: string;
-};
-
 export function proposalPolicy(task: WriteTask): ProposalPolicy | undefined {
-  const request = proposalRequest(task);
-  if (request?.action === 'create_workorder' && !request.device) return;
-  return request;
-}
-
-// Advisory or negated action questions still belong at the original action
-// boundary. This signal can exclude a read plan, never authorize a proposal.
-export function mentionsProposalAction(task:WriteTask,except:readonly ProposalAction[]=[]) {
-  const {instruction}=instructionAndBody(rawUserQuestion(task));
-  const text=instruction.replace(quotedFieldValue,' ').replace(/\s+/gu,'');
-  return actionPatterns.some(([action,pattern])=>!except.includes(action) && pattern.test(text));
-}
-
-export function proposalRequest(task: WriteTask): ProposalRequest | undefined {
   if (!writeIntentCandidate(task)) return;
   const raw = rawUserQuestion(task);
   const {instruction,body}=instructionAndBody(raw);
@@ -230,10 +208,9 @@ export function proposalRequest(task: WriteTask): ProposalRequest | undefined {
   const device = codes[0] || task.deviceCode || undefined;
   if (action==='create_workorder') {
     const alertIds = outsideFields.match(explicitAlertId) ?? [];
-    if (alertIds.length>1 || noWorkorderCreation(cleaned)) return;
+    if (!device || alertIds.length>1 || noWorkorderCreation(cleaned)) return;
     const alertId=alertIds[0]?.toUpperCase();
-    const fields = {...(alertId ? {alertId} : {}), ...(body ? {summary:body} : {})};
-    return device ? {action,device,...fields} : {action,...fields};
+    return {action,device,...(alertId ? {alertId} : {}),...(body ? {summary:body} : {})};
   }
   if (action==='publish_notice') return {action,...(codes[0] ? {device:codes[0]} : {}),...(body ? {content:body} : {})};
   return {action,...(device ? {device} : {})};
@@ -247,7 +224,6 @@ export function parseWriteIntent(text: string): WriteIntentValue | undefined {
     return;
   }
   if (!writeIntentValidator.Check(value)) return;
-  if (value.reference && value.action !== 'create_workorder') return;
   if (value.decision === 'allow' && !value.action) return;
   if (value.decision === 'deny' && value.action !== null) return;
   return value;
@@ -261,7 +237,7 @@ export async function classifyWriteIntent(
   signal: AbortSignal,
   onRequest?: (payload: unknown) => void,
   circuit?: ModelCircuit,
-): Promise<WriteIntentValue & { usage: { input: number; output: number } } | undefined> {
+): Promise<{ decision: 'allow' | 'deny'; action: ProposalAction | null; usage: { input: number; output: number } } | undefined> {
   const { model, models } = createModel(modelConfig, 'write-intent-gate');
   const result = await guardedModelStream({
     admit: circuit && (() => circuit.acquire(modelConfig.base_url)),

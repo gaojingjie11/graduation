@@ -36,15 +36,6 @@ function sentence(value: string) {
   return value.trim().replace(/[。！？.!?；;、，,\s]+$/u,'');
 }
 
-// Asking for the linked workorder alone does not authorize an inference about
-// another device. Decide the data scope before dispatching the sampling tool.
-export function alertReviewPlan(question:string) {
-  const peers=/关联设备|相关设备|其他设备|其它设备|上下游|联动|相关性|相关系数|对比|比较|影响了哪些|受影响|波及/u.test(question) &&
-    !/(?:不要|不用|别|无需|不必|不)(?:查询|分析|查|看|核对)?(?:关联设备|相关设备|其他设备|上下游)|只看本机/u.test(question);
-  const detailed=/详细|展开|逐项|逐条|完整|全过程|每一步|分别说明|全部原因|列出.*原因|变化过程|变化趋势|变化幅度|变化量|下降了多少|上升了多少/u.test(question);
-  return {peers,compact:!peers && !detailed};
-}
-
 export function alertHeading(alert: Alert, source: string) {
   const state = alert.dispositionStatus === 'resolved' ? '已关闭' :
     ['unacknowledged','investigating'].includes(alert.dispositionStatus ?? '') ? '待处理' : '状态待核对';
@@ -54,7 +45,7 @@ export function alertHeading(alert: Alert, source: string) {
   ].join('\n\n');
 }
 
-function samplingTimeline(alert: Alert, series: Record<string, unknown>, compact:boolean) {
+function samplingTimeline(alert: Alert, series: Record<string, unknown>) {
   const unit = label(series.unit);
   const withUnit = (value: number|string) => [value,unit].filter(Boolean).join(' ');
   const ref = `[${series.evidenceId}]`;
@@ -68,7 +59,7 @@ function samplingTimeline(alert: Alert, series: Record<string, unknown>, compact
   const delta = validTime(change.time) && number(change.delta) && Math.abs(change.delta) >= 0.005
     ? `较上一采样${change.delta < 0 ? '下降' : '上升'} ${withUnit(displayNumber.format(Math.abs(change.delta)))}` : '';
   const changeIsOnset = validTime(change.time) && validTime(onset.time) && Date.parse(change.time) === Date.parse(onset.time);
-  if (validTime(change.time) && delta && !changeIsOnset && (!compact || !validTime(onset.time))) {
+  if (validTime(change.time) && delta && !changeIsOnset) {
     timeline.push({time:Date.parse(change.time),text:`**${formatTime(change.time)}**，${delta}`});
   }
   if (validTime(onset.time) && number(onset.value)) {
@@ -105,26 +96,21 @@ function samplingTimeline(alert: Alert, series: Record<string, unknown>, compact
       lines.push(`查询时段内累计缺测 ${displayNumber.format(coverage.missingMinutes)} 分钟 ${ref}。`);
     }
   }
-  if (compact) {
-    // One citation for adjacent facts from the same sampling receipt.
-    return lines.map(line=>line.replace(' '+ref+'。','。')).join('').replace(/。$/u,'')+' '+ref+'。';
-  }
   return lines.join('\n\n');
 }
 
-export function alertSamplingFacts(alert: Alert, sampling: AlertSamples | undefined, evidence: Evidence[], plan:ReturnType<typeof alertReviewPlan>) {
+export function alertSamplingFacts(alert: Alert, sampling: AlertSamples | undefined, evidence: Evidence[]) {
   const refs = (ids: unknown) => evidence.filter(e=>e.id===ids);
   const series = sampling?.items.find(item=>item.metric===alert.metric);
   const diagnostic = sampling?.items.find(item=>item.kind === 'diagnostic');
   let observations: string;
-  if (series?.kind === 'history') observations = samplingTimeline(alert,series,plan.compact);
+  if (series?.kind === 'history') observations = samplingTimeline(alert,series);
   else if (series?.kind === 'no_samples') observations = `告警前后未查到该指标的有效采样 [${series.evidenceId}]。`;
   else if (diagnostic) observations = verifiedSamplingSummary(refs(diagnostic.evidenceId))?.split('\n').at(-1)
     ?? `可查看该指标的定性诊断 [${diagnostic.evidenceId}]。`;
   else observations = sampling?.localIssue === 'restricted'
     ? '当前权限允许查看告警记录，采样未获授权。' : '本机采样暂未取得。';
 
-  if (!plan.peers) return '**变化过程**\n\n'+observations;
   const related = sampling?.comparisons.map(item=>{
     const ref = `[${item.evidenceId}]`;
     const title = label(item.title).split(' / ').at(-1);
@@ -146,7 +132,7 @@ export function alertSamplingFacts(alert: Alert, sampling: AlertSamples | undefi
   ].filter(Boolean).join('\n\n');
 }
 
-export function alertChecks(alert: Alert, source: string, sampling: AlertSamples | undefined, knowledge?: Record<string, unknown>, compact=false) {
+export function alertChecks(alert: Alert, source: string, sampling: AlertSamples | undefined, knowledge?: Record<string, unknown>) {
   const action = sentence(label(alert.action));
   const history = sampling?.items.filter(item=>item.kind === 'history') ?? [];
   const primary = history.find(item=>item.metric === alert.metric);
@@ -159,11 +145,9 @@ export function alertChecks(alert: Alert, source: string, sampling: AlertSamples
   const firstStep = content.length<=160 ? sentence(label(content)) : '';
   const steps = [action ? `${action} [${source}]。` : '核对告警前后的当班运行记录，确认是否有工况切换。'];
   if (firstStep) {
-    if (!action && compact) steps.length=0;
-    const chapter=compact?'':'《'+label(relevant?.title)+'》 ';
-    steps.unshift(chapter+firstStep+' ['+knowledge?.evidenceId+']。');
+    steps.unshift('《'+label(relevant?.title)+'》 ['+knowledge?.evidenceId+'] '+firstStep+'。');
   }
-  if (primary && secondary && (!compact || !firstStep)) {
+  if (primary && secondary) {
     const metricName = (item: Record<string, unknown>) => label(item.title).split(' · ').at(-1);
     steps.push(`对照本机的${metricName(primary)}和${metricName(secondary)}曲线，检查两项读数是否同步变化 [${primary.evidenceId}][${secondary.evidenceId}]。`);
   }
@@ -174,7 +158,7 @@ export function alertChecks(alert: Alert, source: string, sampling: AlertSamples
   return {text,hasFirstStep:Boolean(firstStep)};
 }
 
-export function alertHypotheses(raw: string, evidence: Evidence[], limit:1|2=2) {
+export function alertHypotheses(raw: string, evidence: Evidence[]) {
   const usableIds = new Set(evidence.filter(item=>['query_metric_history','compare_metrics','search_knowledge'].includes(item.tool)
     && !['no_samples','restricted','unavailable'].includes(String(object(item.data).kind))).map(item=>item.id));
   let value: unknown;
@@ -193,7 +177,7 @@ export function alertHypotheses(raw: string, evidence: Evidence[], limit:1|2=2) 
     if (!reason || !action) return;
     lines.push(`- ${reason}。${action} ${[...new Set(sources)].map(id=>`[${id}]`).join('')}。`);
   }
-  return lines.length ? '**待验证的原因**\n\n'+lines.slice(0,limit).join('\n') : '';
+  return lines.length ? '**待验证的原因**\n\n'+lines.join('\n') : '';
 }
 
 // A question about what the previous incident proved needs the recorded

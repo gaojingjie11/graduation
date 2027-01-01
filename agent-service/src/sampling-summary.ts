@@ -1,5 +1,3 @@
-import {observed} from './condition-facts.js';
-import type {Reading} from './period-reader.js';
 import { minCorrelationSamples } from './industrial.js';
 import type { Evidence } from './store.js';
 
@@ -58,11 +56,6 @@ function describeComparison(data: Record<string, unknown>, redacted: boolean): s
   });
   if (redacted) channels.push(order.get(String(data.sequence)) ?? '');
   else {
-    const coverage=[object(data.left),object(data.right)].map(side=>object(side.coverage));
-    if (coverage.every(c=>number(c.missingMinutes) && c.missingMinutes>=0)) {
-      const missing=coverage.map(c=>Number((c.missingMinutes as number).toFixed(2)));
-      channels.push(coverage.every(c=>c.missingMinutes===0)?'两条曲线均无缺测':'两条曲线分别缺测 '+missing.join('、')+' 分钟');
-    }
     if (number(data.alignedSamples)) channels.push(`${data.alignedSamples} 个对齐采样点`);
     if (number(data.correlation)) channels.push(`相关系数 ${data.correlation}`);
     if (number(data.breachLeadMinutes) && data.breachLeadMinutes!==0) {
@@ -86,15 +79,6 @@ export function verifiedSamplingSummary(evidence: readonly Evidence[]): string |
       summary = describeComparison(data, false);
     } else if (data.kind === 'history') {
       summary = describeSeries(data);
-      if (number(data.threshold) && ['above','below'].includes(String(data.thresholdDirection)) &&
-          number(data.breachCount) && data.breachCount>0 && number(data.sampleCount) &&
-          data.breachCount<=data.sampleCount && number(data.lastValue)) {
-        const above=data.thresholdDirection==='above';
-        const over=above?data.lastValue>data.threshold:data.lastValue<data.threshold;
-        summary+='，'+(above?'上限':'下限')+' '+data.threshold+' '+label(data.unit)+
-          '，'+data.breachCount+' 点越限，末点'+(over?'仍越限':'在阈值内');
-        if (over && data.breachCount===1) summary+='，单点不能确定持续时长';
-      }
     }
     if (summary) items.push(`- ${label(item.title)} [${item.id}]：${summary}。`);
   }
@@ -217,20 +201,4 @@ export function directStatistics(question:string, evidence:Evidence[]) {
   const change=data.firstValue===data.lastValue ? '首末读数相同' : data.firstValue<data.lastValue ? '首末读数上升' : '首末读数下降';
   return label(item.title)+'的 '+data.sampleCount+' 个采样点中，'+change+'，由 '+data.firstValue+' '+unit+' 变为 '+data.lastValue+' '+unit+
     '，**最高值 '+data.maximum+' '+unit+'** ['+item.id+']。\n\n首次采到越限的时刻为 **'+time+'（UTC+8）** ['+item.id+']。';
-}
-
-// Only fill a missing reference limit when there is one cited measurement.
-// A threshold from another channel or a redacted receipt cannot be used.
-export function withBreachLimit(text:string,evidence:readonly Evidence[]) {
-  const series=evidence.filter(e=>e.actor==='data' && e.tool==='query_metric_history');
-  if (series.length!==1 || !/越限|超限|超标/u.test(text) || /上限|下限|阈值/u.test(text)) return text;
-  const [item]=series;
-  if (!/^E[1-9]\d*$/u.test(item.id) || !text.includes('['+item.id+']')) return text;
-  const row=item.data as Reading;
-  const state=row && observed(row);
-  if (!state?.n) return text;
-  const raw=text.replace(/\s/gu,'');
-  const measured=String(row.threshold)+row.unit;
-  if (raw.split(measured).slice(0,-1).some(prefix=>!/[\d.\-]$/u.test(prefix))) return text;
-  return text+'\n'+state.limit+' ['+item.id+']。';
 }

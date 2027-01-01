@@ -5,7 +5,6 @@ const toolLabels: Record<string, string> = {
   get_catalog: '授权设备目录',
   get_overview: '设备总览',
   query_platform_records: '业务记录查询',
-  query_period_history: '分时段采样查询',
   query_device_history: '历史采样查询',
   query_metric_history: '历史采样查询',
   query_alarms: '告警查询',
@@ -32,19 +31,6 @@ export function answerText(text: string, streaming = false) {
     .replace(internalTool, (_match, name: string) => toolLabels[name])
     .replace(/（(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)）/g, '')
     .replace(/(?:达到工具调用上限|工具调用达到上限|达到模型请求次数上限)/g, '本次查询未能完成');
-}
-
-// Expand the rate unit only for matching measured slopes, never unrelated quantities.
-export function formatMeasuredRate(text:string,evidence:readonly {data?:unknown}[]) {
-  if (!text.includes('斜率')) return text;
-  return text.replace(/(斜率(?:约为|约|为|是)?\s*([−+-]?\d+(?:\.\d+)?)\s*)(m\/s|rpm|°C|Pa|MPa|A|kN|m³\/h)(?:·h(?:⁻¹)?|\/h)(?=[，；。、：\s\[）)]|$)/gu,
-    (raw,prefix:string,value:string,unit:string)=>{
-      const matches=evidence.some(e=>{
-        const row=e.data as {kind:string;unit:string;redacted?:boolean;slopePerHour?:number};
-        return row?.kind==='history' && !row.redacted && row.unit===unit && row.slopePerHour===Number(value.replace('−','-'));
-      });
-      return matches?prefix+'('+unit+')/h':raw;
-    });
 }
 
 // Only turn standalone, verified reference groups into clickable citations.

@@ -4,7 +4,7 @@ import { conversationIntent, helpAnswer } from '../src/assistant-help.js';
 import { completionIssues, runTask } from '../src/runtime.js';
 import { agentDisplayText, formatEvidenceReferences } from '../src/answer-text.js';
 import { quickLookup, accessRequestsSummary } from '../src/quick-lookup.js';
-import { priorReadDevice, repeatRead, scopedHistory, selectContext } from '../src/turn-plan.js';
+import { repeatRead, scopedHistory, selectContext } from '../src/turn-plan.js';
 import { referencedTurns, recallMemory } from '../src/memory.js';
 import type { Task, TaskStore } from '../src/store.js';
 import type { Config } from '../src/config.js';
@@ -112,20 +112,12 @@ test('questions asked in the session come from the scoped prompt history, not mo
   const task = {...turn(6,prompt,''),evidence:[],status:'running' as const};
   const questions = ['你可以做什么呢？','你可以做什么呢？','我能分析哪些设备？','有哪些待审批的协查申请？','最近系统有什么警告的呢'];
   const store = {save:async()=>{},previousQuestions:async(id:string,owner:string,tag:string,before:number)=>{
-    assert.deepEqual([id,owner,tag],['case','admin','scope']);
-    if(before===2) return {total:1,questions:[{turn:1,question:questions[0],total:1}]};
-    assert.equal(before,6);
+    assert.deepEqual([id,owner,tag,before],['case','admin','scope',6]);
     return {total:5,questions:questions.map((question,i)=>({turn:i+1,question,total:5}))};
   }} as TaskStore;
   await runTask(task,'',{} as Config,store,new AbortController().signal,undefined,{history:[turn(5,questions[4])],accessTag:'scope'});
   assert.equal(task.status,'completed',task.error);
   questions.forEach((q,i)=>assert.ok(task.result.includes('第 '+(i+1)+' 轮 · '+q)));
-  const first={...turn(34,'我第一次问的你什么？',''),evidence:[],status:'running' as const};
-  await runTask(first,'',{} as Config,store,new AbortController().signal,undefined,{history:[turn(33,questions[4])],accessTag:'scope'});
-  assert.equal(first.status,'completed',first.error);
-  assert.match(first.result,/第 1 轮 · 你可以做什么/);
-  assert.doesNotMatch(first.result,/第 2 轮/);
-  assert.equal(first.modelRequests,undefined);
   assert.equal(task.modelRequests,undefined);
 });
 
@@ -251,27 +243,4 @@ test('feedback limits require a device-specific procedure and a matching past re
 test('tool call markup with a real evidence id still fails answer validation',()=>{
   const issues=completionIssues(turn(1,'核对采样'),'<tool_call> {"id":"E1"}');
   assert.ok(issues.some(issue=>issue.includes('工具调用标记')));
-});
-
-test('follow-up reads carry a unique subject or window and drop stale, ambiguous or switched topics',()=>{
-  const old=turn(1,'RHF-01 这周的炉温','');
-  old.evidence[0].data={kind:'history',deviceCode:'RHF-01',metric:'temperature',
-    coverage:{requestedFrom:'2026-12-01T00:00:00Z',requestedTo:'2026-12-08T00:00:00Z'}};
-  const next=turn(2,'它的手册怎么说？','');
-  assert.equal(priorReadDevice(next,old),'RHF-01');
-  assert.equal(priorReadDevice({...next,turn:3},old),undefined);
-  assert.equal(priorReadDevice({...next,prompt:'换个话题，看看它的手册'},old),undefined);
-  assert.equal(priorReadDevice(next,{...old,owner:'other'}),undefined);
-  assert.equal(priorReadDevice(next,{...old,evidence:[...old.evidence,...turn(1,'另一台','IDF-01').evidence]}),undefined);
-  assert.deepEqual(repeatRead({...next,prompt:'那昨天呢？'},old),{kind:'repeat_trend',deviceCode:'RHF-01',metric:'temperature'});
-  assert.equal(repeatRead({...next,prompt:'再帮我建个工单'},old),undefined);
-  const orders=turn(1,'查工单','');
-  orders.evidence[0].tool='query_platform_records';
-  orders.evidence[0].actor='coordinator';
-  const record={deviceCode:'RHF-01',id:'WO-101'};
-  orders.evidence[0].data={recordType:'workorders',records:[record]};
-  const status=turn(2,'这张工单处理完了吗？','');
-  assert.deepEqual(repeatRead(status,orders),{kind:'order_detail',deviceCode:'RHF-01',workorderId:'WO-101'});
-  orders.evidence[0].data={recordType:'workorders',records:[record],hasMore:true};
-  assert.equal(repeatRead(status,orders)?.kind,'clarify_order');
 });

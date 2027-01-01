@@ -3,7 +3,7 @@ import { conversationContext, describeTurn, SHORT_TERM_TURNS } from './context.j
 
 export interface ConversationMemory { version: 1; throughTurn: number; summary: string; evidence: Evidence[]; sourceTurns: number; updatedAt: string }
 export interface ArchiveIndex { count: number; firstTurn: number; lastTurn: number; deviceCodes: string[]; pending: number }
-export interface ContextSeed { history: Task[]; sourceLists?:Task[];sourceReads?:Task[]; memory?: ConversationMemory; archive?: ArchiveIndex; accessTag?: string }
+export interface ContextSeed { history: Task[]; memory?: ConversationMemory; archive?: ArchiveIndex; accessTag?: string }
 export interface MemoryTurn { turn: number; question: string; deviceCodes: string[]; evidenceIds: string[] }
 export interface MemoryFilter { query?: string; turns?: number[] }
 export const SUMMARY_BATCH = 4;

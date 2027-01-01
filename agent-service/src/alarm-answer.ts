@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { deviceMentions, explicitlyUsesPriorEvidence, requestedWindow } from './evidence-policy.js';
 import { type AlarmPlan, matchesAlarmFilter as selected } from './alarm-plan.js';
 import type { Alert } from './industrial.js';
@@ -23,22 +22,8 @@ function completeRows(data:Receipt): data is Receipt & {alerts:Alert[]} {
     (data.stats?.totalCount === undefined || data.stats.totalCount === data.alerts.length);
 }
 
-export type AlarmPage = {offset:number;limit:3|20;revision:string};
-
-// Use the same ordered, filtered rows for the visible list and its follow-ups.
-// Hash only displayed incident fields, so JSONB object key order is irrelevant.
-export function alarmList(alerts:Alert[],filter?:AlarmPlan['filter']) {
-  const priority = (a:Alert) => Number(a.severity==='critical');
-  const rows=alerts.filter(row=>selected(row,filter)).sort((a,b)=>
-    (filter==='pending' ? priority(b)-priority(a) : 0) || ms(b.occurredAt)-ms(a.occurredAt));
-  const fields=rows.map(r=>[r.id,r.deviceCode,r.deviceName,r.occurredAt,r.title,r.severity,r.dispositionStatus]);
-  const revision=createHash('sha256').update(JSON.stringify(fields)).digest('hex');
-  return {rows,revision};
-}
-
 // Render from the full authorized receipt, never the list shortened for the model.
-export function alarmAnswer(data:Record<string,unknown>, plan:AlarmPlan, detailed=false,
-    navigation?:{target?:AlarmPage;onPage:(page:AlarmPage)=>void}):string {
+export function alarmAnswer(data:Record<string,unknown>, plan:AlarmPlan):string {
   const receipt = data as Receipt;
   const {deviceCode,filter} = plan;
   const from = ms(receipt.from), to = ms(receipt.to);
@@ -62,11 +47,7 @@ export function alarmAnswer(data:Record<string,unknown>, plan:AlarmPlan, detaile
     ? '\n\n授权数据范围为 '+stamp(start)+' 至 '+stamp(end)+'，范围外的告警无法核实。' : '';
   const count = receipt.alerts.length;
   if (!count) return scope+'，授权范围内没有告警（0 条） '+ref+'。'+coverage;
-  const {rows,revision}=alarmList(receipt.alerts,filter);
-  const target=navigation?.target;
-  const changed=target && target.revision!==revision;
-  const limit=target?.limit ?? (detailed ? 20 : 3);
-  const offset=target && !changed ? target.offset : 0;
+  const rows = receipt.alerts.filter(row=>selected(row,filter));
   if (filter && !rows.length) {
     const result = filter==='pending' ? count+' 条告警均已关闭'
       : '共 '+count+' 条告警，其中'+categories[filter]+' 0 条';
@@ -80,7 +61,7 @@ export function alarmAnswer(data:Record<string,unknown>, plan:AlarmPlan, detaile
   const total = filter ? '共 '+count+' 条告警，'+(filter==='pending' ? status : '其中'+categories[filter]+' '+n+' 条')
     : pending>0 && pending<n ? '共 '+count+' 条告警，'+status : status;
   const lines = [scope+'，**'+total+'** '+ref+'。'];
-  if (!offset && (plan.summary || n>5)) {
+  if (plan.summary || n>5) {
     const devices = new Map<string,number>();
     for (const row of rows) devices.set(row.deviceCode,(devices.get(row.deviceCode) ?? 0)+1);
     const byDevice = [...devices].sort((a,b)=>b[1]-a[1]).map(([code,num])=>plain(code)+' '+num+' 条');
@@ -93,21 +74,15 @@ export function alarmAnswer(data:Record<string,unknown>, plan:AlarmPlan, detaile
       (devices.size>1 || !deviceCode ? '按设备统计，'+byDevice.join('、')+'。' : ''));
   }
 
-  if (changed) lines.unshift('告警列表有变化，已从第一页重新显示。');
-  const numbered=!!navigation && n>1;
-  if (navigation) navigation.onPage({offset,limit,revision});
-  if (n>limit) {
-    const order=filter==='pending' ? '优先列出严重告警，' : '按时间从新到旧，';
-    const hint=numbered && offset+limit<n ? '回复“下一页”继续。' : '';
-    const last=Math.min(offset+limit,n);
-    const positions=last===offset+1 ? String(last) : (offset+1)+' 至 '+last;
-    lines.push((offset ? '第 '+positions+' 条。' : order+'以下展示前 '+limit+' 条。')+hint);
-  }
-  lines.push(rows.slice(offset,offset+limit).map((row,i)=>{
+  const limit = plan.summary ? 3 : 20;
+  const priority = (a:Alert) => Number(a.severity==='critical');
+  rows.sort((a,b)=>(filter==='pending' ? priority(b)-priority(a) : 0) || ms(b.occurredAt)-ms(a.occurredAt));
+  if (n>limit) lines.push((filter==='pending' ? '优先列出严重告警，' : '按时间从新到旧，')+'以下展示前 '+limit+' 条。');
+  lines.push(rows.slice(0,limit).map(row=>{
     const level = row.severity==='critical' || row.severity==='warning' ? names[row.severity] : undefined;
     const state = row.dispositionStatus==='resolved' ? '已关闭' : row.dispositionStatus==='investigating' ? '待处理（排查中）' : '待处理';
     const title = [plain(row.deviceName),plain(row.deviceCode),plain(row.title)].filter(Boolean).join(' · ');
-    return '- '+(numbered ? '第 '+(offset+i+1)+' 条 · ' : '')+[stamp(ms(row.occurredAt)),title,level,state].filter(Boolean).join(' · ');
+    return '- '+[stamp(ms(row.occurredAt)),title,level,state].filter(Boolean).join(' · ');
   }).join('\n'));
   return lines.join('\n\n')+coverage;
 }
@@ -133,7 +108,7 @@ function claimFilters(part:string):Filter[] {
   return result;
 }
 
-export function parseCount(value:string) {
+function parseCount(value:string) {
   if (/^\d+$/u.test(value)) return Number(value);
   const digits = '零一二三四五六七八九';
   const [tens,ones] = value.replace('两','二').split('十');

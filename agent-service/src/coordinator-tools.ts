@@ -1,5 +1,3 @@
-import {recordWindow} from './business-context.js';
-import type {BusinessStep} from './business-plan.js';
 import { Type } from 'typebox';
 import type { IndustrialClient, Device } from './industrial.js';
 import { metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
@@ -44,8 +42,7 @@ export function recallMemoryTool(recall:(filter:MemoryFilter)=>Promise<unknown>)
 
 export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Device[]>,
   onProposal:(id:string)=>void, onNavigation:(card:NavigationCard)=>void,
-  catalog:()=>ReturnType<IndustrialClient['catalog']> = () => api.catalog(),
-  scope: { workorderId?: string; requester?: string; pendingOnly?:boolean; steps?:BusinessStep[]; listLimit?:number } = {}) {
+  catalog:()=>ReturnType<IndustrialClient['catalog']> = () => api.catalog()) {
   const delivered = new Set<string>();
   return [
     defineTool('get_catalog','读取授权目录','获取可分析设备、指标、回放边界及可申请的分组与角色组合。申请目录只用于填写协查提案。',
@@ -58,17 +55,11 @@ export function coordinatorTools(api:IndustrialClient, devices:()=>Promise<Devic
         deviceCode:Type.Optional(workstationCode)},strict),
       async ({kind,deviceCode})=>{
         const authorized = await api.records(kind, deviceCode);
-        // Apply the trusted route's constraints before limiting model-visible rows.
-        const records = authorized.filter(record =>
-          (!deviceCode || record.deviceCode === deviceCode) &&
-          (kind !== 'workorders' || !scope.workorderId || record.id === scope.workorderId) &&
-          (kind !== 'access_requests' || !scope.requester || record.requester === scope.requester) &&
-          (kind !== 'access_requests' || !scope.pendingOnly || record.status === 'pending'));
-        const step=scope.steps?.find(s=>s.kind===kind && s.deviceCode===deviceCode);
-        const page=scope.listLimit ? recordWindow(records,step ?? {kind,deviceCode},step?.page?.limit ?? scope.listLimit)
-          : {records:records.slice(0,8),hasMore:records.length>8};
+        const records = deviceCode ? authorized.filter(record => record.deviceCode === deviceCode) : authorized;
+        const recent = records.slice(0, 8);
         return {kind:'platform_records',recordType:kind,title:'平台业务记录',source:'业务网关',
-          summary:`返回 ${page.records.length} 条授权记录`,...(deviceCode ? {deviceCode} : {}),...page};
+          summary:`返回 ${recent.length} 条授权记录`,...(deviceCode ? {deviceCode} : {}),
+          records:recent,hasMore:records.length > recent.length};
       }),
     defineTool('propose_action','生成待确认动作','仅生成待用户确认的动作，只有用户会话可以执行。完成工单需记录用户提供的实际处理结果。',
       action,async ({actionType,payload})=>{

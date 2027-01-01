@@ -215,16 +215,14 @@ test('semantic routes reuse existing scoped query tools without a planner round 
   const config: Config = {port:8093,postgres:{},industrialApiBaseUrl:origin+'/api',
     mainModel:main,workerModel:main,intentModel:{...main,model:'intent-fixture'},availableModels:[]};
   const store = {save:async()=>{}} as TaskStore;
-  async function run(prompt: string, route: SemanticRoute, allowed = all, expectedModels = ['intent-fixture'], history:Task[] = []) {
+  async function run(prompt: string, route: SemanticRoute, allowed = all, expectedModels = ['intent-fixture']) {
     queries.length=0; models.length=0; currentRoute=route; userDevices=allowed;
     const task: Task = {id:'semantic-fixture',owner:'viewer',deviceCode:'',model:main.model,prompt,status:'running',
       createdAt:'',updatedAt:'',result:'',error:'',evidence:[],events:[],usage:{input:0,output:0}};
-    task.turn=history.length+1;
-    task.conversationId='semantic-test';
-    await runTask(task,'Bearer test',config,store,new AbortController().signal,undefined,{history});
+    await runTask(task,'Bearer test',config,store,new AbortController().signal);
     assert.equal(task.status,'completed',task.error);
     assert.deepEqual(models,expectedModels);
-    assert.equal(task.model,expectedModels.at(-1) ?? main.model);
+    assert.equal(task.model,expectedModels.at(-1));
     assert.deepEqual(task.proposals ?? [],[]);
     return task;
   }
@@ -237,21 +235,6 @@ test('semantic routes reuse existing scoped query tools without a planner round 
   const orders = await run('一号引风机那边有没检修单子',makeRoute('workorders',['一号引风机']));
   assert.match(orders.result,/WO-01/);
   assert.deepEqual(queries,['orders:IDF-01']);
-
-  const manual = await run('它按手册该怎么点检？',makeRoute('knowledge',[],[],{focus:'现场SOP'}),all,['intent-fixture'],[orders]);
-  assert.deepEqual(queries,['knowledge:IDF-01']);
-  assert.deepEqual(manual.context?.selectedTurns,[1]);
-  const scopedOrders = await run('它最近有没有检修单子？',makeRoute('workorders'),all,['intent-fixture'],[orders]);
-  assert.deepEqual(queries,['orders:IDF-01']);
-  assert.match(scopedOrders.result,/WO-01/);
-  const oneFan = await run('一号引风机这十天的转速走势',makeRoute('trend',['一号引风机'],['rpm']));
-  const switched = await run('换成二号风机呢？',makeRoute('trend'),all,[],[oneFan]);
-  assert.deepEqual(queries.filter(q=>q.startsWith('history:')),['history:IDF-02']);
-  assert.deepEqual(switched.context?.selectedTurns,[1]);
-  assert.match(switched.result,/2026-11-28 09:00/);
-  const incompatible = await run('换成精轧呢？',makeRoute('trend'),all,[],[oneFan]);
-  assert.equal(incompatible.outcome,'clarification');
-  assert.deepEqual(queries,[]);
 
   assert.match((await run('交接班最近说了些啥',makeRoute('notices'))).result,/早班交接/);
   assert.deepEqual(queries,['notices']);

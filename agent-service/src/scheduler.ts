@@ -1,11 +1,9 @@
-import type {Branch,ConditionalRead} from './conditional-read.js';
-import type { TurnGoal, Delivery } from './turn-delivery.js';
 import {requestedWindow} from './evidence-policy.js';
 import type {Device} from './industrial.js';
 import {reasoningProfiles} from './reasoning.js';
 import type {Actor, Task, TaskEvent} from './store.js';
 import type {TaskRoute} from './task-routing.js';
-import type { ProposalAction, ProposalPolicy } from './write-intent.js';
+import {proposalPolicy, type ProposalAction, type ProposalPolicy} from './write-intent.js';
 
 export {proposalPolicy, type ProposalAction, type ProposalPolicy} from './write-intent.js';
 
@@ -20,22 +18,6 @@ export interface ExecutionTrace {
   version:1;
   route:TaskRoute['kind'];
   semantic?:string;
-  goals?:TurnGoal[];
-  missingGoals?:TurnGoal[];
-  deliveries?:Delivery[];
-  queryStopped?:true;
-  querySteps?:import('./record-query.js').QueryStep[];
-  businessSteps?:import('./business-plan.js').BusinessStep[];
-  composition?:{source:'unavailable'|'latest'|'records'|'switch'|'linked'|'clarify';turn?:number;attempts:number};
-  spoken?:'verified'|'uncertain';
-  processPlan?:Omit<import('./process-plan.js').ProcessPlan,'kind'|'follow'|'selectedId'>;
-  processReview?:import('./process-reader.js').ProcessTrace;
-  period?:Omit<import('./period-plan.js').PeriodPlan,'kind'|'follow'|'selectedId'>;
-  periodReview?:import('./period-reader.js').ReviewTrace;
-  condition?:Pick<ConditionalRead,'filter'|'orders'|'manual'>;
-  branches?:Branch[];
-  readPlan?:import('./read-planner.js').ReadTrace;
-  answerReview?:import('./answer-review.js').AnswerReview;
   writeGate?:'allow'|'deny'|'fallback'|'preset';
   action?:Operation;
   deadline:number;
@@ -71,7 +53,6 @@ export function matchesProposal(task:Task, policy:ProposalPolicy | undefined, ac
     return payload.content===policy.content && !payload.groupId && payload.deviceCode===policy.device;
   }
   if (policy.action==='create_workorder') {
-    if (policy.priority && payload.priority!==policy.priority) return false;
     if (policy.summary && policy.summary!==payload.summary) return false;
     if (policy.alertId && task.alertId && policy.alertId!==task.alertId) return false;
     return payload.alertId === (policy.alertId ?? task.alertId ?? undefined);
@@ -83,23 +64,18 @@ export class TaskScheduler {
   readonly trace:ExecutionTrace;
   readonly deadline:number;
   private readonly epoch?:number;
-  private readonly readOnly:boolean;
-  private granted?:ProposalPolicy;
-  get proposal(){return this.granted}
-  constructor(task:Task, route:TaskRoute['kind'], deadline:number, private readonly signal:AbortSignal, resume?:Task,
-      plan?:{readOnly:boolean;action?:ProposalAction}) {
+  proposal:ProposalPolicy | undefined;
+  constructor(task:Task, route:TaskRoute['kind'], deadline:number, private readonly signal:AbortSignal, resume?:Task) {
     this.epoch=task.leaseEpoch;
     const previous=resume?.execution;
     this.deadline=Math.min(previous?.deadline ?? deadline,deadline);
-    // Mark potential writes for checkpoint recovery, but give no tool a
-    // capability until the current turn explicitly passes the write gate.
-    this.readOnly=Boolean(resume || task.resumeOnly || task.benchmarkScheme || plan?.readOnly);
+    this.proposal=resume ? undefined : proposalPolicy(task);
     const profile=reasoningProfiles[task.reasoningLevel ?? 'medium'];
     const used=previous?.used ?? {models:0,tools:0,delegations:0,repairs:0};
     const limit:Budget={models:profile.requests,tools:profile.toolCalls,delegations:8,repairs:1};
     if (previous) for (const key of Object.keys(limit) as (keyof Budget)[]) limit[key]=Math.min(limit[key],previous.limit[key]);
     this.trace=task.execution={
-      version:1,route,deadline:this.deadline,action:this.readOnly ? undefined : plan?.action,limit,
+      version:1,route,deadline:this.deadline,action:this.proposal?.action,limit,
       used:{...used,models:Math.max(used.models,task.modelRequests?.total??0)},
       models:(previous?.models??[]).map(m=>({...m,status:m.status==='running'?'interrupted':m.status})),
       // Receipt IDs are local to one run. Retain costs and outcomes across attempts.
@@ -108,9 +84,9 @@ export class TaskScheduler {
     };
   }
   setProposal(policy:ProposalPolicy | undefined, gate:'allow'|'deny'|'fallback'|'preset') {
-    this.granted=this.readOnly || gate==='deny' ? undefined : policy;
-    this.trace.action=this.granted?.action;
-    this.trace.writeGate=this.readOnly ? 'deny' : gate;
+    this.proposal=policy;
+    this.trace.action=policy?.action;
+    this.trace.writeGate=gate;
   }
   get remainingRequests(){return this.trace.limit.models-this.trace.used.models}
   get toolsAvailable(){return this.trace.used.tools<this.trace.limit.tools}
