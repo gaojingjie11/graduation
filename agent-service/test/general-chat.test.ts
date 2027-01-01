@@ -17,6 +17,8 @@ test('ordinary chat accepts explanations and rejects identifiable operational qu
   for (const prompt of [
     'IDF-01 最近的转速如何？',
     '最近有什么告警？',
+    '一号炉 2026-11-01 的告警',
+    '查一下 RHF-01 炉温，顺便帮我建个工单',
     '帮我查一下 RHF-02 的工单',
     '帮我创建一个检修工单',
   ]) {
@@ -35,6 +37,11 @@ test('general chat is isolated from the scope of previously authorized analysis'
 });
 
 test('independent conceptual questions stay tool-free without swallowing attached or mixed requests', () => {
+  for (const prompt of ['你好，你是什么', '你是什么', '你是什么助手？', '你是啥', '你好，你是什么，能帮我做什么？']) {
+    assert.equal(conversationIntent(task(prompt)), 'capabilities', prompt);
+    assert.equal(requestsProtectedData(task(prompt)), false, prompt);
+  }
+  assert.equal(conversationIntent(task('你好，你是什么，帮我查一下 RHF-01 温度')), undefined);
   for (const prompt of ['通俗解释一下什么是温度传感器，不查平台数据。','不要查询设备数据，简单说说烟气引风机有什么作用？','请解释一下热电偶的工作原理']) {
     assert.equal(conversationIntent(task(prompt)), 'concept', prompt);
     assert.equal(requestsProtectedData(task(prompt)), false, prompt);

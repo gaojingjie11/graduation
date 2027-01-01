@@ -36,6 +36,8 @@ export interface AlertReference {
   deviceCode: string;
   title?: string;
   occurredMinute?: number;
+  statusOnly?:true;
+  occurredAt?:string;
   alertId?: string;
 }
 
@@ -83,7 +85,7 @@ export function alertStatusSummary(alert: Alert, lastSample: string, reference: 
 export function referencedAlert(results: unknown, ref: NonNullable<ReturnType<typeof alertReference>>) {
   if (!Array.isArray(results)) return;
   const matches = (results as Alert[]).filter(alert => ref.occurredMinute === undefined
-    ? ref.alertId === alert.id
+    ? ref.alertId === alert.id && (!ref.occurredAt || (ref.occurredAt===alert.occurredAt && ref.title===alert.title && ref.deviceCode===alert.deviceCode))
     : alert.deviceCode === ref.deviceCode && (!ref.alertId || alert.id === ref.alertId) &&
       alert.title === ref.title && Math.floor(Date.parse(alert.occurredAt) / minute) * minute === ref.occurredMinute);
   if (matches.length === 1) return matches[0];
@@ -93,14 +95,45 @@ const adviceQuestion = /^(?:那[，,]?|所以[，,]?)?(?:你觉得)?(?:接下来
 
 // A list can supply a single incident only when its displayed filter is unambiguous.
 export function singleListedAlarm(previous:Task) {
-  if (previous.outcome === 'clarification' || previous.outcome === 'denied' ||
-      previous.evidence.some(e=>!['get_catalog','query_alarms'].includes(e.tool))) return;
+  if (previous.outcome && previous.outcome !== 'complete') return;
   const reads=previous.evidence.filter(e=>e.tool==='query_alarms' && e.actor==='data');
   if (reads.length!==1) return;
   const data=reads[0].data as {alerts?:Alert[];filter?:AlarmPlan['filter'];alertsTruncated?:boolean;stats?:{totalCount:number}};
-  if (!data?.alerts || data.alertsTruncated || (data.stats && data.stats.totalCount!==data.alerts.length)) return;
+  if (!Array.isArray(data?.alerts) || data.alertsTruncated || (data.stats && data.stats.totalCount!==data.alerts.length)) return;
   const rows=data.alerts.filter(row=>matchesAlarmFilter(row,data.filter));
-  if (rows.length===1 && /^[A-Za-z0-9_-]{1,80}$/u.test(rows[0].id)) return rows[0];
+  if (rows.length !== 1 || !rows[0].id || !/^[A-Za-z0-9_-]{1,80}$/u.test(rows[0].id)) return;
+  const alert = rows[0];
+  // A linked-order check keeps the same incident. General device workorders
+  // or additional measurements introduce a second possible subject.
+  for (const item of previous.evidence) {
+    if (item === reads[0] || item.tool === 'get_catalog') continue;
+    const record = item.data as {recordType?:string; deviceCode?:string; alertId?:string};
+    if (item.tool !== 'query_platform_records' || item.actor !== 'coordinator' ||
+        record?.recordType !== 'workorders' || record.alertId !== alert.id || record.deviceCode !== alert.deviceCode) return;
+  }
+  return alert;
+}
+
+export type AlarmContext =
+  | { kind: 'none' }
+  | { kind: 'unresolved'; turn: number }
+  | { kind: 'single'; turn: number; alert: Alert };
+
+// Rebuild from the scoped evidence on each turn. Never persist a second,
+// potentially stale copy of the user's last selected incident.
+export function previousAlarm(task: Task, previous?: Task): AlarmContext {
+  if (!previous?.turn || task.turn !== previous.turn + 1 || previous.status !== 'completed' ||
+      previous.owner !== task.owner || previous.conversationId !== task.conversationId ||
+      task.alertId || task.resumeOnly || task.benchmarkScheme || previous.benchmarkScheme ||
+      task.prompt.includes('【工况') ||
+      !previous.evidence.some(item => item.actor === 'data' && item.tool === 'query_alarms')) {
+    return {kind:'none'};
+  }
+  const alert = singleListedAlarm(previous);
+  if (!alert || (task.deviceCode && task.deviceCode !== alert.deviceCode)) {
+    return {kind:'unresolved', turn:previous.turn};
+  }
+  return {kind:'single', turn:previous.turn, alert};
 }
 
 export function alertAdviceReference(task: Task, previous?: Task): AlertReference | undefined {

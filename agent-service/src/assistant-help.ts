@@ -3,6 +3,16 @@ import type { Task } from './store.js';
 export type ConversationIntent = 'hello' | 'thanks' | 'capabilities' | 'apply' | 'approval' |
   'accounts' | 'audit' | 'keys' | 'concept' | 'writing' | 'question_history';
 
+export function asksFirstQuestion(prompt: string) {
+  const question = prompt.replace(/\s/gu,'').replace(/[？?。！!]+$/u,'');
+  return /^(?:请问|你还记得)?我(?:第一次|最开始|最早|第一轮)(?:问(?:了|的|过)?你?的?(?:问题)?|提的?问题)是?(?:什么|啥)[吗呢]?$/u.test(question);
+}
+
+const identityPhrase = /你是谁|你是什么(?:东西|助手|系统|平台|工具|模型|AI|人工智能)?|你是啥|你是干嘛的|你叫(?:什么|啥)(?:名字)?|你(?:主要)?负责(?:什么|啥)|你有什么本事|(?:能不能|能|可以|能否)?(?:简单)?(?:介绍(?:一下|下)?你自己|做个自我介绍)/iu;
+const identity = new RegExp('^(?:' + identityPhrase.source + ')[呢吗啊呀]?$','iu');
+const identityPrefix = new RegExp('^(?:' + identityPhrase.source + ')[，,？?。]+','iu');
+const capabilityQuestion = /^(?:你有什么用|(?:你|这个助手|这个平台|你们)?(?:都|主要)?(?:能|可以|会)(?:帮(?:助)?我)?(?:做|干|提供|处理|回答)?(?:些|点)?(?:什么|啥|哪些)(?:事[情]?|工作|问题|帮助|服务|功能)?|(?:你|平台|系统|这个平台|这个系统)(?:都)?有(?:什么|哪些|啥)功能|有什么功能|(?:你的)?功能介绍)[呢吗啊呀]?$/iu;
+
 // Only self-contained help requests qualify. Never strip trailing business clauses.
 const asking = /^(?:那(?:么)?[，,]?)?(?:我|我们)?(?:都|还|一般|大概)?(?:可以|能|能够|能不能|可不可以|适合|应该|该)(?:(?:向|跟|找|给|对)你)?(?:提问|咨询|问)(?:你)?(?:些|点)?(?:什么|哪些|啥|哪类|哪方面)(?:方面|类型|种类)?的?(?:问题|事情|内容|东西)?[呢呀啊吗]?[？?]?$/u;
 const usage = /^(?:(?:我|新手)?(?:该|要|可以|应该)?(?:怎么|如何)(?:使用|用)(?:你|这个助手|这个平台|这个系统)|(?:你|这个助手|这个平台|这个系统)(?:怎么|如何)(?:用|使用)|你是(?:做|干)(?:什么|啥)的|你(?:都)?能帮我什么忙|(?:简单)?(?:介绍|说说)(?:一下)?你的(?:功能|能力|用途))[呢吗呀啊]?$/u;
@@ -16,14 +26,15 @@ export function conversationIntent(task: Pick<Task,'prompt'|'deviceCode'|'alertI
   if (!task.deviceCode && /^(?:请|麻烦)?(?:你)?(?:帮我)?(?:翻译|改写|润色|校对|精简)(?:一下)?(?:以下|这段|下面的)?(?:文字|文本|句子|内容)?[：:]\s*\S/u.test(task.prompt.trim()) &&
       !/然后|顺便|同时|再帮|并(?:查|发|创建|提交)/u.test(task.prompt)) return 'writing';
   if (task.prompt.length > 120) return;
+  if (asksFirstQuestion(task.prompt)) return 'question_history';
   const text = task.prompt.trim().replace(/[\s。？！!?.，,~～]+$/u, '').replace(/\s+/gu, '');
   if (/^(?:你好[啊呀]?|您好|在吗|嗨|哈喽|早上好|晚上好|hi|hello)$/iu.test(text)) return 'hello';
   if (/^(?:谢谢你?|谢啦|多谢|辛苦了|明白了|好的|收到|thanks)$/iu.test(text)) return 'thanks';
   const question = text.replace(/^(?:你好|您好|嗨)[，,！!]?/u, '').replace(/^(?:请问|请|麻烦)[，,]?/u, '');
   if (/^(?:(?:在)?(?:这[段个]会话|这段对话|本次会话)(?:里|中)?)?我(?:之前|前面|刚才|都|对|还|曾经){0,3}(?:(?:向|跟|对)你)?(?:问过|问了|问)(?:你)?(?:些|过|了)?(?:什么|啥|哪些)(?:问题|东西)?(?:呢|吗)?(?:[，,。？?]你还记得吗)?$|^(?:请|帮我)?(?:列一下|列出|回顾|看看|复述)(?:我)?(?:之前|前面|在这[段个]会话里)?(?:问过|问了)的?(?:问题|什么)$/u.test(question)) return 'question_history';
-  const intro = question.replace(/^你是谁[，,？?。]+/u, '');
-  if (/^(?:你是谁|你有什么用|(?:简单)?介绍(?:一下|下)?你自己|(?:你|这个助手|这个平台|你们)?(?:都|主要)?(?:能|可以|会)(?:帮(?:助)?我)?(?:做|干|提供|处理|回答)?(?:些|点)?(?:什么|啥|哪些)(?:事[情]?|工作|问题|帮助|服务|功能)?|(?:你|平台|系统|这个平台|这个系统)(?:都)?有(?:什么|哪些|啥)功能|有什么功能|(?:你的)?功能介绍)[呢吗啊呀]?$/u.test(intro)) return 'capabilities';
-  if (asking.test(intro) || usage.test(intro) || examples.test(intro)) return 'capabilities';
+  const intro = question.replace(identityPrefix, '');
+  if (identity.test(question) || capabilityQuestion.test(intro) ||
+      asking.test(intro) || usage.test(intro) || examples.test(intro)) return 'capabilities';
   const guide = question.replace(/^(?:那(?:么)?[，,]?)?(?:我)?(?:应该|该|要|可以)?/u,'').replace(/[呢呀啊]$/u,'');
   if (/^(?:如何|怎么|在哪[里儿]?)(?:申请|开通)(?:设备|协查|查看设备|跨组协查)(?:数据)?权限$|^(?:如何|怎么|在哪[里儿]?)(?:发起|提交)?协查申请$|^设备权限(?:应该|该)?(?:如何|怎么|在哪[里儿]?)申请$/u.test(guide)) return 'apply';
   if (/^(?:谁(?:可以|能|有权|负责)|我(?:可以|能|有权)|(?:怎么|如何|在哪[里儿]?))(?:审批|批准|审核)(?:协查|权限)(?:申请)?[吗呢]?$|^协查申请(?:由谁|谁来|在哪[里儿]?)(?:审批|审核)$/u.test(question)) return 'approval';
@@ -53,18 +64,16 @@ export function helpAnswer(intent: Exclude<ConversationIntent, 'concept' | 'writ
     case 'hello': return '你好，我是热轧智维助手。你想了解什么？';
     case 'thanks': return '好的，随时可以继续问我。';
     case 'capabilities': {
-      if (!analysis) return '我可以解释热轧工艺、设备原理，也能帮你整理文字。查询设备数据前，请先在「运维协同 → 协查申请」申请权限。';
-      const prompts = ['「我能分析哪些设备？」'];
-      if (permissions.includes('alarms.read')) prompts.push('「最近有哪些告警？」');
-      if (permissions.includes('workorder.read')) prompts.push('「最近有哪些检修工单？」');
-      if (manage) prompts.push('「有哪些待审批的协查申请？」');
+      if (!analysis) return '我是热轧智维助手，可以解释热轧工艺、设备原理，也能帮你整理文字。查询设备数据前，请先在「运维协同 → 协查申请」申请权限。';
       const examples = ['解释设备原理'];
       if (permissions.includes('telemetry.read')) examples.push('对比采样趋势');
-      if (permissions.includes('alarms.read')) examples.push('核对告警并整理排查建议');
-      if (permissions.includes('workorder.read')) examples.push('核对检修工单');
-      if (manage) examples.push('查看待审批的协查申请');
-      return '我是热轧智维助手，可以帮你' + examples.join('、') + '。具体能查哪些数据，取决于每台设备的授权。\n\n' +
-        '可以直接问我' + prompts.join('、') + '。';
+      if (permissions.includes('alarms.read')) examples.push('查告警');
+      if (permissions.some(value=>value.startsWith('knowledge.'))) examples.push('查规程');
+      if (permissions.includes('workorder.manage')) examples.push('查工单和起草待确认工单');
+      else if (permissions.includes('workorder.read')) examples.push('查检修工单');
+      if (permissions.includes('notice.read')) examples.push('整理班次通报');
+      if (manage) examples.push('查待审批的协查申请');
+      return '我是热轧智维助手，可以按你的权限' + examples.join('、') + '。你可以问我「我能分析哪些设备？」';
     }
     case 'apply': return permissions.includes('access.request') || permissions.includes('access.request.self') || manage
       ? '进入「运维协同 → 协查申请 → 发起协查申请」，选择设备或设备组、所需角色，填写原因并提交。管理员批准后生效。'

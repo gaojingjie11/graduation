@@ -3,7 +3,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static, type TSchema } from 'typebox';
 import { IndustrialClient, HttpError, correlateWithLag, samplingCoverage, minCorrelationSamples, metricSummary, type Device, type Point } from './industrial.js';
 import { searchMaintenanceKnowledge, separateChecks } from './knowledge.js';
-import { dataReadSchemas, focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
+import { dataReadSchemas, instant, focus, limitDevices, metricKey, strict, windowFields, workstationCode } from './agent-contract.js';
 import { exhaustPeer } from './alert-review.js';
 import { deviceMentions, processPeers } from './evidence-policy.js';
 
@@ -221,6 +221,45 @@ export function industrialTools(api: IndustrialClient) {
     defineTool('query_device_history','读取同设备多项指标','在同一个时间窗口读取设备的多个指标。',
       dataReadSchemas.query_device_history,
       async ({deviceCode,metrics,from,to})=>({items:await historyEvidence(deviceCode,metrics,from,to)})),
+    // Fixed coordinator plan only. A single delegation reads disjoint windows
+    // for one device, preserving per-window permissions and evidence.
+    defineTool('query_period_history','分时段核对设备采样','按指定时段分别汇总同一授权设备的采样。',
+      Type.Object({deviceCode:workstationCode,metrics:Type.Array(metricKey,{minItems:1,maxItems:2,uniqueItems:true}),
+        windows:Type.Array(Type.Object({from:instant,to:instant},strict),{minItems:2,maxItems:6})},strict),
+      async ({deviceCode,metrics,windows},signal)=>{
+        if (windows.length<2 || windows.length>6 || metrics.length<1 || metrics.length>2 || new Set(metrics).size!==metrics.length)
+          throw new IndustrialToolError('INVALID_WINDOW');
+        let last=-Infinity;
+        for (const {from,to} of windows) {
+          const a=Date.parse(from),b=Date.parse(to);
+          if (!(last<a && a<b && b-a<=86400000)) throw new IndustrialToolError('INVALID_WINDOW');
+          last=b;
+        }
+        const device=deviceFor((await api.overview()).devices,deviceCode);
+        if (!raw(device)) throw new HttpError(403,'未授权读取该设备的数值采样');
+        const specs=metrics.map(key=>metricFor(device,key));
+        const items:Record<string,unknown>[]=[];
+        for (const window of windows) {
+          signal?.throwIfAborted();
+          let rows:Point[];
+          try { rows=await api.history(deviceCode,window.from,window.to); }
+          catch (error) {
+            signal?.throwIfAborted();
+            if (error instanceof HttpError && [401,403].includes(error.status)) throw error;
+            continue;
+          }
+          for (const spec of specs) {
+            const result=historyResult(device,spec,rows,window);
+            const {kind,title,source,summary,metric,coverage,sampleCount,from,to}=result;
+            const facts={kind,title,source,summary,deviceCode,metric,coverage,sampleCount,from,to};
+            items.push('average' in result?{...facts,unit:result.unit,average:result.average,minimum:result.minimum,
+              maximum:result.maximum,lastValue:result.lastValue,firstBreach:result.firstBreach,
+              sampleMinutes:result.sampleMinutes,breachCount:result.breachCount,
+              threshold:result.threshold,thresholdDirection:result.thresholdDirection}:facts);
+          }
+        }
+        return {items};
+      }),
     defineTool('compare_metrics','对齐比较指标','计算同步相关与正负两小时的时滞相关。受限通道仅作先后顺序判断。',
       dataReadSchemas.compare_metrics,
       async ({leftCode,leftMetric,rightCode,rightMetric,extraLeftMetric,from,to})=>{

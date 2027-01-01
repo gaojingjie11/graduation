@@ -12,7 +12,7 @@ const make=(prompt:string,extra:Partial<Task>={})=>({id:'t',owner:'owner',conver
 const route=(prompt:string)=>selectTaskRoute(make(prompt),{readingArchive:false,semanticEnabled:true});
 const old=make('FM-01 告警',{id:'old',turn:1,status:'completed',result:'旧告警 FM-01'});
 test('standalone help is independent of model, reasoning profile, history and device focus', async()=>{
-  for(const question of ['我可以问你什么','你能回答哪些问题','我能问你什么？','请问我可以问哪些问题？','我能问点啥',
+  for(const question of ['你是干嘛的','能介绍一下你自己吗？','你主要负责什么？','你叫啥名字？','你有什么本事','我可以问你什么','你能回答哪些问题','我能问你什么？','请问我可以问哪些问题？','我能问点啥',
     '我能向你提问哪些方面的内容','这个助手怎么用？','你是做什么的？','给我几个提问示例','怎么用你','你能帮我什么忙',
     '不知道从哪问起，给几个例子吧','你好，请问我可以问你什么问题？','能给我一些提问的例子吗？','能向你咨询些什么？']) {
     assert.deepEqual(route(question),{kind:'conversation',intent:'capabilities'},question);
@@ -42,7 +42,9 @@ test('model cannot convert business obligations, prior questions or attachments 
     assert.notDeepEqual(route(q),{kind:'conversation',intent:'capabilities'},q);
     assert.equal(parseSemanticRoute(help,q),undefined,q);
   }
-  assert.equal(parseSemanticRoute(help,'我能向这个助手咨询哪一类问题')?.kind,'capabilities');
+  for (const q of ['我能向这个助手咨询哪一类问题','你平日里都负责些什么呀','能跟我说说你的拿手活吗？']) {
+    assert.equal(parseSemanticRoute(help,q)?.kind,'capabilities',q);
+  }
 });
 test('independent questions do not carry the previous fault into a new topic',()=>{
   for(const q of ['我能问些什么','我可以问你什么','这个助手怎么使用','给我几个问题示例','帮我润色以下文字']){

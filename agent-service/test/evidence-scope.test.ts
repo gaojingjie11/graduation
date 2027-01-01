@@ -387,3 +387,15 @@ test('historical observations cannot establish a current fault or definite cause
   assert.deepEqual(completionIssues(t,'告警目前仍待处理，末次采样时仍越限 [E2]。'),[]);
   assert.deepEqual(completionIssues(t,'若现场仍在故障，请按规程上报 [E2]。'),[]);
 });
+
+test('partial results mention a pending proposal only when its coordinator receipt matches',()=>{
+  const entry=task('建个工单');
+  entry.evidence=[{...record('E2','propose_action',{kind:'proposal',id:'expected'}),actor:'coordinator'}];
+  entry.proposals=['other'];
+  assert.ok(completionIssues(entry,'工单提案已生成 [E2]，请确认。').some(issue=>issue.includes('本轮回执')));
+  assert.doesNotMatch(verifiedPartialAnalysis(entry),/待确认提案/);
+  entry.proposals=['expected'];
+  assert.match(verifiedPartialAnalysis(entry),/待确认提案 \[E2\].*无需重复提交/);
+  entry.evidence[0].actor='data';
+  assert.doesNotMatch(verifiedPartialAnalysis(entry),/待确认提案/);
+});

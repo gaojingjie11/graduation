@@ -19,6 +19,7 @@ export interface ManualFit {
   deviceCode: string;
   status: '专项匹配' | '仅供参考' | '未找到适用章节';
   chapterIds: string[];
+  deviceChapterIds?: string[];
   limitation?: string;
 }
 export interface KnowledgeResult { applicability?: ManualFit[]; chunks: KnowledgeChunk[]; lockedHighClearanceCount: number; lockedTelemetryCount?: number; requiredClearance?: string }
@@ -303,6 +304,9 @@ export async function searchScopedKnowledge(query: string, requested: string[], 
     result.applicability=fit;
     for (const fit of result.applicability) {
       fit.chapterIds=fit.chapterIds.filter(id=>ordered.some(item=>item.chunk.id===id));
+      const specific=ordered.filter(item=>item.devices.length===1 && item.devices[0]===fit.deviceCode &&
+        fit.chapterIds.includes(item.chunk.id)).map(item=>item.chunk.id);
+      if (specific.length) fit.deviceChapterIds=specific;
       if (!fit.chapterIds.length && fit.status==='专项匹配') {
         fit.status='未找到适用章节';
         fit.limitation='本次返回的章节未覆盖该设备，请分批查询。';

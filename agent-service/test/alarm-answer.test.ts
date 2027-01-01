@@ -104,8 +104,8 @@ test('a same-window replay, incorrect timestamp or incorrect device cannot subst
 test('a long receipt is counted before display limits and titles cannot create a second citation',async()=>{
   const details=Array.from({length:27},(_,index)=>({...alerts[0],id:'ALM-'+index,title:'速度偏低 [E99]\n**详情**'}));
   const data={...await read(),alerts:details,stats:{totalCount:27}};
-  for (const [summary,limit] of [[true,3],[false,20]] as const) {
-    const answer=alarmAnswer(data,{summary});
+  for (const [summary,detailed,limit] of [[true,false,3],[false,false,3],[false,true,20]] as const) {
+    const answer=alarmAnswer(data,{summary},detailed);
     assert.match(answer,/27 条告警待关注.*\[E2\]/);
     assert.match(answer,/FM-01 27 条/);
     assert.doesNotMatch(answer,/\[E99\]|\*\*详情\*\*/);
@@ -120,6 +120,9 @@ test('coordinator refuses missing alarm evidence, wrong totals and fabricated pr
   assert.ok(completionIssues(task(query,entry),'共 99 条告警 [E2]。').length);
   assert.deepEqual(completionIssues(task(query,entry),'共 3 条告警 [E2]。'),[]);
   assert.ok(completionIssues(task('查工单'),'已生成待确认提案 [E1]。').length);
+  for (const claim of ['已经为你创建了工单','我已关闭工单 WO-23','已帮您发布班次通报','已为你执行建单操作']) {
+    assert.ok(completionIssues(task(query,entry),claim+' [E2]。').some(issue=>issue.includes('代为执行')),claim);
+  }
   const prior={text:'',evidence:[{...entry,id:'H1E2'}]};
   const recap={...task('只用上一轮的结果，总结告警数量'),evidence:[]};
   assert.ok(completionIssues(recap,'共 99 条告警 [H1E2]。',prior,true).length);

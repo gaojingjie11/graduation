@@ -1,7 +1,9 @@
+import {listRequest} from './list-recall.js';
 import { randomUUID } from 'node:crypto';
 import { agentDisplayText } from './answer-text.js';
 import { Pool, type PoolClient } from 'pg';
 import type { BenchmarkScheme, Config } from './config.js';
+import {resumeSpec} from './read-resume.js';
 import { memoryState, searchWords, type MemoryFilter, type ArchiveIndex, type ContextSeed, type ConversationMemory, type MemoryTurn } from './memory.js';
 import { SHORT_TERM_TURNS } from './context.js';
 import type { NavigationCard } from './coordinator-tools.js';
@@ -19,7 +21,7 @@ export interface Evidence { id: string; actor: Actor; tool: string; title: strin
 export interface Task {
   id: string; owner: string; prompt: string; deviceCode: string; status: TaskStatus;
   conversationId?: string; turn?: number; reasoningLevel?: ReasoningLevel; reasoningUsed?: boolean; thinkingActive?: boolean;
-  context?: { selectedTurns?: number[]; ordinary?: boolean; deniedTopic?: '工单' | '采样' | '告警' | '采样和告警' | '规程'; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
+  context?: { restoredRead?:number; brief?:boolean; restoredList?:number; selectedTurns?: number[]; ordinary?: boolean; deniedTopic?: '工单' | '采样' | '告警' | '采样和告警' | '规程' | '通报' | '协查申请'; compressed: boolean; throughTurn: number; recentTurns: number; archivedTurnCount?: number; characters: number; updatedAt?: string; error?: string };
   timingBreakdown?: TimingBreakdown;
   execution?: import('./scheduler.js').ExecutionTrace;
   leaseEpoch?: number;
@@ -298,6 +300,41 @@ export class TaskStore {
         AND status='completed' ORDER BY (document->>'turn')::int DESC NULLS LAST, created_at DESC LIMIT $3`,
         [task.conversationId, task.owner, SHORT_TERM_TURNS]) : {rows: []};
       const recent = history.rows.map((row) => row.document as Task).reverse();
+      // The conversation lock above has verified owner, access tag and deletion
+      // status. Only retrieve list receipts on an explicit positional request.
+      const reference=loadHistory && listRequest(task,recent.at(-1));
+      let sourceLists:Task[]|undefined;
+      if (reference && !reference.blocked) {
+        const lists=await client.query(`SELECT ${taskProjection("document - '{events,result,draft}'::text[]")} AS document
+          FROM agent_tasks t WHERE t.conversation_id=$1 AND t.owner=$2 AND t.status='completed'
+          AND (t.document->>'turn')::int < $3 AND ($4::int IS NULL OR (t.document->>'turn')::int=$4)
+          AND COALESCE(t.document->>'deviceCode','')=$5
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(t.document#>'{execution,deliveries}') d
+            JOIN LATERAL jsonb_array_elements(t.document->'evidence') e ON e->>'id'=d->>'ref'
+            WHERE d->>'state'='verified' AND ($6::text IS NULL OR d->>'goal'=$6)
+            AND ($7::text IS NULL OR d->>'deviceCode'=$7)
+            AND NOT (d ?| ARRAY['recordId','workorderId','alertId'])
+            AND (e#>'{data,view}' IS NOT NULL OR e#>'{data,page}' IS NOT NULL))
+          ORDER BY (t.document->>'turn')::int DESC LIMIT 2`,
+          [task.conversationId,task.owner,task.turn,reference.turn??null,task.deviceCode||'',reference.kind??null,reference.code??null]);
+        sourceLists=lists.rows.map(row=>row.document as Task);
+      }
+      const resume=loadHistory && !reference && resumeSpec(task);
+      let sourceReads:Task[]|undefined;
+      if (resume && !resume.blocked) {
+        const routes=resume.topic==='business'?['business_read']:resume.topic==='conditional'?['conditional_read']:
+          resume.topic==='analysis'?['process_review','period_review']:['business_read','conditional_read','process_review','period_review'];
+        const reads=await client.query(`SELECT ${taskProjection("document - '{events,result,draft}'::text[]")} AS document
+          FROM agent_tasks t WHERE t.conversation_id=$1 AND t.owner=$2 AND t.status='completed'
+          AND (t.document->>'turn')::int < $3 AND ($4::int IS NULL OR (t.document->>'turn')::int=$4)
+          AND COALESCE(t.document->>'deviceCode','')=$5 AND t.document#>>'{execution,route}'=ANY($6::text[])
+          AND t.document->>'outcome'='complete' AND ($4::int IS NOT NULL OR t.document#>>'{context,restoredRead}' IS NULL)
+          AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM jsonb_array_elements(t.document#>'{execution,deliveries}') d
+            WHERE d->>'state'='verified' AND d->>'deviceCode'=$7))
+          ORDER BY (t.document->>'turn')::int DESC LIMIT 2`,
+          [task.conversationId,task.owner,task.turn,resume.turn??null,task.deviceCode||'',routes,resume.code??null]);
+        sourceReads=reads.rows.map(row=>row.document as Task);
+      }
       let memory: ConversationMemory | undefined = conversation.rows[0].memory ?? undefined;
       let archive: ArchiveIndex | undefined;
       if (recent.length === SHORT_TERM_TURNS && recent[0].turn) {
@@ -334,7 +371,7 @@ export class TaskStore {
         device_code=$5, updated_at=NOW() WHERE id=$1 AND owner=$2`, [task.conversationId, task.owner, task.turn, task.prompt, task.deviceCode]);
       await client.query('COMMIT');
       if (this.connection?.pool !== pool) throw new HttpError(503, '任务数据库连接中断，请稍后重试');
-      return { history: recent, memory, archive, accessTag };
+      return { history: recent, memory, archive, accessTag,...(sourceLists?{sourceLists}:{}),...(sourceReads?{sourceReads}:{}) };
     } catch (error) {
       await client.query('ROLLBACK').catch(onError);
       throw error;

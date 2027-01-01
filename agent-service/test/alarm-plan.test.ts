@@ -1,6 +1,7 @@
+import { planFeeds } from '../src/feed-reads.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alarmAndOrders, alarmPlan, isAlarmQuestion } from '../src/alarm-plan.js';
+import { alarmPlan, isAlarmQuestion } from '../src/alarm-plan.js';
 import { conversationContext } from '../src/context.js';
 import type { Task } from '../src/store.js';
 import { selectContext } from '../src/turn-plan.js';
@@ -116,9 +117,10 @@ test('short follow-ups keep their scope and two requested lists preserve both go
   const prior=result(1,'最近的告警',{...day,deviceCode:'IDF-01'});
   assert.deepEqual(plan('一共多少条？',prior),{summary:true,deviceCode:'IDF-01',...day});
   assert.deepEqual(plan('总结一下',prior),{summary:true,deviceCode:'IDF-01',...day});
-  assert.equal(alarmAndOrders(task('查一下 IDF-01 最近的告警，顺便查工单'),[])?.prompt,'查一下 IDF-01 最近的告警');
-  for (const q of ['查告警和 RHF-01 的工单','查告警和关联工单','查告警然后建工单','查告警和工单再核对规程']) {
-    assert.equal(alarmAndOrders(task(q),[]),undefined,q);
+  assert.equal(planFeeds(task('查一下 IDF-01 最近的告警，顺便查工单'),[])?.alarmQuestion,'查一下 IDF-01 最近的告警');
+  assert.equal(planFeeds(task('最近有什么 告警和通知吗？'),[])?.feeds.at(-1),'notices');
+  for (const q of ['今天的告警和通知','查 IDF-01 的告警和通知','最近有什么告警和通知再帮我建单','查告警和 RHF-01 的工单','查告警和关联工单','查告警然后建工单','查告警和工单再核对规程']) {
+    assert.equal(planFeeds(task(q),[]),undefined,q);
   }
 });
 
@@ -136,4 +138,11 @@ test('one alarm window survives a combined read and never inherits an alert deta
     assert.match(plan('更早的报警呢',detail)?.clarify ?? '',/时间/);
   }
   assert.match(plan('更早的报警呢',{...prev,evidence:[...prev.evidence,prev.evidence[0]]})?.clarify ?? '',/时间/);
+});
+
+test('workbench open incidents include pending warnings, and a fresh alarm question keeps its recent window',()=>{
+  assert.deepEqual(plan('最近有什么报警信息？'),{summary:false,...day});
+  assert.deepEqual(plan('查看授权设备尚未关闭的告警，按严重程度列出处理状态。'),{summary:false,filter:'pending'});
+  assert.deepEqual(plan('查看FM-01尚未关闭的告警，按严重程度列出处理状态。'),{summary:false,filter:'pending',deviceCode:'FM-01'});
+  assert.equal(plan('查看FM-01尚未关闭的告警，按严重程度列出处理状态，然后查工单。'),undefined);
 });

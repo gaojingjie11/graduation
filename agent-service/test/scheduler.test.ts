@@ -146,3 +146,24 @@ test('create binds one alert target and ignores identifiers in quoted notes',()=
   assert.equal(proposed(noAlert,'ALM-02'),false);
   assert.equal(proposed(noAlert),true);
 });
+
+test('a planned write is not a grant and a read-only or resumed turn cannot acquire one',()=>{
+  const item=task('关闭工单 WO-101，已更换传感器');
+  const policy=proposalPolicy(item)!;
+  const create=(readOnly:boolean,resume?:Task)=>new TaskScheduler(item,'planner',Date.now()+30000,
+    controller.signal,resume,{readOnly,action:policy.action});
+  const fresh=create(false);
+  assert.equal(fresh.trace.action,'update_workorder');
+  assert.equal(fresh.proposal,undefined);
+  fresh.setProposal(policy,'preset');
+  assert.equal(fresh.proposal,policy);
+  fresh.setProposal(policy,'deny');
+  assert.equal(fresh.proposal,undefined);
+  for(const locked of [create(true),create(false,task())]) {
+    for(const gate of ['allow','fallback','preset'] as const) {
+      locked.setProposal(policy,gate);
+      assert.equal(locked.proposal,undefined);
+      assert.equal(locked.trace.writeGate,'deny');
+    }
+  }
+});

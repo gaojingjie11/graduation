@@ -22,7 +22,7 @@ export function matchesAlarmFilter(row: Pick<Alert,'dispositionStatus'|'severity
 type Receipt = Pick<AlarmPlan,'deviceCode'|'from'|'to'|'filter'> & {
   kind: string;
   alertId?:string;
-  alerts?: Pick<Alert,'deviceCode'|'dispositionStatus'|'severity'>[];
+  alerts?: Pick<Alert,'id'|'deviceCode'|'dispositionStatus'|'severity'>[];
   alertsTruncated?: boolean;
   datasetRange?: {start:string};
 };
@@ -36,18 +36,36 @@ function lastQuery(task: Task, recent: Task[]): Receipt | undefined {
   const reads = last.evidence.filter(e => e.actor === 'data' && e.tool === 'query_alarms');
   if (reads.length !== 1) return;
   const data = reads[0].data as Receipt | undefined;
+  // Only a verified order lookup for the same unique incident may bridge a list.
+  if (data?.kind==='alarms' && data.alertId && earlier.test(task.prompt) && topic.test(task.prompt) &&
+      task.conversationId && last.turn && last.outcome==='complete' && !last.proposals?.length &&
+      last.deviceCode===task.deviceCode && data.alerts?.length===1 && !data.alertsTruncated) {
+    const incident=data.alerts[0];
+    const linked=last.evidence.filter(e=>e.tool!=='get_catalog' && e!==reads[0]);
+    const record=linked[0]?.data as {recordType?:string;deviceCode?:string;alertId?:string};
+    const origin=recent.at(-2);
+    if (linked.length!==1 || linked[0].tool!=='query_platform_records' || linked[0].actor!=='coordinator' ||
+        record?.recordType!=='workorders' || record.alertId!==incident.id || data.alertId!==incident.id ||
+        record.deviceCode!==incident.deviceCode || origin?.deviceCode!==task.deviceCode ||
+        origin?.outcome!=='complete' || origin?.proposals?.length) return;
+    const cursor=lastQuery(last,recent.slice(-2,-1));
+    const items=cursor?.alerts?.filter(a=>matchesAlarmFilter(a,cursor.filter));
+    if (cursor && !cursor.alertsTruncated && items?.length===1 && items[0].id===incident.id &&
+        items[0].deviceCode===incident.deviceCode) return cursor;
+    return;
+  }
   if (data?.kind !== 'alarms' || data.alertId || !data.to || !Number.isFinite(Date.parse(data.to))) return;
   if (data.from && !(Date.parse(data.from) <= Date.parse(data.to))) return;
   if (!data.from && !Number.isFinite(Date.parse(data.datasetRange?.start ?? ''))) return;
   return data;
 }
 
-const topic = /告警|报警|警报|警告/u;
+const topic = /(?:告警|报警|警报|警告)(?:信息|记录)?/u;
 const earlier = /更早|再往前|再早|早一些|早一点|早些|往前|向前|之前|以前|更久/u;
 const allTime = /(?:全部|所有|全量)(?:的?历史)?|历史|至今|不限时间/u;
 const aggregate = /总结|汇总|统计|梳理|归纳|概括|整理|分布|总数|几条|多少|几次|数量/u;
 const recentTime = /最近|近期|近来|这阵子|这段时间|最新|现在|当前|目前|这会儿/u;
-const scopeAll = /全线|全车间|全厂|全产线|所有设备|全部设备|各设备|各台设备|整个车间/u;
+const scopeAll = /授权设备|全线|全车间|全厂|全产线|所有设备|全部设备|各设备|各台设备|整个车间/u;
 const pronoun = /这台(?:设备)?|那台(?:设备)?|该设备|当前设备|它/u;
 const filters: [NonNullable<AlarmPlan['filter']>, RegExp][] = [
   ['pending', /待处理|未处理|待关注|未关闭|没(?:有)?关闭|没(?:有)?处理|未解决|待解决|未结案|(?:值得|需要)(?:我)?(?:关注|留意)/u],
@@ -75,13 +93,17 @@ function parse(task: Task, recent: Task[]) {
     .replace(/(最近|近|过去|这) (?=[一二两三四五六七八九十\d])/gu,'$1')
     .replace(/ (?=天|小时)/gu,'');
   const time = calendar.exec(clean)?.[0];
-  const text = clean.replace(calendar,'').replace(/\s+/gu,'');
+  // Severity is a sort key on the workbench's open-alert list, not a
+  // second filter. Include older incidents that still require attention.
+  const severityList = /(?:尚未|未)关闭的?(?:告警|报警)按严重程度列出处理状态$/u.test(clean);
+  const request = severityList ? clean.replace(/按严重程度列出处理状态$/u,'') : clean;
+  const text = request.replace(calendar,'').replace(/\s+/gu,'').replace(/尚未关闭/u,'未关闭');
   const global = scopeAll.test(text);
   const refers = pronoun.test(text);
   if ((global && (device || refers)) || (refers && device)) return;
   const words = text.replace(scopeAll,'').replace(pronoun,'');
   const earlierQuery = earlier.test(words);
-  const full = allTime.test(words);
+  const full = allTime.test(words) || (severityList && !time && !recentTime.test(words));
   const summary = aggregate.test(words);
   const selected = filters.filter(([,re]) => re.test(words));
   if (selected.length > 1) return;
@@ -92,7 +114,7 @@ function parse(task: Task, recent: Task[]) {
   if (!explicit && device && !/呢|换|只看|只查|仅看|仅查|再看|那/u.test(prompt)) return;
   const remaining = (filterWords ? words.replace(filterWords,'') : words).replace(topic,'').replace(earlier,'').replace(allTime,'').replace(recentTime,'')
     .replace(/总结|汇总|统计|梳理|归纳|概括|整理|分布|总数|数量|几条|几次|多少条?|条数|总计|一共|总共|按设备|按等级|按状态/gu,'')
-    .replace(/请问|请|麻烦|帮我|给我|可以|我想|我能看到|可见|授权范围内|系统|平台|换成|换到|换个|切换到|改成|重新|重查|刷新|显示|列出来|列出|列一下|查询|查看|看一下|查一下|看看|查查|看|查|下|一下|出现|发生|触发|记录|列表|情况|哪些|什么|几个|啥|还有没有|有没有|有没|有无|还有|其他|别的|其余|更多|有|再|那|那么|呢|啊|呀|吗|么|吧|的|了|只|仅|都|在|里面|其中|范围内|一点|一些/gu,'');
+    .replace(/请问|请|麻烦|帮我|给我|可以|我想|我能看到|可见|授权范围内|系统|平台|换成|换到|换个|切换到|改成|重新|重查|刷新|详细|逐条|明细|显示|列出来|列出|列一下|查询|查看|看一下|查一下|看看|查查|看|查|下|一下|出现|发生|触发|记录|列表|情况|哪些|什么|几个|啥|还有没有|有没有|有没|有无|还有|其他|别的|其余|更多|有|再|那|那么|呢|啊|呀|吗|么|吧|的|了|只|仅|都|在|里面|其中|范围内|一点|一些/gu,'');
   if (remaining) return;
   if (earlierQuery && (refresh || (time && !/^\d{4}-\d\d-\d\d(?:[ T]\d{1,2}:\d\d(?::\d\d)?)?$/u.test(time)))) return;
   return {previous,device:device?.code,global,refers,time,earlierQuery,summary,filter,refresh,full,
@@ -176,15 +198,4 @@ export function alarmPlan(task: Task, recent: Task[], end: string): AlarmPlan | 
     return {...plan,...(previous.from ? {from:previous.from} : {}),to:previous.to};
   }
   return {...plan,from:new Date(anchor - 86400000).toISOString(),to:new Date(anchor).toISOString()};
-}
-
-// The second request must be a plain list. A different device, a linked order
-// or an extra action needs its own scope and must reach the full planner.
-export function alarmAndOrders(task:Task,recent:Task[]) {
-  if (task.alertId || task.benchmarkScheme || explicitlyUsesPriorEvidence(task.prompt)) return;
-  const question=task.prompt.trim().replace(/[？?。！!]+$/u,'');
-  const match=/^(.+?)(?:[，,；;。]|然后|顺便|同时|再查|以及|并查|和)\s*(?:再|也|并|顺便|同时)?(?:帮我)?(?:查一下|查查|查|看一下|看看|查看|列出)?(?:最近的?)?(?:检修)?工单(?:呢|有哪些|有什么)?$/u.exec(question);
-  if (!match || !topic.test(match[1])) return;
-  const first={...task,prompt:match[1]};
-  if (isAlarmQuestion(first,recent)) return first;
 }

@@ -1,3 +1,8 @@
+import type {PeriodPlan} from './period-plan.js';
+import type {ConditionalRead} from './conditional-read.js';
+import type { MetricReview } from './metric-review.js';
+import type { BusinessPlan } from './business-plan.js';
+import type { FeedPlan } from './feed-reads.js';
 import { requestsStagedInvestigation } from './data-investigation.js';
 import type { DataTask } from './agent-contract.js';
 import { isLinkedWorkorderLookup, type alertReference } from './alert-review.js';
@@ -9,7 +14,24 @@ import type { Task } from './store.js';
 import { conversationIntent, type ConversationIntent } from './assistant-help.js';
 
 export type TaskRoute =
+  | import('./record-query.js').QueryPlan
+  | {kind:'read_stop';reason:'denied'|'unavailable'}
+  | {kind:'incident';plan:import('./read-planner.js').IncidentPlan}
+  | import('./observation.js').ObservationPlan
+  | {kind:'restate_read';turn:number;text:string}
+  | import('./process-plan.js').ProcessPlan
+  | PeriodPlan
+  | ConditionalRead
+  | MetricReview
+  | BusinessPlan
+  | FeedPlan
+  | {kind:'workorder_advice';deviceCode:string}
+  | {kind:'manual_excerpt';deviceCode:string}
+  | {kind:'alarm_diagnosis';deviceCode:string;metric?:string}
+  | {kind:'ask_workorder_details'}
+  | {kind:'clarify_reference'; message:string}
   | {kind:'clarify_device'}
+  | {kind:'clarify_order'}
   | {kind:'help_and_read'; lookup:QuickLookup; deviceCode?:string}
   | {kind:'conversation'; intent:ConversationIntent}
   | {kind:'alert_review'; reference:NonNullable<ReturnType<typeof alertReference>>}
@@ -17,6 +39,8 @@ export type TaskRoute =
   | {kind:'alert_advice'; reference:NonNullable<ReturnType<typeof alertReference>>}
   | {kind:'permission_check'; devices:string[]; audit:boolean}
   | {kind:'workorder_list'; devices:string[]}
+  | {kind:'order_detail'; deviceCode?:string; workorderId:string}
+  | {kind:'repeat_trend'; deviceCode:string; metric:string; window?:{from:string; to:string}}
   | {kind:'notice_and_requests'; pendingOnly:boolean}
   | {kind:'workorder'; request:NonNullable<ReturnType<typeof deviceWorkorderRequest>>}
   | {kind:'quick_lookup'; lookup:QuickLookup}
@@ -82,6 +106,11 @@ function businessReadRoute(question: string): TaskRoute | undefined {
     return {kind:'notice_and_requests',pendingOnly:/待审批/u.test(question)};
   }
 }
+export function orderDetailQuestion(question: string) {
+  const text = question.replace(/\s/gu,'').replace(/[？?。！!]+$/u,'');
+  return /^(?:那|请|帮我)?(?:查看|查一下|看看|核对|查查)?(?:这张工单|该工单|这条工单|它)(?:的|现在|目前)?(?:处理状态和已有处理记录|处理记录|处理结果|进度|状态|处理得怎么样了|处理完了吗|到哪一步了|处理到哪一步了|怎么样了)(?:呢|如何|是什么)?$/u.test(text);
+}
+
 export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute {
   if (context.readingArchive) return {kind:'planner'};
   if (context.alert) {
@@ -96,6 +125,13 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
   const intent = conversationIntent(task);
   if (intent) return {kind:'conversation',intent};
   const [question, attachment] = task.prompt.split('\n\n【工况：',2);
+  // The workorder page supplies a reference, never a source of status or notes.
+  // Resolve only matching pairs. A compound investigation still needs the planner.
+  const order = /^([A-Z]{2,5}-\d{2}) · (WO-[A-Z0-9_-]{1,61})｜设备 \1，检修工单编号 \2】$/u.exec(attachment ?? '');
+  if (order && !task.benchmarkScheme && (!task.deviceCode || task.deviceCode === order[1]) &&
+      orderDetailQuestion(question)) {
+    return {kind:'order_detail',deviceCode:order[1],workorderId:order[2]};
+  }
   if (attachment) {
     if (task.benchmarkScheme) return {kind:'planner'};
     const workorder = deviceWorkorderRequest(question);
@@ -118,6 +154,9 @@ export function selectTaskRoute(task: Task, context: RoutingContext): TaskRoute 
       const lookup=quickLookup(read.replace(/^查(?=最近)/u,''));
       if (lookup) return {kind:'help_and_read',lookup};
     }
+    const id = /^(?:请|帮我)?(?:查一下|查查|核对|查看|看看)?(?:(?:检修)?工单)?(WO-[A-Z0-9_-]{1,61})(?:的)?(?:进度|状态|处理记录|处理结果|处理状态|处理到哪一步了)?[呢？?。]*$/iu
+      .exec(question.replace(/\s/gu,''));
+    if (id) return {kind:'order_detail',workorderId:id[1].toUpperCase()};
     const business = businessReadRoute(question);
     if (business) return business;
     const workorder = deviceWorkorderRequest(task.prompt);

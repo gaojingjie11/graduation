@@ -9,8 +9,9 @@ export function comparisonTrendRequest(task: Task) {
   const [target,...requests] = task.prompt.split(/[、，。；！？\r\n,;!?]+/u).map(clause=>clause.trim()).filter(Boolean);
   if (!/^(?:请|帮我|请帮我)?\s*(?:对比|比较|对照)/u.test(target ?? '') ||
       /然后|顺便|一并|并(?:查|解释|分析|说明|告诉|提供|生成)|再查|原因|影响|预测|是否恢复/u.test(target)) return;
-  const known = [orderQuestion,pointsQuestion,trendQuestion,/^(?:只读|只查询|只做查询|只查询和导航|仅查询)$/u];
-  if (!requests.some(clause=>trendQuestion.test(clause) || orderQuestion.test(clause)) ||
+  const withGaps=/^(?:说明|比较|对比)?(?:谁|哪台设备)先越限(?:和|及|以及)(?:两条曲线|两台设备|两个指标|各自)的?缺测(?:情况|时长)?$/u;
+  const known = [orderQuestion,pointsQuestion,trendQuestion,withGaps,/^(?:只读|只查询|只做查询|只查询和导航|仅查询)$/u];
+  if (!requests.some(clause=>trendQuestion.test(clause) || orderQuestion.test(clause) || withGaps.test(clause)) ||
       requests.some(clause=>!known.some(pattern=>pattern.test(clause)))) return;
   const sampling = directSamplingTask({...task,prompt:target+' 的趋势'});
   const codes = explicitComparisonDevices(target);
@@ -20,6 +21,7 @@ export function comparisonTrendRequest(task: Task) {
   const channel = (deviceCode: string) => ({deviceCode,metric:metrics[deviceCodes.indexOf(deviceCode)]});
   const [left,right] = codes.map(channel);
   return {left,right,from:sampling.from,to:sampling.to,
+    ...(requests.some(clause=>withGaps.test(clause)) && !requests.some(clause=>trendQuestion.test(clause)) ? {coverageOnly:true as const} : {}),
     ...(requests.some(clause=>trendQuestion.test(clause)) ? {} : {includeNavigation:false as const})};
 }
 
@@ -41,6 +43,7 @@ interface ComparisonChannel {
   deviceCode: string;
   metric: string;
   sampleCount?: number;
+  coverage?:{missingMinutes?:number};
   from?: string;
   to?: string;
   unit?: string;
@@ -142,10 +145,13 @@ export function comparisonOrder(comparison: VerifiedComparison) {
 export function comparisonAlignment({data,reference}: VerifiedComparison) {
   if (data.redacted || data.kind==='diagnostic') return '当前权限仅提供定性诊断，无法读取对齐采样点数。';
   if (typeof data.alignedSamples!=='number') return '本次未取得有效对齐点数。';
+  const gaps=[data.left,data.right].map(c=>c?.coverage?.missingMinutes);
+  const detail=gaps.every((g):g is number=>typeof g==='number' && Number.isFinite(g) && g>=0)
+    ? gaps.every(g=>g===0)?'，两条曲线均无缺测':'，两条曲线分别缺测 '+gaps.map(formatMinutes).join('、')+' 分钟' : '';
   const {coveredMinutes,missingMinutes} = data.commonCoverage ?? {};
   const coverage = typeof coveredMinutes==='number' && typeof missingMinutes==='number'
     ? `，共同覆盖 ${formatMinutes(coveredMinutes)} 分钟，缺测 ${formatMinutes(missingMinutes)} 分钟` : '';
-  return `有效对齐 **${data.alignedSamples} 点**${coverage} [${reference}]。`;
+  return `有效对齐 **${data.alignedSamples} 点**${coverage}${detail} [${reference}]。`;
 }
 
 

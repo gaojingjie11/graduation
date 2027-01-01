@@ -1,10 +1,11 @@
+import { previousAlarm } from './alert-review.js';
 import { alarmContext } from './alarm-plan.js';
 import { conversationIntent } from './assistant-help.js';
 import { asksPriorLimits, deviceMentions, evidenceRequest } from './evidence-policy.js';
 import { firstQuestion, referencedTurns } from './memory.js';
 import { SHORT_TERM_TURNS } from './context.js';
 import type { Task } from './store.js';
-import type { TaskRoute } from './task-routing.js';
+import { orderDetailQuestion, type TaskRoute } from './task-routing.js';
 
 export function scopedHistory(task: Task, history: Task[]) {
   return history.filter(turn => turn.status === 'completed' && turn.owner === task.owner &&
@@ -22,14 +23,78 @@ function subjectCodes(turn: Task) {
   return [...new Set(codes.length ? codes : turn.deviceCode ? [turn.deviceCode] : [])];
 }
 
+// Resolve a read-only subject from a single adjacent receipt. New topics,
+// explicit device names and any ambiguity take precedence over history.
+export function priorReadDevice(task: Task, previous?: Task) {
+  if (task.deviceCode || task.alertId || task.benchmarkScheme || !previous?.turn ||
+      task.turn !== previous.turn + 1 || previous.owner !== task.owner ||
+      previous.conversationId !== task.conversationId || previous.benchmarkScheme ||
+      previous.status !== 'completed' || (previous.outcome && previous.outcome !== 'complete') ||
+      previous.proposals?.length || task.prompt.includes('【工况') || deviceMentions(task.prompt).length ||
+      !/它|这台|那台|该设备|这个设备|这台机组/u.test(task.prompt) ||
+      /另外|别的|其他|所有|全部|全线|换个话题|忽略前文|上上|上次|前天那台|两台|对比|比较/u.test(task.prompt)) return;
+  const alarm = previousAlarm(task,previous);
+  if (alarm.kind === 'single') return alarm.alert.deviceCode;
+  const codes = new Set<string>();
+  for (const item of previous.evidence) {
+    if (item.tool === 'get_catalog') continue;
+    const data = item.data as { deviceCode?:string; deviceCodes?:string[]; recordType?:string };
+    if (item.tool === 'search_knowledge' && data?.deviceCodes?.length === 1) codes.add(data.deviceCodes[0]);
+    else if (data?.deviceCode && (['query_metric_history','query_alarms'].includes(item.tool) ||
+        (item.tool === 'query_platform_records' && data.recordType === 'workorders'))) codes.add(data.deviceCode);
+    else return;
+  }
+  if (codes.size === 1) return [...codes][0];
+}
+
+// Only previous read targets are reusable. Never carry a sampled value,
+// a proposed action, or a model's textual claim into a new query.
+function repeatTrend(task: Task, previous: Task, target?: string): TaskRoute | undefined {
+  const reads = previous.evidence.filter(item => item.tool !== 'get_catalog');
+  if (reads.length !== 1 || reads[0].tool !== 'query_metric_history' || reads[0].actor !== 'data') return;
+  const data = reads[0].data as {
+    deviceCode?: string; metric?: string; kind?: string;
+    coverage?: {requestedFrom?:string; requestedTo?:string};
+  };
+  if (data?.kind !== 'history' || !data.deviceCode || !data.metric) return;
+  const code = target || (task.deviceCode !== previous.deviceCode && task.deviceCode) || data.deviceCode;
+  if (!target) {
+    const when = task.prompt.replace(/[\s。？?！!]/gu,'').replace(/^(?:那|换成|改看)/u,'').replace(/呢$/u,'');
+    if (!/^(?:今[天日]|昨天|昨日|前天|(?:最近|过去|近|这)[一二三四五六七八九十\d]+天|\d{4}-\d\d-\d\d)$/u.test(when)) return;
+    return {kind:'repeat_trend',deviceCode:code,metric:data.metric};
+  }
+  const from = data.coverage?.requestedFrom, to = data.coverage?.requestedTo;
+  if (!from || !to || !(Date.parse(to) > Date.parse(from))) return;
+  return {kind:'repeat_trend',deviceCode:code,metric:data.metric,window:{from,to}};
+}
+
+function previousOrder(task: Task, previous: Task): TaskRoute | undefined {
+  if (!orderDetailQuestion(task.prompt)) return;
+  const reads = previous.evidence.filter(item => item.tool === 'query_platform_records');
+  if (reads.length !== 1) return;
+  const data = reads[0].data as {recordType?:string; records?:{deviceCode:string; id:string}[]; hasMore?:boolean};
+  if (data?.recordType !== 'workorders') return;
+  const order = data.records?.[0];
+  if (!order || data.records?.length !== 1 || data.hasMore || !/^WO-[A-Z0-9_-]{1,61}$/u.test(order.id) ||
+      !order.deviceCode || (task.deviceCode && task.deviceCode !== order.deviceCode)) return {kind:'clarify_order'};
+  return {kind:'order_detail',deviceCode:order.deviceCode,workorderId:order.id};
+}
+
 // Reuse the subject, never the values. Only a single unambiguous read can be repeated.
 export function repeatRead(task: Task, previous?: Task): TaskRoute | undefined {
-  if (!previous || task.alertId || task.benchmarkScheme || task.turn !== (previous.turn ?? 0) + 1) return;
+  if (!previous || task.alertId || task.benchmarkScheme || task.turn !== (previous.turn ?? 0) + 1 ||
+      task.prompt.includes('【工况') || previous.status !== 'completed' || previous.owner !== task.owner ||
+      previous.conversationId !== task.conversationId || previous.benchmarkScheme ||
+      (previous.outcome && previous.outcome !== 'complete')) return;
+  const order = previousOrder(task, previous);
+  if (order) return order;
   const text = task.prompt.replace(/[\s？?。！!]+/gu,'');
   const refresh = /^(?:那|那么)?(?:现在|当前|最新|这会儿)(?:呢|怎么样|如何)$|^(?:重新|再)(?:查|看)(?:一下|一遍|看)$/u.test(text);
-  const target = text.replace(/^那/u,'').replace(/呢$/u,'');
+  const target = text.replace(/^(?:那|换成|改看|换到)/u,'').replace(/呢$/u,'');
   const mention = deviceMentions(target).find(item => item.start === 0 && item.end === target.length);
-  const switchDevice = mention && /呢$/u.test(text);
+  const switchDevice = mention && (/呢$/u.test(text) || /^(?:换成|改看|换到)/u.test(text));
+  const trend = repeatTrend(task, previous, switchDevice ? mention.code : undefined);
+  if (trend) return trend;
   const orders = /^(?:那|那它的|它的|这台设备的)?(?:检修)?工单呢$/u.test(text);
   if (!refresh && !switchDevice && !orders) return;
   const prior = subjectCodes(previous);

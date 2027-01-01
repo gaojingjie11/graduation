@@ -42,7 +42,7 @@ export function explicitlyUsesPriorEvidence(prompt: string) {
   if (manualWithoutSampling(prompt)) return false;
   const clauses = prompt.split(/[，,。；;？！?!\n]+/u).map(text=>text.trim()).filter(Boolean);
   if (asksPriorLimits(prompt)) return true;
-  const oldOnly = /^(?:请)?(?:只|仅)(?:根据|依据|使用|用|引用)(?:刚才|上[一]?轮|前[一]?轮|已有|原有|前文|历史对话)|^(?:不|不要|无需|不用|别)(?:再查|查新|重新(?:查询|查|取数)|新增(?:查询|数据))/u;
+  const oldOnly = /^(?:请)?(?:只|仅)(?:根据|依据|使用|用|引用|看)(?:刚才|上次|上[一]?轮|前[一]?轮|前[两二三四五2-5]轮|已有|原有|前文|历史对话)|^(?:不|不要|无需|不用|别)(?:再查|查新|重新(?:查询|查|取数)|新增(?:查询|数据))/u;
   return clauses.some(text=>oldOnly.test(text)) &&
     !clauses.some(text=>!oldOnly.test(text) && /^(?:再|并|顺便|然后|还要|先)?(?:重新查|再查|补查|查看最新|核对当前|查新)/u.test(text));
 }
@@ -392,6 +392,8 @@ function replayTime(ms: number) {
 
 export function recentDeviceTarget(prompt: string) {
   const question = prompt.trim().replace(/[？?。！!]+$/u,'').replace(/呢$/u,'').trim();
+  const access = /^(?:(?:你|我)(?:现在)?(?:能|可以)(?:看到|查看|看|分析)|你怎么知道我说的是哪个)([一二12])号(?:设备)?[吗么]?$/u.exec(question.replace(/\s/gu,''));
+  if (access) return {number:/[1一]/.test(access[1]) ? 1 : 2,directoryOnly:true};
   const target = question.replace(/^(?:请\s*)?(?:(?:你|帮我)\s*)?(?:查一下|看看|看一下|查查|看一看)\s*/u,'')
     .replace(/(?:最近|近期)?(?:的)?(?:有什么事(?:吗)?|有没有异常|怎么样|如何|情况|状态)$/u,'')
     .replace(/(?:最近|近期)(?:的)?$/u,'').trim();
@@ -617,7 +619,7 @@ export function requestedRecordKinds(prompt = '') {
   if (!/最近|有(?:哪些|什么|没有)|有哪些|查看|查(?:询|一下|下)|列出|待审批|待处理|进度|状态|内容|详情/.test(prompt)) return [];
   const kinds = [];
   if (/协查申请|权限申请/.test(prompt)) kinds.push('access_requests');
-  if (/通报/.test(prompt)) kinds.push('notices');
+  if (/通报|班次通知|(?:最近|近期|近来).{0,12}(?:有|什么|哪些|和|以及|查|看|的)?通知[吗么呢？?。！!]*$/u.test(prompt)) kinds.push('notices');
   if (/工单/.test(prompt)) kinds.push('workorders');
   return kinds;
 }
