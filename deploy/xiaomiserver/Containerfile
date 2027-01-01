@@ -26,6 +26,7 @@ ENV TZ=Asia/Shanghai
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=backend-build /out/gateway /usr/local/bin/gateway
 COPY agent-service/knowledge/03-l2-furnace-flue-interlock.md /opt/seed.md
+COPY crypto-service/experiments/ /opt/experiments/
 ENTRYPOINT ["/usr/local/bin/gateway"]
 
 FROM node:22-alpine AS agent

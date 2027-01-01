@@ -10,11 +10,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const experimentDirectory = "../crypto-service/experiments"
+const defaultExperimentDirectory = "../crypto-service/experiments"
+const containerExperimentDirectory = "/opt/experiments"
 const microbenchArtifact = "2026-12-03-microbench"
 const onlineBenchArtifact = "phase2c-online"
 const onlineQwen4BenchArtifact = "phase2c-qwen4-35b-a3b"
 const accessBenchArtifact = "fixed-access"
+
+func resolveExperimentDirectory() string {
+	if configured := os.Getenv("THESIS_EXPERIMENTS_DIR"); configured != "" {
+		return configured
+	}
+	if info, err := os.Stat(defaultExperimentDirectory); err == nil && info.IsDir() {
+		return defaultExperimentDirectory
+	}
+	if info, err := os.Stat(containerExperimentDirectory); err == nil && info.IsDir() {
+		return containerExperimentDirectory
+	}
+	return defaultExperimentDirectory
+}
 
 type benchArtifact struct {
 	Environment json.RawMessage `json:"environment"`
@@ -23,7 +37,7 @@ type benchArtifact struct {
 }
 
 func readBenchResult(name string) (*benchArtifact, error) {
-	raw, err := os.ReadFile(filepath.Join(experimentDirectory, name+".json"))
+	raw, err := os.ReadFile(filepath.Join(resolveExperimentDirectory(), name+".json"))
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +101,7 @@ func auditBenchDownload(c *gin.Context) {
 		return
 	}
 	filename := name + "." + format
-	fullname := filepath.Join(experimentDirectory, filename)
+	fullname := filepath.Join(resolveExperimentDirectory(), filename)
 	if _, err := os.Stat(fullname); err != nil {
 		fail(c, http.StatusNotFound, "实验记录尚未生成")
 		return

@@ -59,13 +59,13 @@ mkdir -p "$release_dir"
 stage=$(mktemp -d "$root/incoming.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 echo "Receiving source for $requested"
-timeout 120 tar -xzf - --no-same-owner --no-same-permissions -C "$stage"
+timeout 420 tar -xzf - --no-same-owner --no-same-permissions -C "$stage"
 cd "$stage"
 cp deploy/xiaomiserver/compose.yml "$release_dir/compose.yml"
 candidate_images=()
 for target in backend crypto agent web; do
   case "$target" in
-    backend) inputs=(backend agent-service/knowledge/03-l2-furnace-flue-interlock.md) ;;
+    backend) inputs=(backend agent-service/knowledge/03-l2-furnace-flue-interlock.md crypto-service/experiments) ;;
     crypto) inputs=(crypto-service/src crypto-service/pyproject.toml crypto-service/uv.lock) ;;
     agent) inputs=(agent-service/src agent-service/knowledge agent-service/package.json agent-service/package-lock.json agent-service/tsconfig.json) ;;
     web) inputs=(frontend deploy/xiaomiserver/gateway.inc) ;;
