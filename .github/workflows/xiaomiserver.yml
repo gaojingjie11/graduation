@@ -89,7 +89,7 @@ jobs:
             printf '%s\n' "$GITHUB_SHA" source-v1
             git archive --format=tar.gz "$GITHUB_SHA" -- .dockerignore \
               backend frontend agent-service crypto-service deploy/xiaomiserver \
-              ':(exclude)frontend/dist.zip' ':(exclude)crypto-service/experiments'
+              ':(exclude)frontend/dist.zip'
           } | \
             ssh -F /dev/null -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
